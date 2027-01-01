@@ -2,17 +2,11 @@
 
 #include "i18n.hpp"
 #include "av/core/json.hpp"
+#include "../services/player_settings.hpp"
 #include "../services/workshop.hpp"
-
-#define WIN32_LEAN_AND_MEAN
-#define NOMINMAX
-#include <windows.h>
 
 #include <algorithm>
 #include <cmath>
-#include <fstream>
-#include <stdexcept>
-#include <system_error>
 
 namespace aimval {
 namespace fs = std::filesystem;
@@ -28,7 +22,7 @@ json clean_buddy_selections(const json& input)
 std::string normalize_agent(std::string_view agent)
 {
     if (agent == "jett" || agent == "neon" || agent == "chamber" || agent == "reyna" ||
-        agent == "iso" || agent == "raze") {
+        agent == "iso" || agent == "raze" || agent == "hush") {
         return std::string(agent);
     }
     return "jett";
@@ -80,6 +74,9 @@ UiPreferences load_ui_preferences(const fs::path& path)
                 prefs.sfx_volume = std::clamp(value, 0.0f, 1.0f);
             }
         }
+        if (const auto it = doc.find("theme"); it != doc.end() && it->is_string()) {
+            prefs.theme = it->get<std::string>();
+        }
         if (const auto it = doc.find("agent"); it != doc.end() && it->is_string()) {
             prefs.agent = normalize_agent(it->get<std::string>());
         }
@@ -121,31 +118,13 @@ void save_ui_preferences(const fs::path& path, const UiPreferences& prefs)
         {"language", normalize_locale(prefs.language)}, {"hideStartupImport", prefs.hide_startup_import},
         {"sfxVolume", std::clamp(prefs.sfx_volume, 0.0f, 1.0f)},
         {"agent", normalize_agent(prefs.agent)},
+        {"theme", prefs.theme},
         {"autoRestartOnDeath", prefs.auto_restart_on_death},
         {"autoRestartOnWin", prefs.auto_restart_on_win},
         {"skins", std::move(skins)},
         {"buddy_selections", clean_buddy_selections(prefs.buddy_selections)},
     };
-    fs::create_directories(path.parent_path());
-    auto temp = path;
-    temp += L"." + std::to_wstring(GetCurrentProcessId()) + L".tmp";
-    try {
-        std::ofstream stream(temp, std::ios::binary);
-        stream << doc.dump(2) << '\n';
-        stream.close();
-        if (!stream) {
-            throw std::runtime_error("Cannot write AimVal UI preferences");
-        }
-        if (!MoveFileExW(temp.c_str(), path.c_str(),
-                         MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) {
-            throw std::system_error(GetLastError(), std::system_category(),
-                                    "Cannot replace AimVal UI preferences");
-        }
-    } catch (...) {
-        std::error_code ignored;
-        fs::remove(temp, ignored);
-        throw;
-    }
+    save_player_json(path, doc);
 }
 
 }

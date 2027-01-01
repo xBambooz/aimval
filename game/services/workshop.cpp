@@ -1,5 +1,6 @@
 #include "workshop.hpp"
 #include "workshop_replay.hpp"
+#include "player_settings.hpp"
 #include "av/sim/scene_doc.hpp"
 #include "av/sim/drill_round.hpp"
 
@@ -10,13 +11,13 @@
 #include <array>
 #include <algorithm>
 #include <format>
+#include <fstream>
 #include <memory>
+#include <mutex>
 #include <limits>
 #include <stdexcept>
 #include <cmath>
 #include <cctype>
-#include <map>
-#include <thread>
 
 namespace av::workshop {
 
@@ -75,13 +76,15 @@ bool equip_buddy(const WorkshopSession& session, nlohmann::json& preferences, st
 }
 std::optional<nlohmann::json> score_payload(const av::sim::DrillResult& result)
 {
-    if (!result.complete || !result.targetsTotal || !std::isfinite(result.score) ||
+    // Drills with endless targets have no total, so the kills stand in for it.
+    const auto total = result.targetsTotal.value_or(result.kills);
+    if (!result.complete || !std::isfinite(result.score) ||
         result.score < 0 || result.score > 1e9 || !std::isfinite(result.time) ||
         result.time < 0 || result.time > 86400 || result.hits > result.shots ||
-        result.kills > *result.targetsTotal || *result.targetsTotal > 1000000)
+        result.kills > total || total > 1000000)
         return std::nullopt;
     return nlohmann::json{{"score", result.score}, {"seconds", result.time},
-        {"accuracy", result.hit_rate()}, {"killed", result.kills}, {"total", *result.targetsTotal}};
+        {"accuracy", result.hit_rate()}, {"killed", result.kills}, {"total", total}};
 }
 namespace {
 bool js_whitespace(wchar_t c)
@@ -104,14 +107,6 @@ std::string base64url(const std::array<unsigned char, 32>& bytes)
     }
     if (count) result += alphabet[(bits << (6 - count)) & 63];
     return result;
-}
-
-std::string random_token()
-{
-    std::array<unsigned char, 32> bytes{};
-    if (BCryptGenRandom(nullptr, bytes.data(), static_cast<ULONG>(bytes.size()), BCRYPT_USE_SYSTEM_PREFERRED_RNG) < 0)
-        throw std::runtime_error("Could not generate Workshop authentication token");
-    return base64url(bytes);
 }
 
 std::string normalized_code(std::string_view code)
@@ -150,7 +145,7 @@ void validate_token(std::string_view token)
         throw std::runtime_error("Workshop authentication failed");
 }
 
-nlohmann::json get(const std::wstring& path, const std::string* payload = nullptr, std::string_view token = {}, const wchar_t* method = L"GET", std::string_view ticket = {})
+nlohmann::json get(const std::wstring& path, const std::string* payload = nullptr, std::string_view token = {}, const wchar_t* method = L"GET", std::string_view ticket = {}, int probe_timeout = 0)
 {
     if (!token.empty()) validate_token(token);
     if (!ticket.empty()) {
@@ -159,7 +154,9 @@ nlohmann::json get(const std::wstring& path, const std::string* payload = nullpt
     }
     Handle session(WinHttpOpen(L"AimVal", WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY,
         WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0));
-    if (!session || !WinHttpSetTimeouts(session.get(), 5000, 5000, 5000, 30000))
+    if (!session || !WinHttpSetTimeouts(session.get(), probe_timeout ? probe_timeout : 5000,
+        probe_timeout ? probe_timeout : 5000, probe_timeout ? probe_timeout : 5000,
+        probe_timeout ? probe_timeout : 30000))
         throw std::runtime_error("Could not initialize Workshop connection");
     Handle connection(WinHttpConnect(session.get(), L"bambooz.dev", INTERNET_DEFAULT_HTTPS_PORT, 0));
     Handle request(connection ? WinHttpOpenRequest(connection.get(), method, path.c_str(), nullptr,
@@ -200,49 +197,6 @@ nlohmann::json get(const std::wstring& path, const std::string* payload = nullpt
 }
 }
 
-std::string validate_authorization_url(const nlohmann::json& value, const PendingAuth& pending)
-{
-    constexpr std::string_view prefix = "https://discord.com/oauth2/authorize?";
-    if (!value.is_object() || !value.contains("url") || !value["url"].is_string()) throw std::runtime_error("Invalid authorization URL");
-    const auto url = value["url"].get<std::string>();
-    if (!url.starts_with(prefix) || url.find('#') != url.npos) throw std::runtime_error("Invalid authorization URL");
-    auto decode = [](std::string_view input) {
-        std::string out;
-        auto hex = [](char c) { return c >= '0' && c <= '9' ? c - '0' : c >= 'a' && c <= 'f' ? c - 'a' + 10 : c >= 'A' && c <= 'F' ? c - 'A' + 10 : -1; };
-        for (size_t i = 0; i < input.size(); ++i) {
-            unsigned char c = input[i];
-            if (c == '%') {
-                if (i + 2 >= input.size() || hex(input[i + 1]) < 0 || hex(input[i + 2]) < 0) throw std::runtime_error("Invalid authorization URL");
-                c = static_cast<unsigned char>(hex(input[i + 1]) * 16 + hex(input[i + 2])); i += 2;
-            } else if (c == '+') c = ' ';
-            if (c < 32 || c >= 127) throw std::runtime_error("Invalid authorization URL");
-            out += static_cast<char>(c);
-        }
-        return out;
-    };
-    std::map<std::string, std::string> fields;
-    std::string_view query(url.data() + prefix.size(), url.size() - prefix.size());
-    while (!query.empty()) {
-        auto end = query.find('&'); auto part = query.substr(0, end); auto eq = part.find('=');
-        if (eq == part.npos || !fields.emplace(decode(part.substr(0, eq)), decode(part.substr(eq + 1))).second)
-            throw std::runtime_error("Invalid authorization URL");
-        if (end == query.npos) break;
-        query.remove_prefix(end + 1);
-        if (query.empty()) throw std::runtime_error("Invalid authorization URL");
-    }
-    if (fields.size() != 7 || fields["client_id"].empty() || fields["client_id"].find_first_not_of("0123456789") != std::string::npos ||
-        fields["redirect_uri"] != "http://127.0.0.1:7420/api/local/workshop/oauth/callback" || fields["response_type"] != "code" ||
-        fields["scope"] != "identify" || fields["state"] != pending.state || fields["code_challenge"] != pkce_challenge(pending.verifier) ||
-        fields["code_challenge_method"] != "S256") throw std::runtime_error("Invalid authorization URL");
-    return url;
-}
-
-std::string authorization_url(const PendingAuth& pending)
-{
-    return validate_authorization_url(get(L"/aimval/workshop/v1/auth/discord/url?state=" + encode(pending.state) +
-        L"&challenge=" + encode(pkce_challenge(pending.verifier))), pending);
-}
-
 namespace {
 std::optional<std::chrono::system_clock::time_point> parse_utc(const std::string& s)
 {
@@ -276,13 +230,11 @@ WorkshopSession parse_session(const nlohmann::json& value, std::chrono::system_c
     return result;
 }
 
-WorkshopSession exchange(const CallbackResult& callback)
+WorkshopSession sign_in_with_account(const std::string& account_token)
 {
-    if (callback.status != CallbackStatus::success || callback.code.empty() || callback.verifier.empty())
-        throw std::runtime_error("Workshop authentication failed");
     try {
-        const auto payload = nlohmann::json{{"code", callback.code}, {"verifier", callback.verifier}}.dump();
-        return parse_session(get(L"/aimval/workshop/v1/auth/discord/exchange", &payload, {}, L"POST"));
+        const auto payload = nlohmann::json{{"token", account_token}}.dump();
+        return parse_session(get(L"/aimval/workshop/v1/auth/aimval", &payload, {}, L"POST"));
     } catch (...) { throw std::runtime_error("Workshop authentication failed"); }
 }
 
@@ -325,193 +277,6 @@ void logout(std::string_view token)
         const std::string payload = "{}";
         (void)get(L"/aimval/workshop/v1/auth/logout", &payload, token, L"POST");
     } catch (...) { throw std::runtime_error("Workshop authentication failed"); }
-}
-
-std::optional<WorkshopSession> sign_in(std::stop_token stop, const std::function<void(const std::string&)>& open_url)
-{
-    if (stop.stop_requested()) return std::nullopt;
-    try {
-        auto pending = make_pending_auth();
-        auto url = authorization_url(pending);
-        auto callback = receive_auth_callback(std::move(pending), stop, [&] {
-            if (!stop.stop_requested()) open_url(url);
-        });
-        if (stop.stop_requested() || callback.status == CallbackStatus::cancelled) return std::nullopt;
-        if (callback.status != CallbackStatus::success) throw std::runtime_error("Workshop authentication failed");
-        auto session = exchange(callback);
-        if (stop.stop_requested()) {
-            try { logout(session.token); } catch (...) {}
-            return std::nullopt;
-        }
-        return session;
-    } catch (...) { throw std::runtime_error("Workshop authentication failed"); }
-}
-
-CallbackResult handle_auth_request(std::optional<PendingAuth>& pending, std::string_view request)
-{
-    const CallbackResult invalid{CallbackStatus::invalid, {}, {}};
-    if (request.size() > 8192 || !request.ends_with("\r\n\r\n")) return invalid;
-    const auto end = request.find("\r\n");
-    if (end == request.npos) return invalid;
-    const auto line = request.substr(0, end);
-    if (!line.starts_with("GET /") || !line.ends_with(" HTTP/1.1")) return invalid;
-    const auto target = line.substr(4, line.size() - 13);
-    if (target.starts_with("//") || target.find('#') != target.npos) return invalid;
-    for (unsigned char c : target) if (c <= 32 || c >= 127) return invalid;
-    std::string_view host;
-    bool has_host = false;
-    bool has_length = false;
-    size_t pos = end + 2;
-    while (pos < request.size() - 2) {
-        const auto next = request.find("\r\n", pos);
-        if (next == request.npos || next == pos) return invalid;
-        const auto header = request.substr(pos, next - pos);
-        const auto colon = header.find(':');
-        if (colon == header.npos || colon == 0) return invalid;
-        std::string name;
-        for (unsigned char c : header.substr(0, colon)) {
-            if (!((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || std::string_view("!#$%&'*+-.^_`|~").find(c) != std::string_view::npos)) return invalid;
-            name += c >= 'A' && c <= 'Z' ? static_cast<char>(c + ('a' - 'A')) : static_cast<char>(c);
-        }
-        auto value = header.substr(colon + 1);
-        for (unsigned char c : value) if (c < 32 || c == 127) return invalid;
-        while (!value.empty() && value.front() == ' ') value.remove_prefix(1);
-        while (!value.empty() && value.back() == ' ') value.remove_suffix(1);
-        if (name == "host") { if (has_host || value.empty()) return invalid; has_host = true; host = value; }
-        if (name == "transfer-encoding") return invalid;
-        if (name == "content-length") {
-            if (has_length || value.empty() || value.find_first_not_of('0') != value.npos) return invalid;
-            has_length = true;
-        }
-        pos = next + 2;
-    }
-    if (!has_host || pos != request.size() - 2) return invalid;
-    return handle_auth_callback(pending, host, target);
-}
-
-CallbackResult receive_auth_callback(PendingAuth auth, std::stop_token stop, const std::function<void()>& on_ready)
-{
-    using clock = std::chrono::steady_clock;
-    using namespace std::chrono_literals;
-    auto ended = [&]() -> std::optional<CallbackResult> {
-        if (stop.stop_requested()) return CallbackResult{CallbackStatus::cancelled, {}, {}};
-        if (clock::now() < auth.started || clock::now() - auth.started >= 5min)
-            return CallbackResult{CallbackStatus::expired, {}, {}};
-        return std::nullopt;
-    };
-    if (auto result = ended()) return *result;
-    WSADATA data{};
-    if (WSAStartup(MAKEWORD(2, 2), &data)) throw std::runtime_error("Could not initialize callback listener");
-    struct Cleanup { ~Cleanup() { WSACleanup(); } } cleanup;
-    struct Socket { SOCKET value; ~Socket() { if (value != INVALID_SOCKET) closesocket(value); } };
-    Socket listener{socket(AF_INET, SOCK_STREAM, IPPROTO_TCP)};
-    BOOL exclusive = TRUE;
-    u_long nonblocking = 1;
-    sockaddr_in address{};
-    address.sin_family = AF_INET; address.sin_port = htons(7420); address.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
-    if (listener.value == INVALID_SOCKET || setsockopt(listener.value, SOL_SOCKET, SO_EXCLUSIVEADDRUSE, reinterpret_cast<const char*>(&exclusive), sizeof(exclusive)) ||
-        ioctlsocket(listener.value, FIONBIO, &nonblocking) || bind(listener.value, reinterpret_cast<sockaddr*>(&address), sizeof(address)) || listen(listener.value, SOMAXCONN))
-        throw std::runtime_error("Could not start callback listener");
-    if (auto result = ended()) return *result;
-    on_ready();
-    std::optional<PendingAuth> pending(std::move(auth));
-    for (;;) {
-        if (auto result = ended()) return *result;
-        Socket client{accept(listener.value, nullptr, nullptr)};
-        if (client.value == INVALID_SOCKET) {
-            if (WSAGetLastError() != WSAEWOULDBLOCK) throw std::runtime_error("Callback listener failed");
-            std::this_thread::sleep_for(20ms); continue;
-        }
-        if (ioctlsocket(client.value, FIONBIO, &nonblocking)) continue;
-        std::string request;
-        const auto deadline = clock::now() + 2s;
-        while (clock::now() < deadline && request.size() < 8192) {
-            if (auto result = ended()) return *result;
-            char buffer[1024];
-            int count = recv(client.value, buffer, static_cast<int>((std::min)(sizeof(buffer), 8192 - request.size())), 0);
-            if (count > 0) { request.append(buffer, count); if (request.find("\r\n\r\n") != request.npos) break; }
-            else if (count == 0 || WSAGetLastError() != WSAEWOULDBLOCK) break;
-            else std::this_thread::sleep_for(20ms);
-        }
-        auto result = handle_auth_request(pending, request);
-        constexpr char reply[] = "HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Length: 31\r\nConnection: close\r\n\r\nYou may close this browser tab.\n";
-        send(client.value, reply, sizeof(reply) - 1, 0);
-        if (!pending) return result;
-    }
-}
-
-PendingAuth make_pending_auth()
-{
-    return {random_token(), random_token()};
-}
-
-CallbackResult handle_auth_callback(std::optional<PendingAuth>& pending, std::string_view host, std::string_view target,
-    std::chrono::steady_clock::time_point now)
-{
-    constexpr std::string_view path = "/api/local/workshop/oauth/callback";
-    const auto query = target.find('?');
-    if (host != "127.0.0.1:7420" || target.substr(0, query) != path || query == target.npos || !pending)
-        return {CallbackStatus::unrelated, {}, {}};
-    auto decode = [](std::string_view input, std::string& output) {
-        auto hex = [](char c) { return c >= '0' && c <= '9' ? c - '0' : c >= 'a' && c <= 'f' ? c - 'a' + 10 : c >= 'A' && c <= 'F' ? c - 'A' + 10 : -1; };
-        for (size_t i = 0; i < input.size(); ++i) {
-            unsigned char c = input[i];
-            if (c == '%') {
-                if (i + 2 >= input.size() || hex(input[i + 1]) < 0 || hex(input[i + 2]) < 0) return false;
-                c = static_cast<unsigned char>(hex(input[i + 1]) * 16 + hex(input[i + 2])); i += 2;
-            } else if (c == '+') c = ' ';
-            if (c < 32 || c == 127) return false;
-            output += static_cast<char>(c);
-        }
-        return true;
-    };
-    std::map<std::string, std::string> fields;
-    auto remaining = target.substr(query + 1);
-    while (!remaining.empty()) {
-        const auto end = remaining.find('&');
-        const auto part = remaining.substr(0, end);
-        const auto equal = part.find('=');
-        std::string key, value;
-        if (equal == part.npos || !decode(part.substr(0, equal), key) || key.empty() ||
-            !decode(part.substr(equal + 1), value) || !fields.emplace(key, value).second)
-            return {CallbackStatus::invalid, {}, {}};
-        if (end == remaining.npos) break;
-        remaining.remove_prefix(end + 1);
-        if (remaining.empty()) return {CallbackStatus::invalid, {}, {}};
-    }
-    const auto state = fields.find("state");
-    if (state == fields.end() || state->second.size() != pending->state.size()) return {CallbackStatus::unrelated, {}, {}};
-    unsigned char difference = 0;
-    for (size_t i = 0; i < pending->state.size(); ++i) difference |= state->second[i] ^ pending->state[i];
-    if (difference) return {CallbackStatus::unrelated, {}, {}};
-    auto auth = std::move(*pending);
-    pending.reset();
-    if (now < auth.started || now - auth.started > std::chrono::minutes(5)) return {CallbackStatus::expired, {}, {}};
-    const auto code = fields.find("code"), error = fields.find("error");
-    if (code != fields.end() && error == fields.end()) {
-        auto& value = code->second;
-        if (value.size() > static_cast<size_t>((std::numeric_limits<int>::max)())) return {CallbackStatus::invalid, {}, {}};
-        int length = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, value.data(), static_cast<int>(value.size()), nullptr, 0);
-        if (!length) return {CallbackStatus::invalid, {}, {}};
-        std::wstring wide(length, L'\0');
-        MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, value.data(), static_cast<int>(value.size()), wide.data(), length);
-        size_t first = 0;
-        while (first < wide.size() && js_whitespace(wide[first])) ++first;
-        if (first == wide.size()) value.clear();
-        else {
-            size_t last = wide.size();
-            while (last > first && js_whitespace(wide[last - 1])) --last;
-            int start = WideCharToMultiByte(CP_UTF8, 0, wide.data(), static_cast<int>(first), nullptr, 0, nullptr, nullptr);
-            int count = WideCharToMultiByte(CP_UTF8, 0, wide.data() + first, static_cast<int>(last - first), nullptr, 0, nullptr, nullptr);
-            value = value.substr(start, count);
-        }
-        if (valid_filter(value, 512) && !valid_filter(value, 3) &&
-            valid_filter(auth.verifier, 128) && !valid_filter(auth.verifier, 42) &&
-            auth.verifier.find_first_not_of("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~") == std::string::npos)
-            return {CallbackStatus::success, value, std::move(auth.verifier)};
-    }
-    if (error != fields.end() && code == fields.end() && !error->second.empty()) return {CallbackStatus::cancelled, {}, {}};
-    return {CallbackStatus::invalid, {}, {}};
 }
 
 std::string pkce_challenge(std::string_view verifier)
@@ -569,6 +334,12 @@ std::string catalog_map_id(const nlohmann::json& item)
 { return item.contains("mapId") && item.at("mapId").is_null() ? std::string{} : item.value("mapId", std::string{}); }
 
 nlohmann::json download(std::string_view code) { return get(download_path(code)); }
+
+nlohmann::json download_for_edit(std::string_view code, std::string_view token)
+{
+    if (!token.empty()) validate_token(token);
+    return get(download_path(code) + L"&edit=1", nullptr, token);
+}
 
 static bool private_doc(const nlohmann::json& value)
 {
@@ -642,28 +413,59 @@ std::string parse_publish_response(const nlohmann::json& value)
     return code;
 }
 
-std::string publish_drill(const WorkshopSession& session, std::string_view title, std::string_view description, const nlohmann::json& doc)
+std::string publish_drill(const WorkshopSession& session, std::string_view title, std::string_view description,
+                         const nlohmann::json& doc, std::string_view source)
 {
     validate_token(session.token);
-    const auto body = publish_payload(title, description, doc).dump();
+    auto payload = publish_payload(title, description, doc);
+    if (!source.empty()) payload["basedOn"] = normalized_code(source);
+    const auto body = payload.dump();
     return parse_publish_response(get(L"/aimval/workshop/v1/workshop", &body, session.token, L"POST"));
 }
 
-void upload_run(const WorkshopSession& session, std::string_view code, std::string_view ticket, std::string_view recording)
+std::string update_drill(const WorkshopSession& session, std::string_view code, std::string_view revision,
+                        std::string_view title, std::string_view description, const nlohmann::json& doc)
+{
+    validate_token(session.token);
+    const auto normalized = normalized_code(code);
+    auto payload = publish_payload(title, description, doc);
+    payload["revision"] = revision;
+    const auto body = payload.dump();
+    const auto result = get(L"/aimval/workshop/v1/workshop/" + encode(normalized), &body, session.token, L"PUT");
+    const auto updated = result.at("updateTime").get<std::string>();
+    if (result.at("shareCode") != normalized || !parse_utc(updated))
+        throw std::runtime_error("Invalid Workshop update response");
+    return updated;
+}
+
+int probe_replay_rules() noexcept
+{
+    try {
+        return supports_dash_dodge_replay(get(L"/aimval/workshop/v1/health", nullptr, {}, L"GET", {}, 1000)) ? 3 : 2;
+    } catch (...) { return 2; }
+}
+
+void upload_run(const WorkshopSession& session, std::string_view code, std::string_view ticket, std::string_view recording, bool needs_dash_replay)
 {
     validate_token(session.token);
     validate_token(ticket);
     const auto path = L"/aimval/workshop/v1/workshop/" + encode(normalized_code(code)) + L"/run";
+    if (needs_dash_replay && probe_replay_rules() < 3)
+        throw std::runtime_error("Workshop replay service is not ready for this recording");
     const auto body = nlohmann::json{{"run", encode_run(recording)}}.dump();
     if (get(path, &body, session.token, L"POST", ticket).value("kept", false) != true)
         throw std::runtime_error("Workshop run was not kept");
 }
 
-std::string download_run(std::string_view code, int place)
+nlohmann::json download_run(std::string_view code, int place)
 {
     if (place < 1 || place > 10) throw std::invalid_argument("Invalid Workshop run place");
-    const auto path = L"/aimval/workshop/v1/workshop/" + encode(normalized_code(code)) + L"/run?place=" + std::to_wstring(place);
-    return decode_run(get(path).at("gz").get<std::string>());
+    const auto normalized = normalized_code(code);
+    const auto path = L"/aimval/workshop/v1/workshop/" + encode(normalized) + L"/run?scene=1&replay=" + std::to_wstring(probe_replay_rules()) + L"&place=" + std::to_wstring(place);
+    auto result = get(path);
+    result["recording"] = nlohmann::json::parse(decode_run(result.at("gz").get<std::string>()));
+    result.erase("gz");
+    return result;
 }
 
 bool score_eligible(std::string_view account, std::string_view code, const av::sim::DrillFile& published, const nlohmann::json& identity, const nlohmann::json& current)
@@ -678,7 +480,7 @@ bool score_eligible(std::string_view account, std::string_view code, const av::s
     } catch (...) { return false; }
 }
 
-nlohmann::json submit_verified_score(const WorkshopSession& session, std::string_view account, std::string_view code, const av::sim::DrillFile& published, const nlohmann::json& payload)
+nlohmann::json submit_verified_score(const WorkshopSession& session, std::string_view account, std::string_view code, const av::sim::DrillFile& published, const nlohmann::json& payload, bool builtin)
 {
     validate_token(session.token);
     if (!session.account_id || *session.account_id != account || account.empty()) throw std::runtime_error("Workshop account changed");
@@ -689,15 +491,21 @@ nlohmann::json submit_verified_score(const WorkshopSession& session, std::string
     const auto killed = payload.at("killed").get<double>(), total = payload.at("total").get<double>();
     if (score < 0 || score > 1e9 || seconds < 0 || seconds > 86400 || accuracy < 0 || accuracy > 1 || killed < 0 || total < killed || total > 1e6 || std::floor(killed) != killed || std::floor(total) != total) throw std::runtime_error("Invalid Workshop score");
     const auto identity = fetch_identity(session.token);
-    const auto current = download(code);
-    if (!score_eligible(account, code, published, identity, current)) throw std::runtime_error("Workshop score verification failed");
-    const auto body = payload.dump();
+    auto request = payload;
+    if (builtin) {
+        if (identity.at("user").at("id").get<std::string>() != account) throw std::runtime_error("Workshop account changed");
+    } else {
+        const auto current = download(code);
+        if (!score_eligible(account, code, published, identity, current)) throw std::runtime_error("Workshop score verification failed");
+        request["revision"] = current.at("item").at("updateTime");
+    }
+    const auto body = request.dump();
     return get(L"/aimval/workshop/v1/workshop/" + encode(normalized_code(code)) + L"/scores", &body, session.token, L"POST");
 }
 
-std::wstring scores_path(std::string_view code)
+std::wstring scores_path(std::string_view code, int replay_rules)
 {
-    return L"/aimval/workshop/v1/workshop/" + encode(normalized_code(code)) + L"/scores?period=rolling&limit=100";
+    return L"/aimval/workshop/v1/workshop/" + encode(normalized_code(code)) + L"/scores?period=rolling&limit=100&replay=" + std::to_wstring(replay_rules >= 3 ? 3 : 2);
 }
 
 namespace {
@@ -808,7 +616,14 @@ void validate_scores(const nlohmann::json& value)
 }
 
 nlohmann::json boards() { auto result = get(L"/aimval/workshop/v1/boards"); validate_boards(result); return result; }
-nlohmann::json scores(std::string_view code, std::string_view token) { auto result = get(scores_path(code), nullptr, token); validate_scores(result); return result; }
+nlohmann::json scores(std::string_view code, std::string_view token)
+{
+    const auto normalized = normalized_code(code);
+    if (!token.empty()) validate_token(token);
+    auto result = get(scores_path(normalized, probe_replay_rules()), nullptr, token);
+    validate_scores(result);
+    return result;
+}
 void save_drill(std::string_view code, const std::filesystem::path& folder, const nlohmann::json& contents)
 {
     const auto normalized = normalized_code(code);
@@ -833,17 +648,22 @@ void save_drill(std::string_view code, const std::filesystem::path& folder, cons
 
 av::sim::DrillFile prepare_play_copy(std::string_view code, const std::filesystem::path& folder, const nlohmann::json& published)
 {
+    static std::mutex cache_mutex;
+    const std::scoped_lock lock(cache_mutex);
     const auto normalized = normalized_code(code);
     auto drill = av::sim::parse_drill(published, "workshop.json");
     if (normalized_code(drill.item.shareCode) != normalized)
         throw std::runtime_error("Workshop share code does not match drill");
     const auto path = folder / ("workshop-" + normalized + ".json");
+    const auto previous_path = folder / ".workshop-cache" / (normalized + ".json");
+    const auto remember = [&] { aimval::save_player_json(previous_path, published); };
     HANDLE file = CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING,
         FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
     if (file == INVALID_HANDLE_VALUE) {
         if (GetLastError() != ERROR_FILE_NOT_FOUND && GetLastError() != ERROR_PATH_NOT_FOUND)
             throw std::runtime_error("Could not open Workshop drill copy");
         save_drill(code, folder, published);
+        remember();
         return drill;
     }
     BY_HANDLE_FILE_INFORMATION info{};
@@ -858,8 +678,48 @@ av::sim::DrillFile prepare_play_copy(std::string_view code, const std::filesyste
     if (!ok)
         throw std::runtime_error("Workshop drill copy is invalid or has been changed");
     const auto existing = nlohmann::json::parse(bytes, nullptr, false);
-    if (existing.is_discarded() || existing != published)
+    if (existing.is_discarded())
         throw std::runtime_error("Workshop drill copy is invalid or has been changed");
+    if (existing != published) {
+        std::ifstream snapshot(previous_path, std::ios::binary);
+        const auto known = snapshot && nlohmann::json::parse(snapshot, nullptr, false) == existing;
+        snapshot.close();
+        if (known) {
+            const auto old_revision = parse_utc(existing.at("item").value("updateTime", std::string{}));
+            const auto new_revision = parse_utc(published.at("item").value("updateTime", std::string{}));
+            if (old_revision && new_revision && *old_revision < *new_revision) {
+                aimval::save_player_json(path, published);
+                remember();
+                return drill;
+            }
+        }
+        throw std::runtime_error("Workshop drill copy is invalid or has been changed");
+    }
+    if (!std::filesystem::exists(previous_path)) remember();
     return drill;
+}
+
+bool refresh_downloads(const std::filesystem::path& folder, const nlohmann::json& items)
+{
+    bool changed = false;
+    if (!items.is_array()) return changed;
+    for (const auto& item : items) {
+        try {
+            const auto code = normalized_code(item.at("shareCode").get<std::string>());
+            std::ifstream snapshot(folder / ".workshop-cache" / (code + ".json"), std::ios::binary);
+            if (!snapshot) continue;
+            const auto old = nlohmann::json::parse(snapshot);
+            snapshot.close();
+            const auto cached = parse_utc(old.at("item").at("updateTime").get<std::string>());
+            const auto latest = parse_utc(item.at("updateTime").get<std::string>());
+            if (cached && latest && *cached < *latest) {
+                (void)prepare_play_copy(code, folder, download(code));
+                changed = true;
+            }
+        } catch (const std::exception&) {
+            // A local edit or failed download leaves the current copy intact.
+        }
+    }
+    return changed;
 }
 }

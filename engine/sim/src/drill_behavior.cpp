@@ -404,10 +404,299 @@ void strafe_plan(Bot& bot, const StrafeBehavior& strafe)
     bot.strafeWaiting = false;
 }
 
+struct FlowPath {
+    double x, y, z, vx = 0, vy = 0, vz = 0;
+};
+
+bool fly_flow(FlowPath& p, const nlohmann::json& F, Vec3 way, double age)
+{
+    constexpr double dt = tick_seconds;
+    const double drive = F.value("drive", 0.4), run = F.value("runSpeed", 7.0);
+    if (age < drive) {
+        const double speed = F.value("speed", 22.5) * (1 - 0.0522 * std::pow(age / 0.4, 3));
+        p.vx = way.x * speed;
+        p.vz = way.z * speed;
+        p.vy = way.y * speed + F.value("lift", 5.0);
+    } else {
+        p.vy -= F.value("gravity", 20.19) * dt;
+        const double flat = std::hypot(p.vx, p.vz);
+        const double brake = p.y <= 0 ? F.value("friction", 4.75) * flat : F.value("airBrake", 13.0);
+        const double keep = flat > run ? std::max(run, flat - brake * dt) / flat : 1;
+        p.vx *= keep;
+        p.vz *= keep;
+    }
+    p.x += p.vx * dt;
+    p.y += p.vy * dt;
+    p.z += p.vz * dt;
+    if (p.y <= 0) {
+        p.y = 0;
+        p.vy = std::max(p.vy, 0.0);
+    }
+    return age < drive || p.y > 0 || std::hypot(p.vx, p.vz) > run + 1e-6;
+}
+
+bool flow_step(Bot& bot, const nlohmann::json& H, const nlohmann::json& F, const Frame& frame)
+{
+    auto& s = bot.airHop;
+    const double windup = F.value("windup", 0.7);
+    const auto wait = [&] {
+        const auto& every = F.at("every");
+        return bot.rng.range(SceneRange{every.at(0).get<double>(), every.at(1).get<double>()});
+    };
+    if (s.flowAt < 0) s.flowAt = frame.elapsed + wait();
+    if (s.flow == 0) {
+        if (frame.elapsed < s.flowAt) return false;
+        const double box = F.value("box", H.at("box").get<double>());
+        const auto free = [&](const FlowPath& p) {
+            if (std::abs(p.x) > box || std::abs(p.z) > box) return false;
+            if (const auto it = H.find("avoid"); it != H.end() && it->is_array()) {
+                for (const auto& c : *it) {
+                    if (p.y < c.at("h").get<double>()
+                        && std::hypot(p.x - c.at("x").get<double>(), p.z - c.at("z").get<double>())
+                            < c.at("r").get<double>() + 0.5) return false;
+                }
+            }
+            if (const auto it = H.find("avoidRect"); it != H.end() && it->is_array()) {
+                for (const auto& q : *it) {
+                    if (p.y < q.at("h").get<double>()
+                        && p.x > q.at("x0").get<double>() - 0.5 && p.x < q.at("x1").get<double>() + 0.5
+                        && p.z > q.at("z0").get<double>() - 0.5 && p.z < q.at("z1").get<double>() + 0.5) return false;
+                }
+            }
+            return true;
+        };
+        const auto& pitches = F.contains("pitchDeg") ? F.at("pitchDeg") : nlohmann::json::array({-30.0, 20.0});
+        const double reach = F.value("reach", 0.0);
+        double best = -1;
+        for (int tries = 0; tries < 24 && best < reach; ++tries) {
+            const double a = std::atan2(-s.z, -s.x) + (bot.rng.next() - 0.5) * 2.4;
+            const double pitch = bot.rng.range(SceneRange{pitches.at(0).get<double>(), pitches.at(1).get<double>()})
+                * std::numbers::pi / 180;
+            const Vec3 way{std::cos(a) * std::cos(pitch), std::sin(pitch), std::sin(a) * std::cos(pitch)};
+            FlowPath path{s.x, std::max(0.0, s.y), s.z};
+            bool open = true;
+            for (int i = 0; open && fly_flow(path, F, way, i * tick_seconds); ++i) open = free(path) && i < 512;
+            const double far = std::hypot(path.x - s.x, path.z - s.z);
+            if (!open || !free(path) || far <= best) continue;
+            best = far;
+            s.flowX = way.x;
+            s.flowY = way.y;
+            s.flowZ = way.z;
+        }
+        if (best >= 0) {
+            s.flow = 1;
+            s.flowAt = frame.elapsed + windup;
+            s.vx = s.vy = s.vz = s.turn = 0;
+            s.hasPad = false;
+            return true;
+        }
+        s.flowAt = frame.elapsed + 0.1;
+        return false;
+    }
+    if (s.flow == 1) {
+        if (frame.elapsed < s.flowAt) return true;
+        s.flow = 2;
+        s.flowAge = 0;
+    }
+    FlowPath path{s.x, std::max(0.0, s.y), s.z, s.vx, s.vy, s.vz};
+    const bool flying = fly_flow(path, F, {s.flowX, s.flowY, s.flowZ}, s.flowAge * tick_seconds);
+    ++s.flowAge;
+    s.x = path.x;
+    s.y = path.y;
+    s.z = path.z;
+    s.vx = path.vx;
+    s.vy = path.vy;
+    s.vz = path.vz;
+    if (!flying) {
+        s.flow = 0;
+        s.flowAt = frame.elapsed + wait();
+    }
+    return true;
+}
+
+void airhop_step(Bot& bot, const nlohmann::json& H, const Frame& frame)
+{
+    constexpr double dt = tick_seconds;
+    const double G = H.value("gravity", 18.0);
+    const double hv = H.value("hopVy", 5.2);
+    const auto& speedArr = H.at("speed");
+    const double speedMin = speedArr.at(0).get<double>();
+    const double speedMax = speedArr.at(1).get<double>();
+    const double padVy = H.value("padVy", 14.0);
+    const double padSpeed = H.value("padSpeed", 7.0);
+    const double padChance = H.value("padChance", 0.15);
+    const double box = H.at("box").get<double>();
+
+    auto& s = bot.airHop;
+    if (!s.active) {
+        const double a = bot.rng.next() * 6.283;
+        s.active = true;
+        s.x = bot.view.position.x;
+        s.z = bot.view.position.z;
+        s.y = 0.0;
+        s.vx = std::cos(a) * speedMin;
+        s.vz = std::sin(a) * speedMin;
+        s.vy = 0.0;
+        s.turn = 0.0;
+        s.hasPad = false;
+        s.since = 0.0;
+    }
+    const auto place = [&] {
+        bot.view.position.x = s.x;
+        bot.view.position.z = s.z;
+        bot.view.offset.y += s.y;
+        bot.strafe.speed = std::hypot(s.vx, s.vz);
+        const bool air = s.y > 0.02 || s.vy > 0.0;
+        bot.jumpStart = air ? (bot.jumpStart >= 0.0 ? bot.jumpStart : frame.elapsed) : never;
+    };
+    if (const auto it = H.find("flow"); it != H.end() && it->is_object() && flow_step(bot, H, *it, frame)) {
+        place();
+        return;
+    }
+    const double sp = std::hypot(s.vx, s.vz);
+    s.since += dt;
+    if (s.y <= 0.0 && s.vy <= 0.0) {
+        bool launched = false;
+        if (const auto it = H.find("pads"); it != H.end() && it->is_array()) {
+            for (const auto& p : *it) {
+                const double px = p.at(0).get<double>();
+                const double pz = p.at(1).get<double>();
+                if (std::hypot(px - s.x, pz - s.z) < 1.3) {
+                    const double a = std::atan2(-s.z, -s.x) + (bot.rng.next() - 0.5) * 2.2;
+                    s.vx = std::cos(a) * padSpeed;
+                    s.vz = std::sin(a) * padSpeed;
+                    s.vy = padVy;
+                    s.turn = 0.0;
+                    s.hasPad = false;
+                    launched = true;
+                    break;
+                }
+            }
+        }
+        if (!launched) {
+            if (!s.hasPad && bot.rng.next() < padChance) {
+                if (const auto it = H.find("pads"); it != H.end() && it->is_array()) {
+                    double bd = 1e9;
+                    for (const auto& p : *it) {
+                        const double px = p.at(0).get<double>();
+                        const double pz = p.at(1).get<double>();
+                        const double d = std::hypot(px - s.x, pz - s.z);
+                        if (d > 3.0 && d < bd) {
+                            bd = d;
+                            s.hasPad = true;
+                            s.padX = px;
+                            s.padZ = pz;
+                        }
+                    }
+                }
+            }
+            if (s.hasPad) {
+                const double dx = s.padX - s.x;
+                const double dz = s.padZ - s.z;
+                const double d = std::hypot(dx, dz) > 0.0 ? std::hypot(dx, dz) : 1.0;
+                const double hops = std::max(1.0, std::round(d / 6.0));
+                const double v = std::min(speedMax, d / hops / (2.0 * hv / G));
+                s.vx = dx / d * v;
+                s.vz = dz / d * v;
+                s.turn = 0.0;
+            } else {
+                const double w = std::max(speedMin, std::min(speedMax, sp + 1.2));
+                if (sp > 0.1) {
+                    s.vx *= w / sp;
+                    s.vz *= w / sp;
+                }
+                if (bot.rng.next() < 0.45) {
+                    s.turn = (bot.rng.next() < 0.5 ? -1.0 : 1.0) * (0.8 + bot.rng.next() * 1.6);
+                }
+            }
+            s.vy = hv;
+        }
+    } else if (!s.hasPad && s.turn != 0.0) {
+        const double a = s.turn * dt;
+        const double c = std::cos(a);
+        const double q = std::sin(a);
+        const double x = s.vx * c - s.vz * q;
+        s.vz = s.vx * q + s.vz * c;
+        s.vx = x;
+    }
+    const double edge = box - 2.5;
+    if (!s.hasPad && (std::abs(s.x) > edge || std::abs(s.z) > edge)) {
+        double d = std::atan2(-s.z, -s.x) - std::atan2(s.vz, s.vx);
+        d = std::atan2(std::sin(d), std::cos(d));
+        s.turn = (d > 0.0 ? 1.0 : (d < 0.0 ? -1.0 : 0.0)) * 3.2;
+    }
+    s.vy -= G * dt;
+    double nx = s.x + s.vx * dt;
+    double nz = s.z + s.vz * dt;
+    const double ny = s.y + s.vy * dt;
+    if (const auto it = H.find("avoid"); it != H.end() && it->is_array()) {
+        for (const auto& c : *it) {
+            if (ny >= c.at("h").get<double>()) {
+                continue;
+            }
+            const double cx = c.at("x").get<double>();
+            const double cz = c.at("z").get<double>();
+            const double cr = c.at("r").get<double>();
+            const double dx = nx - cx;
+            const double dz = nz - cz;
+            const double d = std::hypot(dx, dz);
+            if (d < cr + 0.45) {
+                const double denom = d > 0.0 ? d : 1.0;
+                const double ux = dx / denom;
+                const double uz = dz / denom;
+                const double k = s.vx * ux + s.vz * uz;
+                if (k < 0.0) {
+                    s.vx -= 2.0 * k * ux;
+                    s.vz -= 2.0 * k * uz;
+                }
+                nx = cx + ux * (cr + 0.45);
+                nz = cz + uz * (cr + 0.45);
+                s.hasPad = false;
+            }
+        }
+    }
+    if (const auto it = H.find("avoidRect"); it != H.end() && it->is_array()) {
+        for (const auto& q : *it) {
+            if (ny >= q.at("h").get<double>()) {
+                continue;
+            }
+            const double x0 = q.at("x0").get<double>() - 0.45;
+            const double x1 = q.at("x1").get<double>() + 0.45;
+            const double z0 = q.at("z0").get<double>() - 0.45;
+            const double z1 = q.at("z1").get<double>() + 0.45;
+            if (nx > x0 && nx < x1 && nz > z0 && nz < z1) {
+                const double ex = std::min(nx - x0, x1 - nx);
+                const double ez = std::min(nz - z0, z1 - nz);
+                if (ex < ez) {
+                    s.vx = -s.vx;
+                    nx = s.x;
+                } else {
+                    s.vz = -s.vz;
+                    nz = s.z;
+                }
+                s.hasPad = false;
+            }
+        }
+    }
+    const double boxX = std::max(box, std::abs(s.x)), boxZ = std::max(box, std::abs(s.z));
+    s.x = std::clamp(nx, -boxX, boxX);
+    s.z = std::clamp(nz, -boxZ, boxZ);
+    s.y = ny;
+    if (s.y <= 0.0 && s.vy < 0.0) {
+        s.y = 0.0;
+        s.vy = 0.0;
+    }
+    place();
+}
+
 void strafe_step(Bot& bot, const StrafeBehavior& strafe, const Frame& frame)
 {
     if (!bot.view.alive) {
         bot.strafe.speed = 0;
+        return;
+    }
+    if (const auto it = strafe.extras.find("airHop"); it != strafe.extras.end() && it->is_object()) {
+        airhop_step(bot, *it, frame);
         return;
     }
     const auto axis = strafe_axis(bot);
@@ -748,7 +1037,7 @@ std::optional<double> ground(const Frame& frame, Vec3 position, double above, do
 
 // port: app/site/next/js/BiMsX6Xn.js (beautified 47324-47326) @f74986c
 bool step_crosshair_sensor(const CrosshairTrigger& cfg, Bot::CrosshairSensor& state,
-                           Random& rng, std::span<const Bot> bots, const Frame& frame)
+                           Random& rng, std::span<const Bot> bots, const Frame& frame, std::string_view owner)
 {
     if (state.fired) return true;
     if (state.readyAt) {
@@ -764,11 +1053,22 @@ bool step_crosshair_sensor(const CrosshairTrigger& cfg, Bot::CrosshairSensor& st
                    -std::cos(frame.playerYaw) * cp};
     std::optional<double> wallDist;
     bool hit = false;
+    const Bot* killedTarget = nullptr;
     if (frame.bodies) {
         DrillBodies::Shapes shapes;
         for (const auto& target : bots) {
-            if (!target.view.alive || !target.view.body ||
-                std::ranges::find(cfg.targets, target.view.templateId) == cfg.targets.end()) continue;
+            if (std::ranges::find(cfg.targets, target.view.templateId) == cfg.targets.end()) continue;
+            if (!target.view.alive) {
+                if (frame.openVaimReplay && target.killedTick >= static_cast<std::int64_t>(target.view.bornTick) &&
+                    std::ranges::find(target.replayTriggerUses, std::pair{owner, target.killedTick}) ==
+                        target.replayTriggerUses.end()) {
+                    killedTarget = &target;
+                    hit = true;
+                    break;
+                }
+                continue;
+            }
+            if (!target.view.body) continue;
             for (const auto& shape : frame.bodies->place(*target.view.body, bot_pose(target.view), shapes)) {
                 if ((cfg.zone == CrosshairZone::head && shape.zone != HitZone::head) ||
                     (cfg.zone == CrosshairZone::body && shape.zone == HitZone::head)) continue;
@@ -802,6 +1102,7 @@ bool step_crosshair_sensor(const CrosshairTrigger& cfg, Bot::CrosshairSensor& st
         if (!state.dwellTarget) state.dwellTarget = rng.range(cfg.dwell);
         state.dwell += tick_seconds;
         if (state.dwell >= *state.dwellTarget) {
+            if (killedTarget) killedTarget->replayTriggerUses.emplace_back(owner, killedTarget->killedTick);
             const double delay = rng.range(cfg.delay);
             if (delay <= 0.0) {
                 state.dwell = 0.0;
@@ -831,7 +1132,63 @@ bool crosshair_ready(Bot& bot, const Frame& frame)
             state.fired = false;
         }
     }
-    return step_crosshair_sensor(cfg, state, bot.rng, frame.actors, frame);
+    return step_crosshair_sensor(cfg, state, bot.rng, frame.actors, frame, bot.view.spawnerId);
+}
+
+// port: openVaim app/site/next/js/BiMsX6Xn.js O0, DN, UU, sN @v1.6.2
+double decay_scale(const DecayBehavior& decay, double age)
+{
+    constexpr double born = 0.08;
+    if (age <= 0) {
+        return born;
+    }
+    if (age >= decay.lifetime) {
+        return 0;
+    }
+    if (decay.growTime > 0 && age < decay.growTime) {
+        return born + (1 - born) * (age / decay.growTime);
+    }
+    const double span = std::max(1e-6, decay.lifetime - decay.growTime);
+    return 1 - (1 - decay.minScale) * std::clamp((age - decay.growTime) / span, 0.0, 1.0);
+}
+
+double age_of(const Bot& bot, const Frame& frame)
+{
+    return static_cast<double>(frame.tick - static_cast<std::int64_t>(bot.view.bornTick)) * tick_seconds;
+}
+
+void sway_step(Bot& bot, const SwayBehavior& sway, const Frame& frame)
+{
+    constexpr double pi = 3.14159265358979323846;
+    constexpr double golden = 1.6180339887498949;
+    const double angle = 2 * pi * sway.frequency * frame.elapsed;
+    const double side = std::sin(angle + bot.swayPhase) * sway.amplitudeX;
+    bot.view.offset += strafe_axis(bot) * side;
+    bot.view.offset.y += std::sin(angle / golden + bot.swayPhase + pi / 2) * sway.amplitudeY;
+}
+
+void blink_step(Bot& bot, const BlinkBehavior& blink, const Frame& frame)
+{
+    if (!bot.view.alive || bot.relocate || frame.elapsed < bot.blinkUntil) {
+        return;
+    }
+    bot.view.visible = !bot.view.visible;
+    bot.blinkUntil = frame.elapsed + bot.rng.range(bot.view.visible ? blink.visible : blink.hidden);
+}
+
+void decay_step(Bot& bot, const DecayBehavior& decay, const Frame& frame)
+{
+    if (!bot.view.alive) {
+        return;
+    }
+    const double age = age_of(bot, frame);
+    if (age >= decay.lifetime) {
+        bot.view.alive = bot.view.visible = false;
+        bot.view.scale = 0;
+        bot.expiredTick = frame.tick;
+        return;
+    }
+    bot.view.scale = decay_scale(decay, age);
 }
 
 void initialize(Bot& bot, const Frame& frame)
@@ -861,6 +1218,14 @@ void initialize(Bot& bot, const Frame& frame)
             bot.jumpStart = never;
         } else if (behavior.as<PathBehavior>()) {
             bot.path = {};
+        } else if (behavior.as<SwayBehavior>()) {
+            bot.swayPhase = bot.rng.next() * 2 * 3.14159265358979323846;
+        } else if (const auto* blink = behavior.as<BlinkBehavior>()) {
+            bot.view.visible = true;
+            bot.blinkUntil = frame.elapsed + bot.rng.range(blink->visible);
+        } else if (const auto* decay = behavior.as<DecayBehavior>()) {
+            bot.expiredTick = -1;
+            bot.view.scale = decay_scale(*decay, std::max(0.0, age_of(bot, frame)));
         }
     }
 }
@@ -874,9 +1239,21 @@ void update_bot(Bot& bot, const Frame& frame)
     if (bot.actor->studioCrouch) {
         bot.speedScale *= 1 - (1 - frame.settings.crouchSpeedRatio) * bot.view.crouch;
     }
-    bot.view.offset = {};
+    bot.speedScale *= bot.hush.moveScale;
+    const auto now = static_cast<std::int64_t>(frame.tick);
+    const bool hushHold = now < bot.hush.holdUntil;
+    const auto heldOffset = bot.view.offset;
+    bot.view.offset = hushHold ? heldOffset : Vec3{};
     const bool crosshairHold = bot.actor->crosshairTrigger && bot.view.alive && !crosshair_ready(bot, frame);
     for (const auto& behavior : bot.actor->behaviors) {
+        if (hushHold) {
+            if (const auto* respawn = behavior.as<RespawnBehavior>()) {
+                respawn_step(bot, *respawn, frame);
+            } else if (const auto* shooter = behavior.as<ShooterBehavior>()) {
+                update_shooter(bot, *shooter, frame);
+            }
+            continue;
+        }
         if (crosshairHold && !behavior.as<RespawnBehavior>()) {
             if (const auto* shooter = behavior.as<ShooterBehavior>(); shooter && !bot.actor->crosshairTrigger->holdShooter) {
                 update_shooter(bot, *shooter, frame);
@@ -895,6 +1272,12 @@ void update_bot(Bot& bot, const Frame& frame)
             jump_step(bot, *jump, frame);
         } else if (const auto* shooter = behavior.as<ShooterBehavior>()) {
             update_shooter(bot, *shooter, frame);
+        } else if (const auto* sway = behavior.as<SwayBehavior>()) {
+            sway_step(bot, *sway, frame);
+        } else if (const auto* blink = behavior.as<BlinkBehavior>()) {
+            blink_step(bot, *blink, frame);
+        } else if (const auto* decay = behavior.as<DecayBehavior>()) {
+            decay_step(bot, *decay, frame);
         } else if (const auto* replay = behavior.as<ReplayBehavior>(); replay && bot.view.alive) {
             if (bot.replayBorn != bot.view.bornTick) {
                 restart_replay(bot, *replay);

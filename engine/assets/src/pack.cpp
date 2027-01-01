@@ -7,6 +7,7 @@
 #include <bit>
 #include <cstring>
 #include <fstream>
+#include <future>
 #include <memory>
 #include <stdexcept>
 #include <string>
@@ -143,6 +144,24 @@ Pack from_ffi_pack(const AvPack& ffi)
     Pack out;
     out.source_key = ffi.source_key;
 
+    // Textures are most of a map, so they copy next to the geometry and free each source at once.
+    auto textures = std::async(std::launch::async, [&] {
+        out.scene.textures.reserve(ffi.scene.texture_count);
+        for (std::size_t i = 0; i < ffi.scene.texture_count; ++i) {
+            out.scene.textures.push_back(from_ffi_texture(ffi.scene.textures[i]));
+            av_pack_drop_mips(&ffi, i, false);
+        }
+        out.images.reserve(ffi.image_count);
+        for (std::size_t i = 0; i < ffi.image_count; ++i) {
+            const auto& img = ffi.images[i];
+            PackedImage image;
+            image.name = to_string(img.name, img.name_len);
+            image.texture = from_ffi_texture(img.texture);
+            out.images.push_back(std::move(image));
+            av_pack_drop_mips(&ffi, i, true);
+        }
+    });
+
     out.scene.meshes.reserve(ffi.scene.mesh_count);
     for (std::size_t i = 0; i < ffi.scene.mesh_count; ++i) {
         const auto& m = ffi.scene.meshes[i];
@@ -153,8 +172,10 @@ Pack from_ffi_pack(const AvPack& ffi)
             const auto& p = m.primitives[j];
             Primitive prim;
             if (p.vertices && p.vertex_count > 0) {
-                prim.vertices.resize(p.vertex_count);
-                std::memcpy(prim.vertices.data(), p.vertices, p.vertex_count * sizeof(Vertex));
+                prim.vertices.reserve(p.vertex_count);
+                for (const auto& vertex : std::span(p.vertices, p.vertex_count)) {
+                    prim.vertices.push_back(std::bit_cast<Vertex>(vertex));
+                }
             }
             if (p.indices && p.index_count > 0) {
                 prim.indices.assign(p.indices, p.indices + p.index_count);
@@ -202,11 +223,6 @@ Pack from_ffi_pack(const AvPack& ffi)
         out.scene.materials.push_back(std::move(mat));
     }
 
-    out.scene.textures.reserve(ffi.scene.texture_count);
-    for (std::size_t i = 0; i < ffi.scene.texture_count; ++i) {
-        out.scene.textures.push_back(from_ffi_texture(ffi.scene.textures[i]));
-    }
-
     if (ffi.scene.roots && ffi.scene.root_count > 0) {
         out.scene.roots.assign(ffi.scene.roots, ffi.scene.roots + ffi.scene.root_count);
     }
@@ -217,21 +233,13 @@ Pack from_ffi_pack(const AvPack& ffi)
         PackedBlob blob;
         blob.name = to_string(b.name, b.name_len);
         if (b.data && b.data_len > 0) {
-            blob.bytes.resize(b.data_len);
-            std::memcpy(blob.bytes.data(), b.data, b.data_len);
+            const auto bytes = std::as_bytes(std::span(b.data, b.data_len));
+            blob.bytes.assign(bytes.begin(), bytes.end());
         }
         out.blobs.push_back(std::move(blob));
     }
 
-    out.images.reserve(ffi.image_count);
-    for (std::size_t i = 0; i < ffi.image_count; ++i) {
-        const auto& img = ffi.images[i];
-        PackedImage image;
-        image.name = to_string(img.name, img.name_len);
-        image.texture = from_ffi_texture(img.texture);
-        out.images.push_back(std::move(image));
-    }
-
+    textures.get();
     return out;
 }
 
@@ -258,7 +266,9 @@ std::uint64_t hash_sources(std::span<const SourceFile> files)
     });
 
     Hash hash;
-    hash.update(&pack_version, sizeof(pack_version));
+    // Source keys also identify baked lighting, which survives pack encoding changes.
+    constexpr std::uint32_t source_key_version = 1;
+    hash.update(&source_key_version, sizeof(source_key_version));
     for (const auto* file : sorted) {
         auto input = open_input(file->path);
         const auto size = start_input(input);
@@ -422,6 +432,25 @@ Pack read_pack(const std::filesystem::path& path)
         throw std::runtime_error(path.string() + ": " + take_error(err));
     }
     return from_ffi_pack(guard.pack);
+}
+
+MapMinimap map_minimap(const Pack& pack, std::string map)
+{
+    MapMinimap out{std::move(map), {}, {}};
+    for (const auto& image : pack.images) {
+        if (image.name.ends_with(".minimap.png") &&
+            image.texture.format == TextureFormat::rgba8 && !image.texture.mips.empty()) {
+            out.picture = image.texture.mips.front();
+            break;
+        }
+    }
+    for (const auto& blob : pack.blobs) {
+        if (blob.name.ends_with(".minimap.json")) {
+            out.layout.assign(reinterpret_cast<const char*>(blob.bytes.data()), blob.bytes.size());
+            break;
+        }
+    }
+    return out;
 }
 
 bool pack_is_current(const std::filesystem::path& path, std::uint64_t source_key)

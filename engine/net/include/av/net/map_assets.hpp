@@ -30,7 +30,8 @@ inline constexpr std::string_view networkMovementRuleset = "valorant";
 [[nodiscard]] bool is_duel_map(std::string_view map);
 [[nodiscard]] bool verified_asset(const std::filesystem::path& path, const AssetDigest& digest);
 [[nodiscard]] MovementMap load_movement_map(const std::filesystem::path& root,
-                                           const MapAssets& assets, bool duel = false);
+                                           const MapAssets& assets, bool duel = false,
+                                           const std::filesystem::path& ropeOverride = {});
 [[nodiscard]] sim::MovementRules network_movement_rules();
 
 } // namespace av::net

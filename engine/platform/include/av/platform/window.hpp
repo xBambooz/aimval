@@ -23,6 +23,8 @@ struct WindowOptions {
     bool borderless{true};
     bool no_activate{};
     bool hidden{};
+    // Exclusive fullscreen while focused. Needs borderless, the look it falls back to.
+    bool fullscreen{};
 };
 
 class Window {

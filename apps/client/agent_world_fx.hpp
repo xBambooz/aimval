@@ -40,7 +40,9 @@ public:
               unsigned width, unsigned height, const av::MapCamera&, double seconds,
               std::int64_t tick, const av::sim::AbilityState&,
               std::span<const ShieldBot> bots,
-              const av::sim::DrillSpecialView* special = nullptr);
+              const av::sim::DrillSpecialView* special = nullptr,
+              bool baked_reyna = false, bool baked_raze = false, bool iso_pack = false,
+              bool baked_reyna_beam = false);
     void reset();
 
 private:
@@ -143,14 +145,14 @@ private:
     };
     void draw_reyna(ID3D11DeviceContext*, const float* view_projection, const av::MapCamera&,
                     unsigned width, unsigned height, double seconds, std::int64_t tick,
-                    const av::sim::AbilityState&);
+                    const av::sim::AbilityState&, bool baked, bool baked_beam);
     void draw_bot_shields(ID3D11DeviceContext*, const float* view_projection, const av::MapCamera&, double seconds,
                           std::span<const ShieldBot> bots);
     void draw_iso(ID3D11DeviceContext*, const float* view_projection, const av::MapCamera&,
                   unsigned width, unsigned height, double seconds, std::int64_t tick,
-                  const av::sim::AbilityState&);
+                  const av::sim::AbilityState&, bool timer_only);
     void draw_raze(ID3D11DeviceContext*, const float* view_projection, const av::MapCamera&,
-                   double seconds, std::int64_t tick, const av::sim::AbilityState&);
+                   double seconds, std::int64_t tick, const av::sim::AbilityState&, bool);
     // Counter Raze drill: the enemy Raze's Showstopper rocket from the special view.
     void draw_counter_raze(ID3D11DeviceContext*, const float*, double, std::int64_t tick, const av::sim::DrillSpecialView&);
 

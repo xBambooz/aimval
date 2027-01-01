@@ -4,6 +4,8 @@
 
 #include <algorithm>
 #include <cmath>
+#include <limits>
+#include <mutex>
 #include <numbers>
 #include <stdexcept>
 
@@ -11,6 +13,52 @@ namespace av::sim {
 namespace {
 
 using nlohmann::json;
+constexpr std::uint32_t switchContact = 0x80000000u;
+
+DoorHealth read_health(const json& entry, std::string_view mesh, std::string_view brokenMesh = {})
+{
+    DoorHealth health;
+    if (const auto value = entry.find("health"); value != entry.end()) {
+        health.maxHealth = value->get<double>();
+        if (!std::isfinite(health.maxHealth) || health.maxHealth <= 0)
+            throw std::runtime_error("Invalid door object health");
+    }
+    if (const auto stages = entry.find("damageStages"); stages != entry.end()) {
+        if (!health.maxHealth || !stages->is_array() || stages->size() >= DoorHealth::brokenStage)
+            throw std::runtime_error("Invalid door object damageStages");
+        double previous = health.maxHealth;
+        for (const auto& stage : *stages) {
+            DoorDamageStage damage{stage.at("health"), stage.at("mesh")};
+            if (!std::isfinite(damage.health) || damage.health <= 0 || damage.health >= previous ||
+                damage.mesh.empty() || damage.mesh == mesh || damage.mesh == brokenMesh ||
+                damage.mesh.find(':') != std::string::npos ||
+                std::ranges::find(health.stages, damage.mesh, &DoorDamageStage::mesh) != health.stages.end()) {
+                throw std::runtime_error("Invalid door object damage stage");
+            }
+            previous = damage.health;
+            health.stages.push_back(std::move(damage));
+        }
+    }
+    return health;
+}
+
+std::array<Triangle, 12> switch_box(const ShootableSwitch& target)
+{
+    const glm::vec3 low(target.center - target.half);
+    const glm::vec3 high(target.center + target.half);
+    const glm::vec3 points[] = {{low.x, low.y, low.z}, {high.x, low.y, low.z},
+        {high.x, high.y, low.z}, {low.x, high.y, low.z}, {low.x, low.y, high.z},
+        {high.x, low.y, high.z}, {high.x, high.y, high.z}, {low.x, high.y, high.z}};
+    const unsigned faces[][4] = {{0, 3, 2, 1}, {4, 5, 6, 7}, {0, 4, 7, 3},
+        {1, 2, 6, 5}, {0, 1, 5, 4}, {3, 7, 6, 2}};
+    std::array<Triangle, 12> triangles;
+    for (std::size_t i = 0; i < std::size(faces); ++i) {
+        const auto& f = faces[i];
+        triangles[2 * i] = {points[f[0]], points[f[1]], points[f[2]]};
+        triangles[2 * i + 1] = {points[f[0]], points[f[2]], points[f[3]]};
+    }
+    return triangles;
+}
 
 Vec3 rotate_y(const Vec3& p, const Vec3& pivot, double angle)
 {
@@ -61,6 +109,53 @@ std::vector<Triangle> primitive_triangles(const json& primitive, const double* m
     return out;
 }
 
+Vec3 use_eye(Vec3 feet)
+{
+    return {feet.x, feet.y + 1.6, feet.z};
+}
+
+bool usable(const MapDoor& door)
+{
+    return !door.broken() && !door.triggerCenter &&
+        !(door.cycle && door.active()) && door.switchCooldownRemaining <= 0;
+}
+
+std::optional<DoorTransition> press_switch(MapDoor& door)
+{
+    door.switchCooldownRemaining = door.switchCooldown;
+    if (door.cycle) {
+        const bool forward = door.progress == 0;
+        door.phase = forward ? DoorPhase::opening : DoorPhase::closing;
+        return DoorTransition{door.id, forward};
+    }
+    if (door.phase == DoorPhase::closed || door.phase == DoorPhase::closing) {
+        door.phase = DoorPhase::opening;
+        return DoorTransition{door.id, true};
+    }
+    if (door.phase == DoorPhase::open || door.phase == DoorPhase::opening) {
+        door.phase = DoorPhase::closing;
+        return DoorTransition{door.id, false};
+    }
+    return std::nullopt;
+}
+
+constexpr std::size_t legacyDoors = 2;
+
+std::uint16_t pack_door(const MapDoor& door)
+{
+    const auto progress = static_cast<std::uint16_t>(std::lround(door.progress * 16383));
+    return static_cast<std::uint16_t>((static_cast<unsigned>(door.phase) << 14) | progress);
+}
+
+bool apply_door(MapDoor& door, std::uint16_t state)
+{
+    const double progress = static_cast<double>(state & 0x3fff) / 16383;
+    const bool changed = door.progress != progress;
+    door.progress = progress;
+    door.phase = static_cast<DoorPhase>(state >> 14);
+    return changed;
+}
+
 Vec3 triangle_center(const std::vector<Triangle>& tris)
 {
     Vec3 sum{};
@@ -92,8 +187,23 @@ double MapDoor::openness() const
         + (-2 * t3 + 3 * t2) * right->amount + (t3 - t2) * right->arrive * span;
 }
 
+double MapDoor::switch_press_amount(const SwitchPressMotion& press) const
+{
+    if ((!press.hold && !active()) || press.time <= 0) return 0;
+    const bool opening = phase == DoorPhase::opening || phase == DoorPhase::open;
+    const double elapsed = (opening ? progress : 1 - progress) * duration;
+    double amount = std::max(0.0, 1 - std::abs(2 * elapsed / press.time - 1));
+    if (press.hold) {
+        // Pulled whenever the door is heading away from how the round started.
+        const double travel = std::min(1.0, elapsed / press.time);
+        amount = opening != initialOpen ? travel : 1 - travel;
+    }
+    return press.smooth ? amount * amount * (3 - 2 * amount) : amount;
+}
+
 std::vector<Triangle> MapDoor::collision() const
 {
+    if (broken()) return {};
     std::vector<Triangle> out;
     const double amount = openness();
     for (const auto& part : parts) {
@@ -121,15 +231,37 @@ MapDoors MapDoors::load(const std::filesystem::path& definitions, std::string_vi
         !std::filesystem::is_regular_file(collision)) {
         return result;
     }
-    const auto doorDoc = read_json(definitions);
+    auto definitionBytes = read_json_bytes(definitions);
+    const auto doorDoc = json::parse(definitionBytes);
     const auto maps = doorDoc.find("maps");
     if (maps == doorDoc.end() || !maps->contains(std::string(map))) {
         return result;
     }
-    const auto colDoc = read_json(collision);
+    auto collisionBytes = read_json_bytes(collision);
+
+    // Keep one pristine copy. Edits can preserve both file size and modification time.
+    struct CacheEntry {
+        std::string map;
+        std::string definitions;
+        std::string collision;
+        MapDoors doors;
+    };
+    static std::mutex mutex;
+    static std::optional<CacheEntry> cached;
+    {
+        std::lock_guard lock(mutex);
+        if (cached && cached->map == map && cached->definitions == definitionBytes &&
+            cached->collision == collisionBytes) {
+            return cached->doors;
+        }
+    }
+
+    const auto colDoc = json::parse(collisionBytes);
     const auto& prims = colDoc.at("prims");
 
-    for (const auto& entry : maps->at(std::string(map)).at("doors")) {
+    const auto& definition = maps->at(std::string(map));
+    result.keepClosedWithoutBreakage_ = definition.value("keepClosedWithoutBreakage", false);
+    for (const auto& entry : definition.at("doors")) {
         MapDoor door;
         door.id = entry.at("id").get<std::string>();
         const auto kind = entry.value("kind", std::string("slide"));
@@ -137,6 +269,86 @@ MapDoors MapDoors::load(const std::filesystem::path& definitions, std::string_vi
         door.duration = entry.value("duration", 1.0);
         door.cycle = entry.value("cycle", false);
         door.useDistance = entry.value("useDistance", 4.0);
+        door.switchCooldown = entry.value("switchCooldown", 0.0);
+        door.resetOnRound = entry.value("resetOnRound", false);
+        door.switchSight = entry.value("switchSight", 0.0);
+        door.health = read_health(entry, door.id);
+        door.damageLights = entry.value("damageLights", false);
+        constexpr std::string_view surfaces[] = {"ignored", "free", "glass", "dirt", "wood",
+                                                 "concrete", "metal", "impenetrable"};
+        const auto surface = std::ranges::find(surfaces, entry.value("surface", door.health.maxHealth > 0 ? "impenetrable" : "metal"));
+        if (surface == std::end(surfaces))
+            throw std::runtime_error("Unknown surface for door " + door.id);
+        door.surface = static_cast<ShotSurface>(surface - surfaces);
+        if (const auto target = entry.find("shootable"); target != entry.end()) {
+            auto& shot = door.shootable.emplace();
+            shot.mesh = target->at("mesh").get<std::string>();
+            shot.brokenMesh = target->value("brokenMesh", std::string{});
+            shot.health = read_health(*target, shot.mesh, shot.brokenMesh);
+            shot.timer = target->value("timer", 0.0);
+            const auto center = target->at("center").get<std::array<double, 3>>();
+            const auto half = target->at("half").get<std::array<double, 3>>();
+            if (!shot.health.maxHealth || shot.mesh.empty() || shot.mesh == door.id ||
+                shot.mesh == shot.brokenMesh || shot.mesh.find(':') != std::string::npos ||
+                shot.brokenMesh.find(':') != std::string::npos || shot.brokenMesh == door.id ||
+                !std::isfinite(shot.timer) || shot.timer < 0 ||
+                !std::ranges::all_of(center, [](double value) { return std::isfinite(value); }) ||
+                !std::ranges::all_of(half, [](double value) { return std::isfinite(value) && value > 0; })) {
+                throw std::runtime_error("Invalid shootable switch for door " + door.id);
+            }
+            shot.center = {center[0], center[1], center[2]};
+            shot.half = {half[0], half[1], half[2]};
+        }
+        door.initialOpen = entry.value("initialOpen", false);
+        if (door.initialOpen) {
+            door.progress = 1;
+            door.phase = DoorPhase::open;
+        }
+        const auto switches = entry.find("switches");
+        if (switches != entry.end()) {
+            for (const auto& position : *switches) {
+                const auto point = position.get<std::array<double, 3>>();
+                door.switches.emplace_back(point[0], point[1], point[2]);
+            }
+        }
+        if (const auto axes = entry.find("switchAxes"); axes != entry.end()) {
+            for (const auto& axis : *axes) {
+                const auto value = axis.get<std::array<double, 3>>();
+                door.switchAxes.emplace_back(value[0], value[1], value[2]);
+            }
+        }
+        if (const auto motions = entry.find("switchPress"); motions != entry.end()) {
+            if (!motions->is_array() || motions->size() != door.switches.size()) {
+                throw std::runtime_error("switchPress must match switches for door " + door.id);
+            }
+            for (const auto& motion : *motions) {
+                if (motion.is_null()) {
+                    door.switchPress.emplace_back();
+                    continue;
+                }
+                const auto axis = motion.at("axis").get<std::array<double, 3>>();
+                SwitchPressMotion press;
+                press.mesh = motion.at("mesh").get<std::string>();
+                press.axis = Vec3{axis[0], axis[1], axis[2]};
+                press.time = motion.at("time").get<double>();
+                press.angle = motion.value("angle", 0.0) * std::numbers::pi / 180.0;
+                press.offset = motion.value("offset", 0.0);
+                const auto curve = motion.value("curve", std::string("linear"));
+                const double length = glm::length(press.axis);
+                if (press.mesh.empty() || press.mesh.find(':') != std::string::npos ||
+                    !std::isfinite(length) || length <= 0 ||
+                    !std::isfinite(press.time) || press.time <= 0 || press.time > door.duration ||
+                    !std::isfinite(press.angle) || !std::isfinite(press.offset) ||
+                    motion.contains("angle") == motion.contains("offset") ||
+                    (curve != "linear" && curve != "smoothstep")) {
+                    throw std::runtime_error("Invalid switchPress motion for door " + door.id);
+                }
+                press.axis /= length;
+                press.smooth = curve == "smoothstep";
+                press.hold = motion.value("hold", false);
+                door.switchPress.push_back(std::move(press));
+            }
+        }
         if (const auto trigger = entry.find("trigger"); trigger != entry.end()) {
             const auto center = trigger->at("center").get<std::array<double, 3>>();
             const auto half = trigger->at("half").get<std::array<double, 3>>();
@@ -147,6 +359,13 @@ MapDoors MapDoors::load(const std::filesystem::path& definitions, std::string_vi
         }
         const auto& mapData = maps->at(std::string(map));
         door.sounds = mapData.value("sounds", door.sounds);
+        const auto& audioData = entry.contains("movementStopFadeMs") ? entry : mapData;
+        if (const auto fade = audioData.find("movementStopFadeMs"); fade != audioData.end()) {
+            if (!fade->is_number_unsigned() || fade->get<std::uint64_t>() > std::numeric_limits<unsigned>::max()) {
+                throw std::runtime_error("Invalid movementStopFadeMs for door " + door.id);
+            }
+            door.movementStopFadeMs = fade->get<unsigned>();
+        }
         if (const auto motion = mapData.find("motion"); motion != mapData.end()) {
             for (const auto& key : *motion) {
                 const DoorMotionKey frame{key.at(0), key.at(1), key.at(2), key.at(3), key.at(4)};
@@ -163,6 +382,15 @@ MapDoors MapDoors::load(const std::filesystem::path& definitions, std::string_vi
             std::vector<Vec3> centers;
             std::vector<Triangle> all;
             for (const auto& panel : panels) {
+                // A door the map collision leaves out carries its own shape.
+                if (const auto shape = panel.find("primitive"); shape != panel.end()) {
+                    const auto m = panel.at("matrix").get<std::array<double, 12>>();
+                    auto tris = primitive_triangles(*shape, m.data());
+                    centers.push_back(triangle_center(tris));
+                    all.insert(all.end(), tris.begin(), tris.end());
+                    perPanel.push_back(std::move(tris));
+                    continue;
+                }
                 const auto name = panel.at("name").get<std::string>();
                 int index = -1;
                 for (std::size_t i = 0; i < prims.size(); ++i) {
@@ -214,7 +442,8 @@ MapDoors MapDoors::load(const std::filesystem::path& definitions, std::string_vi
                 dir /= len;
                 DoorPart part;
                 part.closed = std::move(perPanel[i]);
-                part.translation = dir * distance;
+                const double lift = entry.value("lift", 0.0);
+                part.translation = lift != 0 ? Vec3{0, lift, 0} : dir * distance;
                 door.parts.push_back(std::move(part));
             }
             door.radius = 0;
@@ -283,21 +512,32 @@ MapDoors MapDoors::load(const std::filesystem::path& definitions, std::string_vi
         }
         result.add(std::move(door));
     }
+    // A primitive may expand into many placed triangles.
+    std::size_t bytes = definitionBytes.size() + collisionBytes.size();
+    for (const auto& door : result.doors()) {
+        for (const auto& part : door.parts) bytes += part.closed.size() * sizeof(Triangle);
+    }
+    if (bytes <= 2 * 1024 * 1024) {
+        CacheEntry entry{std::string(map), std::move(definitionBytes),
+                         std::move(collisionBytes), result};
+        std::lock_guard lock(mutex);
+        cached = std::move(entry);
+    }
     return result;
 }
 
 void MapDoors::add(MapDoor door)
 {
+    door.health.reset();
+    if (door.shootable) door.shootable->health.reset();
     doors_.push_back(std::move(door));
 }
 
 std::uint32_t MapDoors::packed_state() const
 {
     std::uint32_t state = 0;
-    for (std::size_t i = 0; i < std::min<std::size_t>(doors_.size(), 2); ++i) {
-        const auto& door = doors_[i];
-        const auto progress = static_cast<std::uint32_t>(std::lround(door.progress * 16383));
-        state |= ((static_cast<std::uint32_t>(door.phase) << 14) | progress) << (i * 16);
+    for (std::size_t i = 0; i < std::min(doors_.size(), legacyDoors); ++i) {
+        state |= static_cast<std::uint32_t>(pack_door(doors_[i])) << (i * 16);
     }
     return state;
 }
@@ -305,14 +545,26 @@ std::uint32_t MapDoors::packed_state() const
 bool MapDoors::apply_state(std::uint32_t state)
 {
     bool changed = false;
-    for (std::size_t i = 0; i < std::min<std::size_t>(doors_.size(), 2); ++i) {
-        auto& door = doors_[i];
-        const auto packed = (state >> (i * 16)) & 0xffff;
-        const double progress = static_cast<double>(packed & 0x3fff) / 16383;
-        changed |= door.progress != progress;
-        door.progress = progress;
-        door.phase = static_cast<DoorPhase>(packed >> 14);
+    for (std::size_t i = 0; i < std::min(doors_.size(), legacyDoors); ++i) {
+        changed |= apply_door(doors_[i], static_cast<std::uint16_t>(state >> (i * 16)));
     }
+    return changed;
+}
+
+std::vector<std::uint16_t> MapDoors::extra_motion_state() const
+{
+    if (!breakageEnabled_ || doors_.size() <= legacyDoors) return {};
+    std::vector<std::uint16_t> result;
+    result.reserve(doors_.size() - legacyDoors);
+    for (const auto& door : std::span(doors_).subspan(legacyDoors)) result.push_back(pack_door(door));
+    return result;
+}
+
+bool MapDoors::apply_extra_motion_state(std::span<const std::uint16_t> states)
+{
+    if (doors_.size() <= legacyDoors || states.size() != doors_.size() - legacyDoors) return false;
+    bool changed = false;
+    for (std::size_t i = 0; i < states.size(); ++i) changed |= apply_door(doors_[legacyDoors + i], states[i]);
     return changed;
 }
 
@@ -329,6 +581,15 @@ bool MapDoors::update(double seconds)
     transitions_.clear();
     bool changed = false;
     for (auto& door : doors_) {
+        door.switchCooldownRemaining = std::max(0.0, door.switchCooldownRemaining - seconds);
+        if (door.shootable && door.shootable->remaining > 0) {
+            auto& shot = *door.shootable;
+            shot.remaining = std::max(0.0, shot.remaining - seconds);
+            if (shot.remaining == 0) {
+                shot.health.reset();
+                changed = true;
+            }
+        }
         if (!door.active()) continue;
         const double delta = seconds / std::max(1e-6, door.duration);
         if (door.phase == DoorPhase::opening) {
@@ -349,6 +610,28 @@ bool MapDoors::update(double seconds)
     return changed;
 }
 
+bool MapDoors::reset_round()
+{
+    bool moved = false;
+    transitions_.clear();
+    for (auto& door : doors_) {
+        moved |= door.broken();
+        door.health.reset();
+        if (door.shootable) {
+            moved |= door.shootable->health.broken();
+            door.shootable->health.reset();
+            door.shootable->remaining = 0;
+        }
+        if (!door.resetOnRound && !door.health.maxHealth && !door.shootable) continue;
+        const double initial = door.initialOpen ? 1 : 0;
+        moved |= door.progress != initial;
+        door.progress = initial;
+        door.phase = door.initialOpen ? DoorPhase::open : DoorPhase::closed;
+        door.switchCooldownRemaining = 0;
+    }
+    return moved;
+}
+
 void MapDoors::update_proximity(double seconds, std::span<const Vec3> feet, const Capsule& capsule)
 {
     const auto occupied = [&](Vec3 center, Vec3 half) {
@@ -359,8 +642,9 @@ void MapDoors::update_proximity(double seconds, std::span<const Vec3> feet, cons
             return glm::dot(gap, gap) <= capsule.radius * capsule.radius;
         });
     };
-    for (auto& door : doors_) {
-        if (!door.triggerCenter) continue;
+    const auto doors = std::span(doors_).first(breakageEnabled_ ? doors_.size() : std::min(doors_.size(), legacyDoors));
+    for (auto& door : doors) {
+        if (door.broken() || !door.triggerCenter) continue;
         door.cooldownRemaining = std::max(0.0, door.cooldownRemaining - seconds);
         if (occupied(*door.triggerCenter, door.triggerHalf)) {
             door.unoccupiedSeconds = 0;
@@ -379,17 +663,52 @@ void MapDoors::update_proximity(double seconds, std::span<const Vec3> feet, cons
     }
 }
 
-std::optional<DoorTransition> MapDoors::use(Vec3 feet, ViewAngles view)
+std::optional<MapDoors::SwitchTarget> MapDoors::nearest_switch(Vec3 eye, const ProjectileWorld* world) const
 {
-    const Vec3 eye{feet.x, feet.y + 1.6, feet.z};
+    std::optional<SwitchTarget> best;
+    const auto count = breakageEnabled_ ? doors_.size() : std::min(doors_.size(), legacyDoors);
+    for (std::size_t i = 0; i < count; ++i) {
+        const auto& door = doors_[i];
+        if (!usable(door) || (holdOpen_ && door.initialOpen)) continue;
+        for (std::size_t s = 0; s < door.switches.size(); ++s) {
+            const auto& position = door.switches[s];
+            const double distance = glm::length(position - eye);
+            if (distance > door.useDistance || (best && distance >= best->distance)) continue;
+            if (door.switchSight > 0 && world && !world->sight_clear(eye, position, door.switchSight)) continue;
+            best = {i, {position, s < door.switchAxes.size() ? door.switchAxes[s] : Vec3{0, .01, 0}}, distance};
+        }
+    }
+    return best;
+}
+
+void MapDoors::hold_open(bool hold)
+{
+    holdOpen_ = hold;
+    if (!hold) return;
+    for (const auto& door : doors_) if (door.initialOpen) (void)set_open(door.id, true);
+}
+
+bool MapDoors::switch_ready(const MapDoor& door) { return usable(door); }
+
+std::optional<MapDoors::SwitchPlace> MapDoors::switch_in_reach(Vec3 feet, const ProjectileWorld* world) const
+{
+    const auto target = nearest_switch(use_eye(feet), world);
+    return target ? std::optional{target->place} : std::nullopt;
+}
+
+std::optional<DoorTransition> MapDoors::use(Vec3 feet, ViewAngles view, const ProjectileWorld* world)
+{
+    const Vec3 eye = use_eye(feet);
     const double cosPitch = std::cos(view.pitch);
     const Vec3 forward{-std::sin(view.yaw) * cosPitch, std::sin(view.pitch),
                        -std::cos(view.yaw) * cosPitch};
-    int best = -1;
-    double bestDistance = 1e30;
-    for (std::size_t i = 0; i < doors_.size(); ++i) {
-        auto& door = doors_[i];
-        if (door.triggerCenter || (door.cycle && door.active())) continue;
+    const auto target = nearest_switch(eye, world);
+    int best = target ? static_cast<int>(target->door) : -1;
+    double bestDistance = target ? target->distance : 1e30;
+    const auto count = breakageEnabled_ ? doors_.size() : std::min(doors_.size(), legacyDoors);
+    for (std::size_t i = 0; i < count; ++i) {
+        const auto& door = doors_[i];
+        if (!usable(door) || !door.switches.empty() || door.shootable || door.health.maxHealth > 0) continue;
         const double dx = feet.x - door.center.x;
         const double dz = feet.z - door.center.z;
         const double horizontal = std::sqrt(dx * dx + dz * dz);
@@ -411,27 +730,138 @@ std::optional<DoorTransition> MapDoors::use(Vec3 feet, ViewAngles view)
         }
     }
     if (best < 0) return std::nullopt;
-    auto& door = doors_[static_cast<std::size_t>(best)];
-    if (door.cycle) {
-        const bool forward = door.progress == 0;
-        door.phase = forward ? DoorPhase::opening : DoorPhase::closing;
-        return DoorTransition{door.id, forward};
+    return press_switch(doors_[static_cast<std::size_t>(best)]);
+}
+
+void DoorHealth::reset()
+{
+    health = maxHealth;
+    stage = 0;
+}
+
+bool DoorHealth::damage(double amount)
+{
+    if (!maxHealth || broken() || !std::isfinite(amount) || amount <= 0) return false;
+    health = std::max(0.0, health - amount);
+    if (health == 0) {
+        stage = brokenStage;
+        return true;
     }
-    if (door.phase == DoorPhase::closed || door.phase == DoorPhase::closing) {
-        door.phase = DoorPhase::opening;
-        return DoorTransition{door.id, true};
+    if (stages.empty()) stage = static_cast<std::uint8_t>(std::clamp(std::ceil((1 - health / maxHealth) * 254), 1.0, 254.0));
+    while (stage < stages.size() && health <= stages[stage].health) ++stage;
+    return false;
+}
+
+bool DoorHealth::accepts(std::uint8_t value) const
+{
+    return value == 0 || (maxHealth && (value == brokenStage || stages.empty() || value <= stages.size()));
+}
+
+bool MapDoors::damage(std::uint32_t contact, double amount)
+{
+    const auto id = contact & ~switchContact;
+    if (!breakageEnabled_ || id == 0 || id > doors_.size()) return false;
+    auto& door = doors_[id - 1];
+    if (!(contact & switchContact)) {
+        // A garage door with switches cannot be damaged while fully open.
+        if (door.phase == DoorPhase::open && !door.switches.empty()) return false;
+        return door.health.damage(amount);
     }
-    if (door.phase == DoorPhase::open || door.phase == DoorPhase::opening) {
-        door.phase = DoorPhase::closing;
-        return DoorTransition{door.id, false};
+
+    if (!door.shootable || !usable(door) || (holdOpen_ && door.initialOpen) ||
+        !door.shootable->health.damage(amount)) return false;
+    door.shootable->remaining = door.shootable->timer;
+    (void)press_switch(door);
+    return true;
+}
+
+bool MapDoors::damage(std::span<const PelletResult> pellets)
+{
+    bool broken = false;
+    for (const auto& pellet : pellets) {
+        const auto contact = std::ranges::find_if(pellet.holes, [&](const WallImpact& wall) {
+            const auto id = wall.door & ~switchContact;
+            if (id == 0 || id > doors_.size() || wall.exit) return false;
+            const auto& door = doors_[id - 1];
+            return (wall.door & switchContact) ? door.shootable.has_value() : door.health.maxHealth > 0;
+        });
+        if (contact != pellet.holes.end()) broken |= damage(contact->door, contact->damage);
     }
-    return std::nullopt;
+    return broken;
+}
+
+bool MapDoors::set_breakage_enabled(bool enabled)
+{
+    if (breakageEnabled_ == enabled) return false;
+    breakageEnabled_ = enabled;
+    bool changed = false;
+    for (auto& door : doors_) {
+        changed |= door.health.maxHealth > 0 || door.shootable.has_value();
+        door.health.reset();
+        if (door.shootable) {
+            door.shootable->health.reset();
+            door.shootable->remaining = 0;
+        }
+    }
+    if (!enabled && doors_.size() > legacyDoors) {
+        for (auto& door : std::span(doors_).subspan(legacyDoors)) {
+            door.progress = door.initialOpen ? 1 : 0;
+            door.phase = door.initialOpen ? DoorPhase::open : DoorPhase::closed;
+        }
+        return true;
+    }
+    return changed;
+}
+
+std::vector<std::uint8_t> MapDoors::damage_state() const
+{
+    if (!breakageEnabled_) return {};
+    const bool hasSwitches = std::ranges::any_of(doors_, [](const MapDoor& door) {
+        return door.shootable.has_value();
+    });
+    if (!hasSwitches && !std::ranges::any_of(doors_, [](const MapDoor& door) {
+            return door.health.maxHealth > 0;
+        })) return {};
+    std::vector<std::uint8_t> stages;
+    stages.reserve(doors_.size() * (hasSwitches ? 2 : 1));
+    for (const auto& door : doors_) stages.push_back(door.health.stage);
+    if (hasSwitches) {
+        for (const auto& door : doors_) stages.push_back(door.shootable ? door.shootable->health.stage : 0);
+    }
+    return stages;
+}
+
+bool MapDoors::apply_damage_state(std::span<const std::uint8_t> stages)
+{
+    if (!stages.empty() && stages.size() != doors_.size() && stages.size() != 2 * doors_.size()) return false;
+    const auto doorStage = [&](std::size_t i) { return stages.empty() ? std::uint8_t{0} : stages[i]; };
+    const auto switchStage = [&](std::size_t i) {
+        return stages.size() > doors_.size() ? stages[doors_.size() + i] : std::uint8_t{0};
+    };
+    for (std::size_t i = 0; i < doors_.size(); ++i) {
+        const auto& door = doors_[i];
+        if (!door.health.accepts(doorStage(i)) ||
+            (door.shootable ? !door.shootable->health.accepts(switchStage(i)) : switchStage(i) != 0))
+            return false;
+    }
+    const auto apply = [](DoorHealth& health, std::uint8_t stage) {
+        const bool wasBroken = health.broken();
+        health.stage = stage;
+        return wasBroken != health.broken();
+    };
+    bool moved = false;
+    for (std::size_t i = 0; i < doors_.size(); ++i) {
+        auto& door = doors_[i];
+        moved |= apply(door.health, doorStage(i));
+        if (door.shootable) moved |= apply(door.shootable->health, switchStage(i));
+    }
+    return moved;
 }
 
 bool MapDoors::set_open(std::string_view id, bool open, bool instant)
 {
     const auto it = std::ranges::find(doors_, id, &MapDoor::id);
-    if (it == doors_.end()) return false;
+    if (it == doors_.end() || (!breakageEnabled_ && static_cast<std::size_t>(it - doors_.begin()) >= legacyDoors)) return false;
     auto& door = *it;
     if (instant) {
         door.progress = open ? 1.0 : 0.0;
@@ -448,17 +878,33 @@ bool MapDoors::set_open(std::string_view id, bool open, bool instant)
     return true;
 }
 
-void MapDoors::write_collision(CollisionWorld& world, ProjectileWorld* projectiles) const
+void MapDoors::write_collision(CollisionWorld& world, ProjectileWorld* projectiles,
+                               std::span<const ProjectileTriangle> extra) const
 {
     std::vector<Triangle> triangles;
-    for (const auto& door : doors_) {
+    std::vector<ProjectileTriangle> solids;
+    for (std::size_t i = 0; i < doors_.size(); ++i) {
+        const auto& door = doors_[i];
+        if (!breakageEnabled_ && !keepClosedWithoutBreakage_ &&
+            door.health.maxHealth > 0 && door.switches.empty()) continue;
         auto shape = door.collision();
         triangles.insert(triangles.end(), shape.begin(), shape.end());
+        if (!projectiles) continue;
+        const auto id = static_cast<std::uint32_t>(i + 1);
+        for (const auto& triangle : shape) {
+            solids.push_back({triangle, door.surface, false, unknown_step_surface, id, id});
+        }
+        if (breakageEnabled_ && !door.broken() && door.shootable && !door.shootable->health.broken()) {
+            const auto trigger = id | switchContact;
+            for (const auto& triangle : switch_box(*door.shootable)) {
+                solids.push_back({triangle, ShotSurface::impenetrable, false,
+                                  unknown_step_surface, trigger, trigger});
+            }
+        }
     }
+    for (const auto& solid : extra) triangles.push_back(solid.vertices);
     if (projectiles) {
-        std::vector<ProjectileTriangle> solids;
-        solids.reserve(triangles.size());
-        for (const auto& triangle : triangles) solids.push_back({triangle, ShotSurface::metal});
+        solids.insert(solids.end(), extra.begin(), extra.end());
         projectiles->set_dynamic_triangles(solids);
     }
     world.set_dynamic_triangles(std::move(triangles));

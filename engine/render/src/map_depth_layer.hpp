@@ -13,6 +13,8 @@ inline constexpr unsigned depth_raster_count = depth_layer_count * depth_state_c
 inline constexpr int depth_bias_per_layer = 1;
 inline constexpr int depth_bias_per_sub = 0;
 inline constexpr float depth_slope_per_layer = 0;
+inline constexpr float depth_bias_clamp = 0;
+inline constexpr float depth_overlap_gap = 0.02f;
 
 inline assets::AlphaMode surface_alpha(std::string_view, assets::AlphaMode alpha) { return alpha; }
 inline unsigned depth_layer(std::string_view, assets::AlphaMode alpha)

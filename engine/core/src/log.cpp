@@ -3,6 +3,7 @@
 #include <cstdio>
 #include <fstream>
 #include <mutex>
+#include <set>
 #include <string>
 #include <utility>
 
@@ -58,6 +59,18 @@ void log(LogLevel level, std::string_view message)
 #else
     std::fwrite(line.data(), 1, line.size(), stderr);
 #endif
+}
+
+void log_once(LogLevel level, std::string_view message)
+{
+    static std::mutex mutex;
+    static std::set<std::string, std::less<>> seen;
+    {
+        std::scoped_lock lock(mutex);
+        if (seen.contains(message)) return;
+        seen.emplace(message);
+    }
+    log(level, message);
 }
 
 }

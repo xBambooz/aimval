@@ -1,6 +1,7 @@
 #include "../../../engine/render/src/map_visibility.hpp"
 #include <array>
 #include <iostream>
+#include <random>
 #include <stdexcept>
 
 using namespace av::map_detail;
@@ -24,6 +25,29 @@ int main() {
         check(ops.frustum_intersects(near,camera));
         check(!ops.frustum_intersects(outside,camera));
         check(ops.distance(near,camera)==2.f);
+        camera.prepare_frustum();
+        check(ops.frustum_intersects(near,camera));
+        check(!ops.frustum_intersects(outside,camera));
+        // Compare the plane fast path to exact SAT in the existing native
+        // geometry implementation, including transformed camera frusta.
+        std::mt19937 rng(20261229);
+        std::uniform_real_distribution<float> p(-200.f,200.f), e(.01f,40.f);
+        for (unsigned camera_index=0;camera_index<5;++camera_index) {
+            BoundingFrustum local;
+            BoundingFrustum::CreateFromMatrix(local,
+                XMMatrixPerspectiveFovLH(XM_PIDIV2,1.6f,.1f,120.f));
+            local.Transform(camera.frustum,1.f,
+                XMQuaternionRotationRollPitchYaw(.11f*camera_index,.3f*camera_index,0),
+                XMVectorSet(5.f*camera_index,3.f,-4.f,0));
+            camera.prepare_frustum();
+            for (int n=0;n<20000;++n) {
+                BoundingBox test{{p(rng),p(rng),p(rng)},{e(rng),e(rng),e(rng)}};
+                check(ops.frustum_intersects(test,camera)==camera.frustum.Intersects(test));
+            }
+        }
+        BoundingFrustum::CreateFromMatrix(camera.frustum,
+            XMMatrixPerspectiveFovLH(XM_PIDIV2,1.f,.1f,100.f));
+        camera.prepare_frustum();
         check(!ops.caster_intersects(near,outside));
         std::vector<VisibilityBatch<BoundingBox>> batches{
             {near,{1},{false,false,true},{false,false,true}},

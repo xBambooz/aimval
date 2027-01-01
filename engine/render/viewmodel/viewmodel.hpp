@@ -1,6 +1,7 @@
 #pragma once
 
 #include "av/render/static_map.hpp"
+#include "ability_play.hpp"
 #include "naru_kami_fx.hpp"
 
 #include <array>
@@ -8,6 +9,7 @@
 #include <filesystem>
 #include <memory>
 #include <optional>
+#include <span>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -51,7 +53,14 @@ struct ViewmodelInput {
     bool fire_heavy{};
     float reload_seconds{-1};
     float equip_seconds{-1};
+    bool tourdeforce_initial_equip{};
     float inspect_seconds{-1};
+    float inspect_start_seconds{-1}; // Age of the last inspect start, even after the pose is canceled.
+    float kill_seconds{-1};
+    float round_start_seconds{-1};
+    std::uint64_t kill_count{};
+    // Kills by this gun's owner, as the RGX 11z Pro counter shows them.
+    std::uint32_t gun_kill_count{};
     bool left_handed{};
     float fov_horizontal{70};
     float aim_yaw{};
@@ -72,15 +81,18 @@ struct ViewmodelInput {
     float cam_recoil_pitch{};
     float cam_follow_yaw{.5f};
     float cam_follow_pitch{.5f};
-    float zoom_scale{1.f}; // 1 / current zoom magnification (tan(world fov / 2) ratio).
+    float zoom_scale{1.f}; // World FOV as a fraction of the hip angle.
+    bool capture_legacy_ads{};
     float fire_cycle_seconds{}; // Last shot's 1 / rate plus its spray recovery seconds.
     float firing_error{};
     float muzzle_spread{};
     float muzzle_firing_error{};
+    float stability_index{}; // Shots into the spray, falling again as it recovers.
     std::optional<bool> muzzle_zoomed;
     float run_speed{5.4f};
     bool zoomable{true};
     bool is_melee{};
+    bool spawn_protected{false};
     bool native_graph_frame{}; // Live controller input is available if the model has a graph.
     std::int64_t fire_tick{-1};
     bool fixed_fire_pose{}; // Capture holds the selected shot age while the session runs.
@@ -93,6 +105,9 @@ struct ViewmodelInput {
     bool tint_enabled{true};
     // A/B switch for KAY/O 1P arms model in Duels.
     bool kayo_arms_enabled{true};
+    // Optional agent 1P arms override ("vulcan", "kayo", "jett", "astra", ..., "yoru").
+    std::string arms_agent;
+    vm::AbilityPlay ability; // What the hands do for an ability (ability_play.hpp).
     std::string gun_buddy;
     MapCamera world_camera{};
 };
@@ -104,10 +119,17 @@ public:
     ~Viewmodel();
     void prepare(ID3D11RenderTargetView* target, unsigned width, unsigned height);
 
+    // Warm the selected appearance on the unpublished model-loading worker.
+    // Do not call concurrently with prepare() or draw().
+    void warm_appearance(const ViewmodelInput& input);
     void prepare(const ViewmodelInput& input);
     [[nodiscard]] std::optional<std::array<float, 3>> muzzle_view_position() const;
     [[nodiscard]] std::optional<std::array<float, 3>> gun_bone_view_position(
         std::string_view bone) const;
+    // Ability montage notifies that fired in the last prepare(), and a hand or prop socket in the
+    // same camera space. See apps/client/ability_presentation.hpp.
+    [[nodiscard]] std::span<const vm::AbilityNotify> ability_notifies() const;
+    [[nodiscard]] std::optional<std::array<float, 16>> ability_socket(std::string_view name) const;
     [[nodiscard]] bool has_inspect() const;
     // The routed Collection sight, if this skin has one (av/core/sight.hpp).
     struct SightInfo {
@@ -117,6 +139,8 @@ public:
         bool open{};
         bool visible{};
         bool reticle{};
+        std::optional<std::array<float, 3>> target_view;
+        std::optional<std::array<float, 3>> baked_target_forward_view;
     };
     [[nodiscard]] std::optional<SightInfo> sight_info() const;
     [[nodiscard]] const NaruKamiSnapshot* naru_fx_snapshot() const;

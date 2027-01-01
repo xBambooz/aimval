@@ -254,6 +254,7 @@ typedef struct AvDuelState {
     uint16_t scene_limit;
     uint64_t death_tick;
     uint64_t next_freeze;
+    uint64_t round_clock;
     AvStr32 map;
     AvStr32 loading_map;
     AvStr24 weapon;
@@ -264,6 +265,8 @@ typedef struct AvDuelState {
     int8_t death_from[2];
     uint8_t smoke_count;
     AvDuelSmoke smokes[6];
+    uint32_t blind_from;
+    uint32_t blind_until;
 } AvDuelState;
 
 typedef struct AvSnapshot {

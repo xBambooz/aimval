@@ -122,6 +122,12 @@ std::optional<std::filesystem::path> find_kayo_local_face_file(
     return resolve_data_file(start, local / "kayo-face.json");
 }
 
+std::optional<std::filesystem::path> find_kayo_standard_local_face_file(
+    const std::filesystem::path& start)
+{
+    return resolve_data_file(start, std::filesystem::path("agent-effects") / "kayo-face.json");
+}
+
 KayoFaceConfig load_kayo_face_config(const std::filesystem::path& root)
 {
     const auto file = find_kayo_face_file(root);
@@ -212,14 +218,14 @@ FaceState step_face_state(FaceRuntime& runtime, const KayoFaceConfig& config,
         runtime.was_hit = hit;
 
         if (firing) {
-            runtime.fire_until = seconds + config.state(FaceState::fire).hold_seconds;
+            runtime.fire_state = ads && config.has_ads_fire ? FaceState::ads_fire : FaceState::fire;
+            runtime.fire_until = seconds + config.state(runtime.fire_state).hold_seconds;
         }
-        runtime.was_firing = firing;
 
         if (seconds < runtime.hit_until) {
             next = FaceState::hit_react;
         } else if (seconds < runtime.fire_until) {
-            next = ads && config.has_ads_fire ? FaceState::ads_fire : FaceState::fire;
+            next = runtime.fire_state;
         } else if (ads) {
             next = FaceState::ads;
         } else {

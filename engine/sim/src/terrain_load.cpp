@@ -5,6 +5,7 @@
 #include "collision_math.hpp"
 #include "decor_collision_data.hpp"
 #include "step_material_data.hpp"
+#include "av/sim/hitscan.hpp"
 
 #include <fastgltf/core.hpp>
 #include <fastgltf/tools.hpp>
@@ -14,10 +15,12 @@
 #include <cmath>
 #include <cstdlib>
 #include <fstream>
+#include <future>
 #include <limits>
 #include <map>
 #include <stdexcept>
 #include <string_view>
+#include <utility>
 #include <unordered_map>
 #include <unordered_set>
 
@@ -207,10 +210,13 @@ struct ArtMesh {
     bool decorNoCollision;
     bool decorIgnorePawn;
     double quantization;
+    std::uint32_t object;
     StepSurface stepSurface = unknown_step_surface;
+    std::uint8_t weaponSurface = static_cast<std::uint8_t>(ShotSurface::concrete);
 };
 
 struct DecorExclusions {
+    json walk;
     std::unordered_set<std::string> noCollisionBases;
     std::unordered_set<std::string> ignorePawnBases;
     std::unordered_set<std::string> noCollisionNodes;
@@ -246,6 +252,8 @@ const std::map<std::string, DecorExclusions, std::less<>>& decor_exclusions_map(
             fill("ignorePawnIsm", rules.ignorePawnIsm);
             out.emplace(mapId, std::move(rules));
         }
+        const auto walks = json::parse(mapWalkJson);
+        for (const auto& [mapId, walk] : walks.items()) out[mapId].walk = walk;
         return out;
     }();
     return parsed;
@@ -260,7 +268,9 @@ const DecorExclusions* decor_exclusions_for(std::string_view mapId)
 
 struct ExpandedArt {
     std::vector<Triangle> triangles;
+    std::vector<std::uint32_t> projectileObjects;
     std::vector<StepSurface> stepSurface;
+    std::vector<std::uint8_t> weaponSurfaces;
     std::vector<std::uint8_t> noCollision;
     std::vector<std::uint8_t> ignorePawn;
 };
@@ -439,7 +449,7 @@ ExpandedArt expand_art(const fg::Asset& scene, const json& source,
     std::vector<bool> active(scene.nodes.size());
     std::vector<ArtMesh> meshes;
     const auto visit = [&](auto&& self, std::size_t index, std::string_view parentName,
-                           const Matrix& parentMatrix) -> void {
+                           const Matrix& parentMatrix, std::uint32_t parentObject) -> void {
         if (active.at(index)) {
             throw std::runtime_error("Cycle in collision GLB nodes");
         }
@@ -450,6 +460,8 @@ ExpandedArt expand_art(const fg::Asset& scene, const json& source,
         const auto collisionName = split == std::string::npos ? parentName
                                                              : std::string_view(node.name);
         const auto name = collisionName.empty() ? std::string_view(node.name) : collisionName;
+        const auto object = split != std::string::npos || parentObject == 0
+            ? static_cast<std::uint32_t>(index + 1) : parentObject;
         if (node.meshIndex) {
             const auto& mesh = scene.meshes.at(*node.meshIndex);
             for (std::size_t i = 0; i < mesh.primitives.size(); ++i) {
@@ -517,7 +529,7 @@ ExpandedArt expand_art(const fg::Asset& scene, const json& source,
                 }
                 ArtMesh item{&primitive, matrix, Vec3(infinity), Vec3(-infinity),
                              std::move(primitiveName), eligible && !cable,
-                             decorNoColl, decorIgnPawn, denominator};
+                             decorNoColl, decorIgnPawn, denominator, object};
                 Vec3 localMin(infinity);
                 Vec3 localMax(-infinity);
                 if (accessor.contains("min") && accessor.contains("max")) {
@@ -551,13 +563,13 @@ ExpandedArt expand_art(const fg::Asset& scene, const json& source,
             }
         }
         for (const auto child : node.children) {
-            self(self, child, collisionName, matrix);
+            self(self, child, collisionName, matrix, collisionName.empty() ? 0 : object);
         }
         active[index] = false;
     };
     constexpr Matrix identity{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
     for (const auto root : scene.scenes.at(scene.defaultScene.value_or(0)).nodeIndices) {
-        visit(visit, root, {}, identity);
+        visit(visit, root, {}, identity, 0);
     }
     lift_overlapping_surfaces(meshes);
     // Dev aid: AIMVAL_ART_LOG=<file> lists every art mesh (name, world bounds, collision state).
@@ -578,6 +590,7 @@ ExpandedArt expand_art(const fg::Asset& scene, const json& source,
     }
     ExpandedArt expanded;
     expanded.triangles.reserve(triangleCount);
+    expanded.projectileObjects.reserve(triangleCount);
     expanded.stepSurface.reserve(triangleCount);
     expanded.noCollision.reserve(triangleCount);
     expanded.ignorePawn.reserve(triangleCount);
@@ -606,6 +619,7 @@ ExpandedArt expand_art(const fg::Asset& scene, const json& source,
                 triangle[corner] = glm::vec3(world);
             }
             expanded.triangles.push_back(triangle);
+            expanded.projectileObjects.push_back(item.object);
             expanded.stepSurface.push_back(item.stepSurface);
             expanded.noCollision.push_back(item.decorNoCollision ? 1 : 0);
             expanded.ignorePawn.push_back(item.decorIgnorePawn ? 1 : 0);
@@ -710,6 +724,43 @@ void exclude_corrode_grass(std::unordered_set<std::string>& excluded)
 
 }
 
+std::vector<std::uint8_t> unwalkable_pawn(const json& doc)
+{
+    const auto* decor = decor_exclusions_for(doc.value("map", std::string{}));
+    if (!decor || decor->walk.is_null()) return {};
+    const auto sets = doc.value("walkSets", std::vector<std::string>{"pawn"});
+    const auto& walk = decor->walk;
+    if (sets.empty() || sets.front() != "pawn" || !doc.at("sets").contains("pawn")
+        || walk.at("count") != doc.at("sets").at("pawn").at("count")) return {};
+    std::vector<std::uint8_t> flags(walk.at("count").get<std::size_t>());
+    for (const auto& i : walk.at("unwalkable")) flags.at(i.get<std::size_t>()) = 1;
+    return flags;
+}
+
+json missing_volumes(const json& doc, const std::string& set)
+{
+    static const auto all = json::parse(mapVolumesJson);
+    json out{{"prim", json::array()}, {"m", json::array()}, {"count", 0}, {"tris", 0}};
+    const auto map = all.find(doc.value("map", std::string{}));
+    if (map == all.end() || !map->contains(set)) return out;
+    const auto& rule = map->at(set);
+    const auto& sets = doc.at("sets");
+    if (rule.at("count") != (sets.contains(set) ? sets.at(set).at("count").get<std::size_t>() : 0)) return out;
+    const auto& prims = doc.at("prims");
+    std::size_t triangles = 0;
+    for (const auto& volume : rule.at("add")) {
+        const auto prim = std::ranges::find(prims, volume.at("shape"),
+                                            [](const json& p) { return p.at("name"); });
+        if (prim == prims.end()) throw std::runtime_error("Unknown volume shape " + volume.at("shape").dump());
+        out["prim"].push_back(prim - prims.begin());
+        out["m"].insert(out["m"].end(), volume.at("m").begin(), volume.at("m").end());
+        triangles += prim->at("tris").get<std::size_t>();
+    }
+    out["count"] = out["prim"].size();
+    out["tris"] = triangles;
+    return out;
+}
+
 StepSurface step_surface_for_material(std::string_view material)
 {
     const auto& table = step_materials();
@@ -718,7 +769,8 @@ StepSurface step_surface_for_material(std::string_view material)
 }
 
 // port: app/site/next/js/BiMsX6Xn.js (beautified 41533-41542, 43016-43046) @f74986c
-TerrainArt load_terrain_art(const fs::path& file, const json& doc, bool decorFilter)
+TerrainArt load_terrain_art(const fs::path& file, const json& doc, bool decorFilter,
+                            const fs::path& ropeOverride)
 {
     constexpr std::string_view suffix = ".collision.json";
     const auto filename = file.filename().string();
@@ -730,8 +782,10 @@ TerrainArt load_terrain_art(const fs::path& file, const json& doc, bool decorFil
     glb += ".glb";
     auto ropes = stem;
     ropes += ".ropes.json";
+    if (!ropeOverride.empty()) ropes = ropeOverride;
     auto surfaces = stem;
     surfaces += ".surfaces.json";
+    const auto mapId = doc.at("map").get<std::string>();
     const auto names = doc.value("noCollision", std::vector<std::string>{});
     std::unordered_set<std::string> excluded(names.begin(), names.end());
     if (doc.at("map") == "rook") {
@@ -746,6 +800,7 @@ TerrainArt load_terrain_art(const fs::path& file, const json& doc, bool decorFil
             }
         }
     }
+    auto document = std::async(std::launch::async, glb_document, glb);
     fg::GltfFileStream input(glb);
     if (!input.isOpen()) {
         throw std::runtime_error("Cannot open collision GLB " + glb.string());
@@ -779,10 +834,11 @@ TerrainArt load_terrain_art(const fs::path& file, const json& doc, bool decorFil
     }
     check(parsed.error());
     TerrainArt result;
+    result.decorFilter = decorFilter;
     std::size_t cableTriangles = 0;
-    const auto mapId = doc.at("map").get<std::string>();
-    auto expanded = expand_art(parsed.get(), glb_document(glb), excluded, cables,
-                               decorFilter ? decor_exclusions_for(mapId) : nullptr, cableTriangles);
+    const auto* decor = decorFilter ? decor_exclusions_for(mapId) : nullptr;
+    auto expanded = expand_art(parsed.get(), document.get(), excluded, cables, decor,
+        cableTriangles);
     if (fs::exists(surfaces)) {
         // Upstream falls back to unlabelled art when the surface bake cannot be used.
         try {
@@ -792,15 +848,40 @@ TerrainArt load_terrain_art(const fs::path& file, const json& doc, bool decorFil
         } catch (const std::runtime_error&) {
         }
     }
+    // New Maps 86b3477 walk runs index expanded art before decor removal. Keep projectile art intact.
+    if (decor && !decor->walk.is_null()) {
+        const auto& walk = decor->walk;
+        if (walk.at("art") == expanded.triangles.size()) {
+            for (const bool slick : {false, true}) {
+                const auto& runs = walk.at(slick ? "slick" : "pass");
+                for (std::size_t i = 0; i < runs.size(); i += 2) {
+                    const auto start = runs.at(i).get<std::size_t>();
+                    const auto count = runs.at(i + 1).get<std::size_t>();
+                    if (start > expanded.triangles.size() || count > expanded.triangles.size() - start)
+                        throw std::runtime_error("Invalid walk range for " + mapId);
+                    for (auto j = start; j < start + count; ++j) {
+                        if (slick && !expanded.noCollision[j] && !expanded.ignorePawn[j]) {
+                            result.slick.push_back(expanded.triangles[j]);
+                            if (!result.surfaces.empty()) result.slickSurfaces.push_back(result.surfaces[j]);
+                        }
+                        expanded.ignorePawn[j] = 1;
+                    }
+                }
+            }
+        }
+    }
     // Strip NoCollision decor meshes after walk_surfaces so the baked surface count stays aligned.
     const bool hasNoColl = std::ranges::any_of(expanded.noCollision,
                                                [](std::uint8_t v) { return v != 0; });
     if (!hasNoColl) {
         result.triangles = std::move(expanded.triangles);
+        result.projectileObjects = std::move(expanded.projectileObjects);
         result.stepSurfaces = std::move(expanded.stepSurface);
+        result.weaponSurfaces = std::move(expanded.weaponSurfaces);
         result.ignorePawn = std::move(expanded.ignorePawn);
     } else {
         result.triangles.reserve(expanded.triangles.size());
+        result.projectileObjects.reserve(expanded.projectileObjects.size());
         result.ignorePawn.reserve(expanded.ignorePawn.size());
         std::vector<std::uint8_t> keptSurfaces;
         if (!result.surfaces.empty()) {
@@ -811,7 +892,10 @@ TerrainArt load_terrain_art(const fs::path& file, const json& doc, bool decorFil
                 continue;
             }
             result.triangles.push_back(expanded.triangles[i]);
+            result.projectileObjects.push_back(expanded.projectileObjects[i]);
             result.stepSurfaces.push_back(expanded.stepSurface[i]);
+            if (!expanded.weaponSurfaces.empty())
+                result.weaponSurfaces.push_back(expanded.weaponSurfaces[i]);
             result.ignorePawn.push_back(expanded.ignorePawn[i]);
             if (!result.surfaces.empty()) {
                 keptSurfaces.push_back(result.surfaces[i]);

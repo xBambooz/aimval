@@ -1,10 +1,12 @@
 #pragma once
 
+#include "chat_settings.hpp"
 #include "video_settings.hpp"
 #include "tracer_settings.hpp"
 
 #include <filesystem>
 #include <algorithm>
+#include <cstdint>
 #include <nlohmann/json.hpp>
 #include <optional>
 #include <string>
@@ -12,6 +14,7 @@
 
 namespace aimval {
 
+// Flash remains an internal route for the training effect.
 enum class HeadshotEffect { flash, blood, sparks };
 enum class MovementHudMode { off, hud, pacer };
 inline constexpr std::array movement_hud_mode_names{"off", "hud", "pacer"};
@@ -51,15 +54,13 @@ struct AngleAidPresets {
 [[nodiscard]] inline constexpr HeadshotEffect parse_headshot_effect(std::string_view value) noexcept
 {
     if (value == "blood") return HeadshotEffect::blood;
-    if (value == "sparks") return HeadshotEffect::sparks;
-    return HeadshotEffect::flash;
+    return HeadshotEffect::sparks;
 }
 
 [[nodiscard]] inline constexpr const char* headshot_effect_name(HeadshotEffect effect) noexcept
 {
     if (effect == HeadshotEffect::blood) return "blood";
-    if (effect == HeadshotEffect::sparks) return "sparks";
-    return "flash";
+    return "sparks";
 }
 
 struct PlayerSettings {
@@ -73,13 +74,18 @@ struct PlayerSettings {
     int cap{};
     bool limit_fps_background{true};
     int max_fps_background{30};
-    int reflex{1};
+    int reflex{2}; // Reflex On + boost; AMD Anti-Lag 2 maps either nonzero mode to On.
     bool frame_warp{};
     bool show_network_rtt{true};
     // Discord Rich Presence (Playing AimVal). Silent when Discord is not running.
     bool discord_presence{true};
+    bool share_ranked_replays{false};
+    bool preaim_analysis{true};
     bool show_packet_loss{false};
     ShotGraphMode shot_graph{ShotGraphMode::off};
+    std::uint32_t chat_name_rgb{};
+    bool keep_match_chat_visible{};
+    ChatSettings chat;
     MovementHudMode movement_hud{MovementHudMode::off};
     AngleAidSettings easy_angle_aids{angle_aids_preset("easy").easy};
     AngleAidSettings angle_aids{angle_aids_preset("easy").other};
@@ -100,8 +106,6 @@ struct PlayerSettings {
     bool profile_passes{false};
     bool bot_ragdoll{true};
     bool sun_shadows{true};
-    // openVaim 1.5.0 Smooth aim (aim-smooth-aim-v1). Off by default.
-    bool smooth_aim{false};
     // openVaim 1.5.0 Interface mode (es-ui-mode) and Compatibility preset
     // (port: app/interface-mode.js, app/video-settings.js:8-48 @ 91eb5be).
     InterfaceMode interface_mode{InterfaceMode::enhanced};
@@ -118,18 +122,22 @@ struct PlayerSettings {
     // aim-frame-meter-mode): 0 off, 1 on, 2 on plus details. On by default.
     int performance_counter{1};
     bool borderless{true};
-    bool threaded{true};
+    // Exclusive fullscreen. Always saved with borderless on, which older builds understand.
+    bool fullscreen{};
     // VALORANT settings import: bUseVSync, InvertMouse and DefaultToWalk.
     bool vsync{false};
     bool invert_mouse_y{false};
     bool default_to_walk{false};
     bool ads_toggle{true};
+    std::optional<bool> sniper_ads_toggle;
     bool scope_zoom_key_only{false};
+    bool auto_rescope_sniper{false};
     bool crouch_toggle{false};
+    bool skip_death_cam = false;
     // Mouse wheel jump: 0 off, 1 wheel up, 2 wheel down, 3 both directions.
     int scroll_jump{0};
     // Mouse wheel cycles through the held weapon slots.
-    bool scroll_cycle{false};
+    bool scroll_cycle{true};
     bool auto_equip_strongest{false};
     bool auto_equip_skip_melee{false};
     bool left_handed{false};
@@ -140,11 +148,14 @@ struct PlayerSettings {
     // VALORANT MinimapSize, 0.8 to 1.2. 1.1 is the game default and the 190 px circle.
     float minimap_size{1.1f};
     bool minimap_vision_cones{true};
+    bool minimap_drill_enemies{false};
     float minimap_zoom{.9f};
     TracerSettings tracers;
-    HeadshotEffect headshot_effect{HeadshotEffect::flash};
+    HeadshotEffect headshot_effect{HeadshotEffect::sparks};
     float volume{1};
     float announcer_volume{1};
+    bool streak_announcements{true};
+    bool match_title_sound{false};
     float ambience_volume{1};
     int rank{};
     std::string duel_map{"ascent"};
@@ -154,6 +165,7 @@ struct PlayerSettings {
     int duel_friend_server{};
     int duel_bot_server{};
     int duel_color{};
+    std::string duel_agent{"vulcan"};
     std::string duel_name{"Player"};
     // "valorant" applies data/rulesets/valorant.json over upstream movement.
     std::string movement_ruleset{"valorant"};
@@ -166,6 +178,18 @@ struct PlayerSettings {
     nlohmann::json crosshair = nlohmann::json::object();
     nlohmann::json binds = nlohmann::json::object();
 };
+
+[[nodiscard]] inline bool uses_sniper_aim_mode(std::string_view weapon)
+{
+    // BattleRifle overrides Gun_Zoomable::GetUseHoldInput to use the ADS setting.
+    return weapon == "operator" || weapon == "marshal" || weapon == "outlaw" || weapon == "tourdeforce";
+}
+
+[[nodiscard]] inline bool aim_mode_toggles(const PlayerSettings& settings, std::string_view weapon)
+{
+    return uses_sniper_aim_mode(weapon) ? settings.sniper_ads_toggle.value_or(settings.ads_toggle)
+                                        : settings.ads_toggle;
+}
 
 [[nodiscard]] inline bool scope_zoom_key_bound(const PlayerSettings& settings)
 {
@@ -317,19 +341,24 @@ inline constexpr int network_buffering_ticks(int mode)
 }
 
 std::filesystem::path player_settings_path();
+int parse_fps_limit(std::string_view text, int current, int minimum);
 PlayerSettings load_player_settings(const std::filesystem::path&, PlayerSettings defaults);
 void save_player_settings(const std::filesystem::path&, const PlayerSettings&);
 void save_player_json(const std::filesystem::path&, const nlohmann::json&);
+
+[[nodiscard]] std::string keybind_character(unsigned key);
 
 [[nodiscard]] inline std::string hud_keybind_label(
     const nlohmann::json& binds, std::string_view action, std::string_view fallback)
 {
     const auto it = binds.find(std::string(action));
-    if (it == binds.end() || !it->is_array() || it->empty()) return std::string(fallback);
-    const unsigned vk = (*it)[0].is_number_unsigned() ? (*it)[0].get<unsigned>()
-                      : (*it)[0].is_number_integer()  ? static_cast<unsigned>(std::max(0, (*it)[0].get<int>()))
-                                                      : 0u;
-    if (vk == 0) return std::string(fallback);
+    if (it == binds.end() || !it->is_array()) return std::string(fallback);
+    const auto slot = std::ranges::find_if(*it, [](const auto& key) {
+        return key.is_number_integer() && key > 0 && key <= 258;
+    });
+    if (slot == it->end()) return std::string(fallback);
+    const unsigned vk = slot->get<unsigned>();
+    if (auto character = keybind_character(vk); !character.empty()) return character;
     if ((vk >= '0' && vk <= '9') || (vk >= 'A' && vk <= 'Z')) {
         return std::string(1, static_cast<char>(vk));
     }
@@ -341,14 +370,24 @@ void save_player_json(const std::filesystem::path&, const nlohmann::json&);
     case 0x06: return "M5";
     case 255: return "WU";
     case 256: return "WD";
+    case 257: return "WL";
+    case 258: return "WR";
+    case 0x08: return "BKSP";
     case 0x09: return "TAB";
+    case 0x0D: return "ENT";
+    case 0x14: return "CAPS";
     case 0x20: return "SPC";
     case 0xA0:
     case 0x10: return "SHF";
+    case 0xA1: return "RSHF";
     case 0xA2:
     case 0x11: return "CTL";
+    case 0xA3: return "RCTL";
     case 0xA4:
     case 0x12: return "ALT";
+    case 0xA5: return "RALT";
+    case 0xA6: return "BACK";
+    case 0xA7: return "FWD";
     case 0xC0: return "~";
     case 0xBD: return "-";
     case 0xBB: return "=";

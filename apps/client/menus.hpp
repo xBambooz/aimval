@@ -1,5 +1,8 @@
 #pragma once
 
+#include <deque>
+#include <map>
+
 #include "av/sim/buy_menu.hpp"
 #include "av/sim/studio.hpp"
 
@@ -12,11 +15,16 @@
 #include "av/sim/lobby_data.hpp"
 #include "combat_report.hpp"
 #include "lobby_chat.hpp"
+#include "home_social.hpp"
+#include "chat_hud.hpp"
+#include "match_chat_history.hpp"
+#include "match_chat_settings.hpp"
 #include "duel_account.hpp"
 #include "duel_directory.hpp"
 #include "account_profile.hpp"
 #include "match_overlay.hpp"
 #include "practice_timeline.hpp"
+#include "practice_pose.hpp"
 
 #include <array>
 #include <atomic>
@@ -40,11 +48,11 @@ class QuickHostSession;
 
 enum class Screen { drills, settings, collection, calibration, agent_picker, creator, pause, results,
                     playing, loading, connecting, online, online_hud, duel_setups, duel_lobby,
-                    servers, combat_report, match_overlay, buy_menu, duel_summary };
-enum class MenuAction { none, start, resume, finish, leave, quit, connect, update_restart };
+                    servers, combat_report, match_overlay, buy_menu, duel_summary, server_agent_picker };
+enum class MenuAction { none, start, resume, finish, leave, quit, connect, update_restart, swap_agent };
 enum class MatchOverlayAction {
     none, resume, settings, leave, pause, unpause, change_map, back_to_lobby, end_session,
-    skip, flag_stuck, flag_seen, flag_angle, flag_other
+    report_server, skip, flag_stuck, flag_seen, flag_angle, flag_other, spectate, play, practice_agent
 };
 
 struct MatchOverlayRequest {
@@ -57,9 +65,15 @@ std::string key_name(unsigned vk);
 
 struct MatchOverlayControls {
     bool host{}, paused{}, duel{};
-    bool map_picker{}, allow_random_map{};
+    bool map_picker{};
     std::string map, status;
     std::vector<std::string> available_maps;
+    std::uint32_t scene{}, scene_limit{};
+    bool can_spectate{}, spectating{};
+    std::string report_label;
+    std::string practice_code;
+    std::uint8_t practice_agents{};
+    std::string practice_agent;
     bool operator==(const MatchOverlayControls&) const = default;
 };
 
@@ -70,7 +84,20 @@ struct RoomRequest {
     std::string opponent_name;
     // Solo bot on this PC: in process, no lobby, no sockets, no account.
     bool local{};
+    std::string solo_agent;
+    std::string server_agent;
+    bool private_room{};
 };
+
+enum class HostRoomRoute { duel_lobby, open_duels, quick_host, deathmatch, solo_official, solo_local };
+
+constexpr HostRoomRoute host_room_route(std::string_view mode, std::string_view format, bool friend_pc, bool bot_pc)
+{
+    if (mode == "deathmatch") return HostRoomRoute::deathmatch;
+    if (mode == "solo") return bot_pc ? HostRoomRoute::solo_local : HostRoomRoute::solo_official;
+    if (friend_pc) return HostRoomRoute::quick_host;
+    return format == "open" ? HostRoomRoute::open_duels : HostRoomRoute::duel_lobby;
+}
 
 struct Drill {
     std::string id, name, map, type, weapon, file;
@@ -81,6 +108,7 @@ struct Drill {
     double duration{};
     bool track_no_fire{false};
     bool is_creator{false};
+    std::optional<PracticePose> practice_pose;
 };
 
 struct WorkshopOrigin {
@@ -90,6 +118,10 @@ struct WorkshopOrigin {
     bool ranked{};
     bool share_replay{};
     std::shared_ptr<av::client::DrillRecording> replay;
+    // Ships with the game, so there is no Workshop download to compare it with.
+    bool builtin{};
+    std::string replay_name;
+    std::optional<double> replay_score;
 };
 
 struct CreatorRecordingLaunch {
@@ -100,6 +132,16 @@ struct CreatorRecordingLaunch {
 
 };
 
+// Immutable title/source inputs for one local loading screen. In particular
+// taking a Workshop replay origin clears the live selection before loading ends.
+struct LoadingDrillSelection {
+    Drill drill;
+    std::string start_weapon;
+    std::optional<av::sim::DrillTweaks> tweaks;
+    std::optional<av::sim::AimRushPick> aim_rush;
+    bool authored_preview = true;
+};
+
 struct DrillLaunchConfig {
     std::string start_weapon;
     std::string secondary_weapon;
@@ -108,10 +150,15 @@ struct DrillLaunchConfig {
     std::optional<av::sim::DrillTweaks> tweaks;
     std::optional<av::sim::AimRushPick> aim_rush;
     std::optional<WorkshopOrigin> workshop;
+    std::optional<WorkshopOrigin> played_workshop;
+    // Restarting the same Workshop drill counts like the first round. A watched replay never does.
+    void restart_workshop() { if (!workshop) workshop = played_workshop; }
     std::optional<WorkshopOrigin> take_workshop_origin(std::string_view file) {
         auto origin = std::move(workshop);
         workshop.reset();
-        if (origin && file != "workshop-" + origin->code + ".json") origin.reset();
+        if (origin && !origin->builtin && file != "workshop-" + origin->code + ".json") origin.reset();
+        played_workshop.reset();
+        if (origin && !origin->replay) played_workshop = origin;
         return origin;
     }
 };
@@ -168,10 +215,11 @@ struct BuyState {
     std::string carry;
     std::string notice;
     std::string key{"B"};
+    bool deathmatch = false;
     bool operator==(const BuyState& other) const
     {
         return gun == other.gun && armor == other.armor && carry == other.carry
-            && notice == other.notice && key == other.key
+            && notice == other.notice && key == other.key && deathmatch == other.deathmatch
             && original.gun == other.original.gun
             && original.armor == other.original.armor;
     }
@@ -186,8 +234,12 @@ public:
     static void configure_lobby_capture(std::string view);
     static void configure_account_capture(std::string view);
     bool directory_capture_ready();
+    bool capture_open_control(std::string_view selector);
     [[nodiscard]] const AccountProfile& account_profile() const { return account_profile_; }
     [[nodiscard]] bool account_signed_in() const { return account_profile_.signed_in; }
+    // The token of a finished sign in. Never opens a browser.
+    static std::string official_account_token();
+    Screen replay_return{Screen::creator};
     [[nodiscard]] bool account_modal_visible() const;
     [[nodiscard]] bool account_panel_open() const { return account_panel_open_; }
     [[nodiscard]] const std::string& account_status() const { return account_status_; }
@@ -201,6 +253,8 @@ public:
     static void configure_startup_import(StartupImport);
     static StartupImport startup_import();
     [[nodiscard]] bool should_auto_restart(bool player_died) const;
+    // The map of the drill the player is most likely to start next, or empty.
+    [[nodiscard]] std::string likely_drill_map() const;
     Menus(const av::D3D11Renderer&, void* window, std::filesystem::path file,
           PlayerSettings, Screen initial, int initial_tab, bool use_rml,
           std::optional<std::string> movement_ruleset = {});
@@ -209,9 +263,18 @@ public:
     Menus& operator=(const Menus&) = delete;
 
     MenuAction draw(const av::D3D11Renderer&, double fov, bool reflex_available);
+    void set_amd_anti_lag_available(bool available) noexcept { amd_anti_lag_available_.store(available); }
+    [[nodiscard]] bool amd_anti_lag_available() const noexcept { return amd_anti_lag_available_.load(); }
     void escape();
     void open_agent_picker();
     void set_screen(Screen next);
+    void open_server_agent_picker();
+    void open_match_agent_picker(std::uint8_t mask, std::string_view current);
+    [[nodiscard]] bool match_agent_picker_open() const
+    {
+        return screen_ == Screen::server_agent_picker && server_agent_caller_ == Screen::playing;
+    }
+    [[nodiscard]] std::string_view server_agent_choice() const { return server_agent_choice_; }
     void set_practice_held_key(const std::string& key) { practice_held_key_ = key; }
 
     void open_match_overlay();
@@ -222,6 +285,7 @@ public:
     [[nodiscard]] MatchOverlayControls match_controls();
     [[nodiscard]] bool match_overlay_open() const { return match_overlay_open_.load(); }
     [[nodiscard]] bool match_overlay_visible() const { return match_overlay_visible_.load(); }
+    bool cancel_host_map_picker() { return host_map_picker_open_.exchange(false); }
     [[nodiscard]] bool match_settings() const { return match_settings_.load(); }
     void open_match_settings();
     void return_from_settings();
@@ -234,17 +298,70 @@ public:
     [[nodiscard]] BuyState buy_state() const;
     void request_buy(std::string item);
     [[nodiscard]] std::string poll_buy();
+    void request_buy_hover() { buy_hovered_ = true; }
+    [[nodiscard]] bool poll_buy_hover() { return buy_hovered_.exchange(false); }
     void request_buy_close(unsigned key = 0);
-    // In-match all chat: Shift plus the allChat bind opens it, Enter sends, Escape closes.
-    void open_match_chat();
+    void open_match_chat(MatchChatScope scope = MatchChatScope::match);
     void close_match_chat();
     [[nodiscard]] bool match_chat_open() const { return match_chat_open_.load(); }
-    [[nodiscard]] const std::string& match_chat_text() const { return match_chat_text_; }
+    [[nodiscard]] const MatchChatEditor& match_chat_editor() const { return match_chat_editor_; }
+    [[nodiscard]] bool match_chat_settings_open() const { return match_chat_settings_open_; }
+    std::string_view chat_client();
+    std::string chat_player_name() const;
+    void add_chat_presence(nlohmann::json& request);
+    LobbyChat::Added absorb_chat_presence(nlohmann::json& result);
+    void resolve_chat_command(MatchChatMessage& message, bool match_available, std::string& error);
+    void restore_chat_send(const MatchChatMessage& message);
+    void confirm_chat_send(const MatchChatMessage& message);
+    bool chat_quiet(std::string_view sender) const;
+    void clear_match_quiet();
+    LobbyChat private_chat;
+    ChatFeatures chat_features;
+    std::vector<ChatPerson> chat_people;
+    std::string chat_find, chat_reply_target, chat_reply_name, chat_last_sender;
+    std::optional<std::pair<MatchChatScope, int>> chat_expanded;
+    std::optional<MatchChatMessage> chat_deferred;
+    bool chat_deferred_ready{};
+    std::chrono::steady_clock::time_point chat_deferred_until{};
+    bool chat_people_open{};
+    int chat_clear{};
+    void set_chat_settings_viewport(ChatSettingsViewport viewport, const ChatHudLayout& layout, int generation);
+    void absorb_chat_servers(const nlohmann::json& response);
+    void join_chat_server(const std::string& code);
+    void request_chat_servers(nlohmann::json& request, const LobbyChat& history) const;
+    void finish_chat_report(const MatchChatMessage& message);
+    void publish_chat_view(ChatHudView& view, int length);
+    void count_chat_unread(MatchChatScope scope, int count);
+    void remember_chat_authors(const LobbyChat& history, LobbyChat::Added added);
+    std::vector<ChatLiveServer> chat_servers;
+    std::string chat_current_server;
+    bool chat_online{};
+    bool take_home_chat_sound() { return std::exchange(home_chat_sound_, false); }
+    std::optional<std::pair<std::string, bool>> chat_join;
+    [[nodiscard]] MatchChatScope match_chat_scope() const { return match_chat_scope_; }
+    void enable_match_chat_key(bool enabled, bool match_available = false)
+    {
+        match_chat_key_enabled_ = enabled;
+        match_chat_available_ = match_available;
+    }
+    [[nodiscard]] bool take_match_chat_capture()
+    {
+        return std::exchange(match_chat_key_capture_, false) || match_chat_open();
+    }
     // The message Enter submitted, once; empty when none is waiting.
-    [[nodiscard]] std::string take_match_chat() { return std::exchange(match_chat_outbox_, {}); }
+    [[nodiscard]] std::optional<MatchChatMessage> take_scoped_match_chat()
+    {
+        return std::exchange(match_chat_outbox_, std::nullopt);
+    }
+    [[nodiscard]] std::string take_match_chat()
+    {
+        auto message = take_scoped_match_chat();
+        return message ? std::move(message->text) : std::string{};
+    }
     [[nodiscard]] std::optional<unsigned> poll_buy_close();
     // {weapons: {id: stats}, armor: {kind: [points, absorb, pool]}}
     [[nodiscard]] const nlohmann::json& buy_data() const { return buy_data_; }
+    [[nodiscard]] unsigned buy_opens() const { return buy_opens_; }
     void remember_drill_buy(const std::string& drill, std::string_view item,
                             const av::sim::BuyOriginal& original);
     void draw_buy_menu(const av::D3D11Renderer&, double fov, bool reflex_available);
@@ -256,6 +373,7 @@ public:
     [[nodiscard]] bool replay_open() const { return replay_open_; }
     void select_drill(std::string_view file);
     bool select_workshop_drill(WorkshopOrigin origin);
+    [[nodiscard]] bool has_workshop_replay() const { return workshop_replay_.has_value(); }
     void submit_workshop_score(const WorkshopOrigin& origin, const av::sim::DrillResult& result, std::shared_ptr<const av::client::DrillRecording> recording);
     // Re-reads the player's Creator drills beside the lobby catalog.
     void refresh_creator_drills();
@@ -266,9 +384,24 @@ public:
         return std::exchange(creator_launch_, std::nullopt);
     }
     void recording_selection(const Drill* drill) { recording_selection_ = drill ? std::optional<Drill>(*drill) : std::nullopt; }
-    const Drill& selected() const { return recording_selection_ ? *recording_selection_ : drills_.at(selected_); }
-    const DrillLaunchConfig& drill_launch_config() const { return recording_selection_ ? recording_launch_config_ : launch_config_; }
+    const Drill& selected() const {
+        if (practice_selection_) return *practice_selection_;
+        if (workshop_replay_) return workshop_replay_->selection;
+        return recording_selection_ ? *recording_selection_ : drills_.at(selected_);
+    }
+    const DrillLaunchConfig& drill_launch_config() const {
+        static const DrillLaunchConfig practice;
+        if (practice_selection_) return practice;
+        return recording_selection_ || workshop_replay_ ? recording_launch_config_ : launch_config_;
+    }
     std::optional<WorkshopOrigin> take_workshop_origin();
+    std::function<MenuAction(std::string_view)> practice_action;
+    void store_practice_pose(const av::sim::PlayerState& player);
+    void store_practice_pose(const PracticePose& pose);
+    void select_practice_pose(const PracticePose& pose) { if (practice_selection_) practice_selection_->practice_pose = pose; }
+    std::string practice_hint;
+    bool practice_can_find{};
+    bool practice_has_result{};
 
     const PlayerSettings& settings() const { return settings_; }
     // The launch flag applies to this session only; it is never saved.
@@ -277,7 +410,12 @@ public:
         return movement_ruleset_for_session(settings_, session_movement_ruleset_);
     }
     const UiPreferences& ui_prefs() const { return ui_prefs_; }
-    std::function<bool(const std::string&, const std::string&)> try_practice_skin;
+    void equip_collection_skin(const std::string& weapon, const std::string& skin)
+    {
+        ui_prefs_.equip_skin(weapon, skin);
+        save_ui_prefs();
+    }
+    std::function<bool(const std::string&, const std::string&, std::string)> try_practice_skin;
     const CombatReport& combat_report() const { return combat_report_; }
     void set_combat_report(CombatReport value) { combat_report_ = std::move(value); }
     void duel_summary(av::sim::DuelSessionSummary value) { duel_summary_ = std::move(value); }
@@ -286,11 +424,11 @@ public:
     Screen screen() const { return screen_; }
     bool open() const { return screen_ != Screen::playing; }
     [[nodiscard]] std::string creator_map() const;
-    void draw_loading(av::D3D11Renderer&);
-    void draw_connecting(av::D3D11Renderer&);
+    void draw_loading(av::D3D11Renderer&, bool vsync);
+    void draw_connecting(av::D3D11Renderer&, bool vsync);
 
 private:
-    void draw_load_screen(av::D3D11Renderer&, Screen);
+    void draw_load_screen(av::D3D11Renderer&, Screen, bool vsync);
     void draw_load_fallback(av::D3D11Renderer&);
     std::string load_key_;
 
@@ -305,11 +443,20 @@ public:
     void adopt_duel_name(const std::string& name);
     int duel_own_color{};
     int duel_opponent_color{1};
+    std::string duel_own_agent{"vulcan"};
+    std::string duel_opponent_agent{"vulcan"};
     void duel_lobby_action(std::string_view action, const std::string& value = {});
     // Sends a lobby chat line. False when it was not queued (empty, no chat on the lobby service,
     // or another lobby command is waiting), so the caller keeps the text in its field.
     bool duel_lobby_chat(const std::string& text);
     LobbyChat duel_chat;
+    struct PlayerMenu {
+        static constexpr int width = 254, height = 34;
+        int x{}, y{}, hover{-1};
+        std::string name;
+        std::vector<std::string> rows;
+        bool operator==(const PlayerMenu&) const = default;
+    } player_menu;
     void refresh_party();
     void refresh_duel_panel();
     void copy_match_code(bool invite = false);
@@ -317,10 +464,13 @@ public:
     // Rollout availability comes from the lobby (caps op), never from the client environment.
     [[nodiscard]] bool quick_host_enabled() const;
     [[nodiscard]] bool quick_host_guest_ok() const;
+    [[nodiscard]] bool quick_host_public_ok() const;
     [[nodiscard]] bool guest_can_join(const std::string& text) const;
     // True once when a solo party Start was turned into a local bot match.
     [[nodiscard]] bool take_local_start() { return std::exchange(local_start_, false); }
-    void start_quick_host();
+    void start_quick_host(bool public_room, std::size_t capacity = 2);
+    void start_quick_host(RoomRequest request, bool public_room, std::size_t capacity);
+    [[nodiscard]] bool quick_host_arena_ok() const;
     void start_quick_join(const std::string& invite);
     void cancel_quick_host();
     void copy_quick_invite();
@@ -331,8 +481,10 @@ public:
     bool party_busy{};
     // Destination of the loading screen; empty means the selected drill or room request.
     std::string connecting_map;
+    std::optional<LoadingDrillSelection> loading_drill;
+    std::uint64_t loading_drill_serial{};
     int loading_step{};
-    // Progress bar fill from 0 to 1; negative derives it from the step.
+    // Real readiness marker; cosmetic motion never changes it.
     float loading_fill{-1};
     bool using_rml() const { return use_rml_ && bool(player_screens_); }
     [[nodiscard]] std::string equipped_buddy(std::string_view weapon) const;
@@ -343,6 +495,7 @@ public:
 
 private:
     friend class PlayerScreens;
+    static void open_discord();
     static bool button(const char* text, float width = 120, bool primary = false);
     void save();
     void save_ui_prefs();
@@ -352,13 +505,24 @@ private:
     void keybinds();
     const char* map_name(const std::string&) const;
     void poll_duel_panel();
+    void poll_home_social(bool chat_open, MatchChatScope scope, bool people);
+    bool send_home_chat(MatchChatMessage message, bool request_people = true);
     void account_request(nlohmann::json body, std::string revoke = {});
+    struct HomeStanding { std::string name, avatar_key, avatar; std::uint64_t wins{}; };
+    std::future<std::vector<HomeStanding>> fetch_home_standings() const;
+    static std::vector<HomeStanding> cache_home_avatars(std::vector<HomeStanding> rows);
+    std::string cached_account_discord_avatar() const;
     void poll_account();
     void cancel_login();
     void finish_sign_in();
     void apply_account_profile(const nlohmann::json& profile);
     void persist_account_profile();
     void server_back();
+    void cancel_server_agent_picker();
+    MenuAction confirm_server_agent();
+    Screen server_agent_caller_{Screen::online};
+    std::vector<std::string_view> server_agent_options_;
+    std::string_view server_agent_choice_;
     MenuAction launch_panel_duel(bool solo);
     void duel_lobby_settings(nlohmann::json changes);
     void duel_lobby_timing(std::string_view freeze, std::string_view limit);
@@ -410,6 +574,16 @@ private:
     };
     directory::Probes probes_;
     std::future<DuelPanelUpdate> duel_list_request_;
+    home_social::GlobalFeed home_global_feed_;
+    std::future<nlohmann::json> home_count_request_, home_chat_request_;
+    std::chrono::steady_clock::time_point home_count_due_, home_chat_due_;
+    std::optional<std::uint64_t> home_player_count_;
+    bool home_chat_sound_{};
+    bool home_count_checked_{}, home_count_live_{}, home_chat_checked_{};
+    std::optional<MatchChatMessage> home_chat_queued_, home_chat_sending_, home_chat_restore_;
+    std::string home_chat_error_;
+    std::size_t home_private_unread_{};
+    bool home_whisper_waiting_{};
     DuelAccount account_;
     AccountProfile account_profile_;
     bool account_panel_open_{};
@@ -417,7 +591,9 @@ private:
     std::string account_capture_view_;
     std::future<void> avatar_download_;
     Screen server_caller_{Screen::online};
-    std::string server_map_, server_sort_{"name"}, selected_code_;
+    bool standings_from_home_{};
+    bool open_standings_pending_{};
+    std::string server_map_, server_sort_{"ping"}, selected_code_;
     int server_abilities_{};
     bool server_open_{}, server_descending_{};
     std::chrono::steady_clock::time_point duel_list_at_{};
@@ -442,29 +618,68 @@ private:
     std::uint64_t replay_last_ns_ = 0;
     CombatReport combat_report_;
     MatchOverlayState match_overlay_;
+    std::atomic_bool amd_anti_lag_available_{};
     std::atomic_bool match_overlay_open_{};
     std::atomic_bool match_overlay_visible_{};
     std::atomic_bool match_settings_{};
     std::mutex match_message_mutex_;
     MatchOverlayRequest match_request_;
     MatchOverlayControls match_controls_;
-    std::string match_map_selection_{"random"};
+    std::atomic_bool host_map_picker_open_{};
+    std::string match_map_selection_;
     std::vector<OverlayMessage> match_messages_;
     std::atomic_bool buy_menu_open_{};
     std::atomic_bool match_chat_open_{};
-    bool match_chat_enter_armed_{};
-    char16_t match_chat_surrogate_{};
-    std::string match_chat_text_;
-    std::string match_chat_outbox_;
-    void type_match_chat(std::uintptr_t unit);
+    bool match_chat_key_enabled_{}, match_chat_key_capture_{};
+    bool match_chat_available_{};
+    MatchChatScope match_chat_scope_{};
+    MatchChatEditor match_chat_editor_;
+    std::array<std::string, 3> chat_drafts_;
+    std::vector<std::string> chat_sent_;
+    std::deque<MatchChatMessage> chat_failures_;
+    std::vector<ChatPerson> chat_authors_;
+    std::size_t chat_sent_index_{};
+    std::string chat_recall_draft_;
+    std::map<std::string, std::chrono::steady_clock::time_point, std::less<>> chat_quiet_players_;
+    void switch_chat_scope(MatchChatScope scope);
+    void submit_chat_draft();
+    bool match_chat_settings_open_{};
+    std::mutex chat_settings_viewport_mutex_;
+    ChatSettingsViewport chat_settings_viewport_;
+    ChatHudLayout chat_layout_;
+    std::atomic_int chat_generation_{};
+    ChatInputState chat_input_;
+    ChatHit chat_selected_;
+    ChatRect chat_drag_track_;
+    ChatGroup chat_group_{};
+    int chat_tab_{-1}, chat_reply_line_{}, chat_people_scroll_{};
+    float chat_pointer_x_{-1}, chat_pointer_y_{-1};
+    std::array<int, 3> chat_unread_{};
+    std::string chat_join_code_;
+    std::chrono::steady_clock::time_point chat_join_until_{};
+    bool chat_report_confirm_{};
+    bool chat_mouse(unsigned message, WPARAM wp, LPARAM lp);
+    std::string paste_chat() const;
+    void copy_chat(std::string_view text) const;
+    void click_chat(ChatHit hit);
+    std::optional<MatchChatMessage> match_chat_outbox_;
     mutable std::mutex buy_mutex_;
     std::string buy_request_;
+    std::atomic<unsigned> buy_opens_{};
     std::optional<unsigned> buy_close_request_;
+    std::atomic_bool buy_hovered_{};
     BuyState buy_state_;
     nlohmann::json buy_data_;
     std::optional<av::sim::DuelSessionSummary> duel_summary_;
     DrillLaunchConfig launch_config_;
+    struct WorkshopReplayLaunch {
+        Drill selection;
+        WorkshopOrigin origin;
+    };
+    std::optional<WorkshopReplayLaunch> workshop_replay_;
     std::optional<Drill> recording_selection_;
+    std::optional<Drill> practice_selection_;
+    std::vector<PracticePose> practice_poses(std::string_view map) const;
     DrillLaunchConfig recording_launch_config_{};
     std::optional<CreatorRecordingLaunch> creator_launch_;
     std::unique_ptr<PlayerScreens> player_screens_;

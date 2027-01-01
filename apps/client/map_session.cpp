@@ -2,6 +2,7 @@
 #include "player_settings.hpp"
 
 #include "av/core/file_layers.hpp"
+#include "av/core/skin_family.hpp"
 #include "av/core/json.hpp"
 #include "av/core/clock.hpp"
 #include "av/input/raw_input.hpp"
@@ -63,22 +64,84 @@ fs::path map_pack(const fs::path& root, const std::wstring& map)
     throw std::runtime_error("Map pack was not found: " + file.string());
 }
 
+// WindowShield and RespawningWallPlate, Update Health Material: LinearColorLerp by life to the fifth.
+std::array<float, 3> damaged_door_glow(double life)
+{
+    const auto blend = static_cast<float>(std::pow(std::clamp(life, 0.0, 1.0), 5));
+    return {2 * (1 - blend), 2 * blend, 1.147283f * blend};
+}
+
 std::vector<av::MapDoorTransform> map_door_transforms(const av::sim::MapDoors& doors)
 {
     std::vector<av::MapDoorTransform> result;
+    const auto append_stages = [&](const av::sim::DoorHealth& health, const av::MapDoorTransform& rest,
+                                   std::string_view broken_mesh = {}) {
+        const auto append = [&](std::string_view id, bool visible) {
+            auto pose = rest;
+            pose.id = id;
+            if (!visible) {
+                pose.progress = 1;
+                pose.rotate = false;
+                pose.slide = {};
+                pose.lift = -1000;
+                pose.offset = 0;
+            }
+            result.push_back(std::move(pose));
+        };
+        append(rest.id, health.stages.empty() ? !health.broken() : health.stage == 0);
+        for (std::size_t i = 0; i < health.stages.size(); ++i) {
+            append(health.stages[i].mesh, health.stage == i + 1);
+        }
+        if (!broken_mesh.empty()) append(broken_mesh, health.broken());
+    };
     for (const auto& door : doors.doors()) {
         const auto slide = door.parts.empty() ? av::sim::Vec3{} : door.parts.front().translation;
-        result.push_back({
+        append_stages(door.health, {
             .id = door.id,
             .center = {static_cast<float>(door.center.x), static_cast<float>(door.center.y),
                        static_cast<float>(door.center.z)},
             .progress = static_cast<float>(door.openness()),
             .angle = static_cast<float>(-door.angle),
             .slide = {static_cast<float>(slide.x), static_cast<float>(slide.z)},
+            .lift = static_cast<float>(slide.y),
             .rotate = door.kind == av::sim::DoorKind::rotate,
+            .glow = door.damageLights && door.health.stage ? damaged_door_glow(door.health.life())
+                                                           : std::array<float, 3>{},
         });
+        av::MapDoorTransform target_pose;
+        if (door.shootable) target_pose.id = door.shootable->mesh;
+        for (std::size_t i = 0; i < door.switchPress.size(); ++i) {
+            const auto& press = door.switchPress[i];
+            if (press.mesh.empty()) continue;
+            const auto& pivot = door.switches[i];
+            av::MapDoorTransform press_pose{
+                .id = press.mesh,
+                .center = {float(pivot.x), float(pivot.y), float(pivot.z)},
+                .progress = float(door.switch_press_amount(press)),
+                .angle = float(press.angle),
+                .rotate = press.angle != 0,
+                .axis = {float(press.axis.x), float(press.axis.y), float(press.axis.z)},
+                .offset = float(press.offset),
+            };
+            if (press.mesh == target_pose.id) target_pose = std::move(press_pose);
+            else result.push_back(std::move(press_pose));
+        }
+        if (door.shootable)
+            append_stages(door.shootable->health, target_pose, door.shootable->brokenMesh);
+        if (door.switches.empty()) continue;
+        // Switch lights come as a ready and a used copy. The other one waits far below the map.
+        const bool ready = av::sim::MapDoors::switch_ready(door);
+        result.push_back({.id = door.id + "-light-ready", .progress = 1, .lift = ready ? 0.f : -1000.f});
+        result.push_back({.id = door.id + "-light-used", .progress = 1, .lift = ready ? -1000.f : 0.f});
     }
     return result;
+}
+
+MapDrawGeometry::MapDrawGeometry(const av::sim::MapDoors& map_doors,
+                                 const av::sim::ProjectileWorld* world)
+    : doors(map_door_transforms(map_doors))
+{
+    if (world) solid.emplace(*world);
 }
 
 fs::path map_collision_path(const fs::path& root, std::string_view map)
@@ -97,21 +160,48 @@ fs::path viewmodel_pack(const fs::path& root, const std::wstring& id)
 {
     validate_id(id);
     const auto name = id == L"vandal" ? L"default-vandal" : id;
-    if (const auto configured = _wgetenv(L"AIMVAL_CONTENT")) {
-        const auto candidate = fs::path(configured) / "viewmodels" / (name + L".pack");
-        if (fs::is_regular_file(candidate)) {
-            return candidate;
-        }
-    }
     const auto filename = name + L".pack";
-    for (auto dir = root; !dir.empty(); dir = dir.parent_path()) {
-        std::error_code error;
-        for (const auto& candidate : {av::pack_root(dir) / "viewmodels" / filename,
-                                      dir / "content" / "viewmodels" / filename,
-                                      dir / "assets-local" / "content" / "viewmodels" / filename}) {
-            if (fs::is_regular_file(candidate, error)) {
-                return candidate;
+    const std::string selection(name.begin(), name.end());
+    fs::path replacement;
+    try {
+        const auto registry = av::data_file(root, "data/skins/registry.json");
+        if (fs::is_regular_file(registry)) {
+            const auto catalog = av::read_json(registry);
+            for (const auto& skin : catalog.at("skins")) {
+                for (const auto& variant : skin.at("variants")) {
+                    if (variant.value("collection_alias", "") != selection) continue;
+                    const auto canonical = variant.at("id").get<std::string>();
+                    if (!canonical.empty() && canonical.size() <= 64 &&
+                        canonical.find_first_not_of("abcdefghijklmnopqrstuvwxyz0123456789_-") == canonical.npos) {
+                        replacement = canonical + ".pack";
+                    }
+                }
             }
+        }
+    } catch (const std::exception&) {
+        // A broken registry still allows the installed legacy pack to load.
+    }
+    if (replacement.empty() && av::skin::has_full_standard_pack(selection)) {
+        replacement = name + L"-standard.pack";
+    }
+    const auto find = [&](const fs::path& directory) -> fs::path {
+        std::error_code error;
+        if (!replacement.empty()) {
+            const auto full_import = directory / replacement;
+            if (fs::is_regular_file(full_import, error)) return full_import;
+        }
+        const auto candidate = directory / filename;
+        return fs::is_regular_file(candidate, error) ? candidate : fs::path{};
+    };
+    if (const auto configured = _wgetenv(L"AIMVAL_CONTENT")) {
+        if (auto candidate = find(fs::path(configured) / "viewmodels"); !candidate.empty())
+            return candidate;
+    }
+    for (auto dir = root; !dir.empty(); dir = dir.parent_path()) {
+        for (const auto& directory : {av::pack_root(dir) / "viewmodels",
+                                      dir / "content" / "viewmodels",
+                                      dir / "assets-local" / "content" / "viewmodels"}) {
+            if (auto candidate = find(directory); !candidate.empty()) return candidate;
         }
         if (dir == dir.root_path()) {
             break;
@@ -139,9 +229,6 @@ std::vector<MapPose> map_poses(const fs::path& data, const std::wstring& map, do
         const bool authored_scale = env.value("lightingVersion", 0) >= 2;
         value.environment.ambient = authored_scale ? env.value("ambientIntensity", 1.0f) : 1;
         value.environment.key = authored_scale ? env.value("keyLightIntensity", 1.0f) : 1;
-#if AV_PRIVATE_VISUALS
-#include <apps/client/map_pose_fog.inc>
-#endif
 
         if (!std::ranges::all_of(value.camera.eye, [](float v) {
                 return std::isfinite(v) && std::abs(v) < 100'000;
@@ -162,7 +249,20 @@ nlohmann::json draw_counts(const av::MapDrawStats& counts)
 {
     return {{"drawn", counts.drawn}, {"pvs_hidden", counts.pvs_hidden},
             {"frustum_hidden", counts.frustum_hidden}, {"tiny_hidden", counts.tiny_hidden},
-            {"triangles", counts.triangles}};
+            {"occluded", counts.occluded},
+            {"triangles", counts.triangles},
+            {"opaque_draw_calls", counts.opaque_draw_calls},
+            {"opaque_draws_saved", counts.opaque_draws_saved},
+            {"visibility_camera_entries_moved", counts.visibility_camera_entries_moved},
+            {"visibility_depth_entries_skipped", counts.visibility_depth_entries_skipped},
+            {"visibility_prepare_ns", counts.visibility_prepare_ns},
+            {"map_shader_diagnostics", counts.map_shader_diagnostics},
+            {"map_shader_local_lights", counts.map_shader_diagnostics ? nlohmann::json(counts.map_shader_local_lights) : nlohmann::json(nullptr)},
+            {"map_shader_unlayered_eligible", counts.map_shader_diagnostics ? nlohmann::json(counts.map_shader_unlayered_eligible) : nlohmann::json(nullptr)},
+            {"map_shader_unlayered_draws", counts.map_shader_diagnostics ? nlohmann::json(counts.map_shader_unlayered_draws) : nlohmann::json(nullptr)},
+            {"map_shader_standard_draws", counts.map_shader_diagnostics ? nlohmann::json(counts.map_shader_standard_draws) : nlohmann::json(nullptr)},
+            {"map_shader_arena_draws", counts.map_shader_diagnostics ? nlohmann::json(counts.map_shader_arena_draws) : nlohmann::json(nullptr)},
+            {"map_shader_general_draws", counts.map_shader_diagnostics ? nlohmann::json(counts.map_shader_general_draws) : nlohmann::json(nullptr)}};
 }
 
 FreeCamera::FreeCamera(const fs::path& data, const nlohmann::json& binds,

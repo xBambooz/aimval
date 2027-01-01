@@ -16,7 +16,7 @@ use bytes::BytesMut;
 
 #[test]
 fn transport_prefix_and_kind_validation() {
-    let mut game_pkt = Vec::from(b"AV21".as_slice());
+    let mut game_pkt = Vec::from(b"AV23".as_slice());
     game_pkt.push(Kind::Hello as u8);
     let (k, rest) = read_kind(&game_pkt, false).unwrap();
     assert_eq!(k, Kind::Hello);
@@ -28,6 +28,13 @@ fn transport_prefix_and_kind_validation() {
     assert_eq!(k, Kind::AdminHello);
     assert!(rest.is_empty());
 
+    for prefix in [b"AV23", b"AV22"] {
+        let mut extension = prefix.to_vec();
+        extension.push(37);
+        assert!(read_kind(&extension, prefix == b"AV22").is_some());
+    }
+    assert!(read_kind(b"AV21\x01", true).is_none());
+
     // Wrong protocol prefixes
     for bad in [b"AV8".as_slice(), b"AV9", b"AV10", b"AV11", b"AV13", b"AV2", b"XXXX"] {
         let mut p = bad.to_vec();
@@ -36,7 +43,7 @@ fn transport_prefix_and_kind_validation() {
     }
 
     // Admin kind under game prefix and vice versa
-    let mut cross1 = b"AV21".to_vec();
+    let mut cross1 = b"AV23".to_vec();
     cross1.push(Kind::AdminHello as u8);
     assert!(read_kind(&cross1, false).is_none());
 
@@ -45,7 +52,7 @@ fn transport_prefix_and_kind_validation() {
     assert!(read_kind(&cross2, false).is_none());
 
     // Out-of-range kind
-    let mut bad_kind = b"AV21".to_vec();
+    let mut bad_kind = b"AV23".to_vec();
     bad_kind.push(0);
     assert!(read_kind(&bad_kind, false).is_none());
     bad_kind[4] = 22;
@@ -122,6 +129,39 @@ fn seal_open_bad_hmac_and_every_truncation() {
     assert!(!win.accept(36));
     assert!(win.accept(164));
     assert!(!win.accept(100));
+}
+
+#[test]
+fn moves_reject_unrepresentable_inputs() {
+    let mut batch = MoveBatch { count: 2, ..MoveBatch::default() };
+    assert!(encode_moves(&batch).is_none());
+    batch.moves[0].tick = 1;
+    batch.moves[1].move_axes = [-127, 127];
+    assert_eq!(decode_moves(&encode_moves(&batch).unwrap()), Some(batch.clone()));
+    batch.moves[1].move_axes[1] = i8::MIN;
+    assert!(encode_moves(&batch).is_none());
+    batch.moves[1].move_axes[1] = 0;
+    batch.control = av_net_codec::moves::MAX_DUEL_CONTROL + 1;
+    assert!(encode_moves(&batch).is_none());
+}
+
+#[test]
+fn present_shot_view_cannot_use_absent_tick() {
+    let mut batch = MoveBatch { count: 1, ..MoveBatch::default() };
+    batch.moves[0].shot_count = 1;
+    batch.views[0][0] = Some(ShotView { tick: u64::MAX, ..ShotView::default() });
+    assert!(encode_moves(&batch).is_none());
+}
+
+#[test]
+fn blind_snapshot_requires_duel_payload() {
+    let mut snap = Snapshot::default();
+    let (plain, _) = encode_snapshot(&snap, 0, None, 0, &[]);
+    snap.duel = Some(DuelState { blind_until: 10, ..DuelState::default() });
+    let (encoded, _) = encode_snapshot(&snap, 0, None, 0, &[]);
+    assert_eq!(decode_snapshot(&encoded, |_| None).unwrap().0, snap);
+    // Two u32 blind timestamps precede the player data.
+    assert!(decode_snapshot(&encoded[..plain.len() + 8], |_| None).is_none());
 }
 
 #[test]

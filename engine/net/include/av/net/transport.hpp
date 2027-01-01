@@ -18,9 +18,61 @@ inline constexpr int tickRate = 128;
 // AV19 adds the scene smokes to the duel snapshot state.
 // AV20 adds rope traversal state so a remote player renders on the same rope.
 // AV21 adds authoritative moving map door poses to snapshots.
-inline constexpr std::string_view gameUdpVersion = "AV21";
-inline constexpr std::string_view previousGameUdpVersion = "AV20";
+// AV22 adds Hush: timed local-seat blind state in duel snapshots, her kit and the hand clips.
+// AV23 adds the authoritative planted turn block to snapshots.
+inline constexpr std::string_view gameUdpVersion = "AV23";
+inline constexpr std::string_view previousGameUdpVersion = "AV22";
 enum class GameProtocol { current, previous };
+// Optional trailing byte in a current-version connect message.
+inline constexpr std::uint8_t roundClockConnect = 1;
+// Round clock and rig-keyed opponent poses. Old servers still accept the normal retry.
+inline constexpr std::uint8_t bodyPoseConnect = 2;
+// Round clock, optional rig key (zero if absent), and snapshot event weapons.
+inline constexpr std::uint8_t eventWeaponConnect = 3;
+// Parity state extensions; same rig payload as eventWeaponConnect.
+inline constexpr std::uint8_t parityConnect = 4;
+// Parity state plus snapshot foley metadata. Clients retry with parityConnect for older AV23 servers.
+inline constexpr std::uint8_t foleyConnect = 5;
+// Level 7 and welcome bit 8 are reserved for Deathmatch combat metadata.
+inline constexpr std::uint8_t observedViewConnect = 8;
+inline constexpr std::uint64_t observedViewCapability = 16;
+// DM appearance extends current snapshots; older peers retain their pose-only wire.
+inline constexpr std::uint8_t dmPresentationConnect = 9;
+inline constexpr std::uint64_t dmPresentationCapability = 32;
+// Feature 10 changes local-seat Neon slide spread; no snapshot payload changes.
+inline constexpr std::uint8_t neonSlideAccuracyConnect = 10;
+inline constexpr std::uint64_t neonSlideAccuracyCapability = 64;
+inline constexpr std::uint8_t dmReportConnect = 11;
+inline constexpr std::uint64_t dmReportCapability = 128;
+inline constexpr std::uint8_t dmKillActorsConnect = 12;
+inline constexpr std::uint64_t dmKillActorsCapability = 256;
+inline constexpr std::uint8_t doorDamageConnect = 13;
+inline constexpr std::uint64_t doorDamageCapability = 512;
+// 15 (names) belongs to another branch. 14 adds Deathmatch walls and the boundary to everything 12 has.
+inline constexpr std::uint8_t deathmatchBoundaryConnect = 14;
+inline constexpr std::uint64_t deathmatchBoundaryCapability = 1024;
+// Feature 15 appends Deathmatch player names (AVDMN1) after AVDMV1 (12: AVDK1, 13: doors, 14: boundary/walls).
+inline constexpr std::uint8_t dmNamesConnect = 15;
+inline constexpr std::uint64_t dmNamesCapability = 2048;
+// Everything 15 has plus door damage, for Deathmatch clients. Welcome bits are those of 13 and 15.
+inline constexpr std::uint8_t deathmatchDoorsConnect = 16;
+inline constexpr std::uint8_t deathmatchAssistsConnect = 17;
+inline constexpr std::uint64_t deathmatchAssistsCapability = 4096;
+// These peers can replace a formerly static collision wall after it breaks.
+inline constexpr std::uint8_t staticDoorBreakageConnect = 18;
+inline constexpr std::uint64_t staticDoorBreakageCapability = 8192;
+inline constexpr std::uint64_t parityStateCapability = 2;
+[[nodiscard]] constexpr bool neon_slide_accuracy_connect(std::uint8_t feature, GameProtocol protocol) noexcept
+{
+    return protocol == GameProtocol::current &&
+        (feature == neonSlideAccuracyConnect || feature == deathmatchBoundaryConnect ||
+            feature == deathmatchDoorsConnect);
+}
+[[nodiscard]] constexpr bool neon_slide_accuracy_welcome(std::uint64_t ack, GameProtocol protocol) noexcept
+{
+    constexpr auto required = parityStateCapability | neonSlideAccuracyCapability;
+    return protocol == GameProtocol::current && (ack & required) == required;
+}
 inline constexpr std::string_view adminProtocolVersion = "AV3";
 inline constexpr std::size_t sealedOverhead = gameUdpVersion.size() + sizeof(std::uint8_t)
     + 3 * sizeof(std::uint64_t) + 16;
@@ -30,6 +82,11 @@ using Tag = std::array<char, 16>;
 
 enum class Kind : std::uint8_t {
     movementReport = 33,
+    duelPings = 34,
+    fleetPoll = 35, fleetReport = 36,
+    roomCommand = 51,
+    deathmatchReport = 52,
+    deathmatchWalls = 53,
     hello = 1, challenge, connect, welcome, input, snapshot, leave,
     adminHello, adminChallenge, createRoom, roomCreated, lookupRoom, roomStatus,
     sessionStatus, sessionReport, endSession, loadRoomMap, refreshScenes,
@@ -48,7 +105,8 @@ inline bool is_admin_request(std::optional<Kind> kind)
 {
     return kind == Kind::adminHello || kind == Kind::createRoom || kind == Kind::lookupRoom
         || kind == Kind::sessionStatus || kind == Kind::endSession || kind == Kind::loadRoomMap
-        || kind == Kind::refreshScenes || kind == Kind::sessionScene || kind == Kind::listRooms;
+        || kind == Kind::refreshScenes || kind == Kind::sessionScene || kind == Kind::listRooms
+        || kind == Kind::fleetPoll || kind == Kind::roomCommand;
 }
 
 inline std::string_view bytes(const Tag& tag) { return {tag.data(), tag.size()}; }

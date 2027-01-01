@@ -23,6 +23,7 @@ public:
     };
 
     void update(const av::net::Snapshot&, DrillAudio&);
+    void kill(std::string_view mode, unsigned streak, bool enabled, DrillAudio&);
     void reset() noexcept;
     [[nodiscard]] unsigned requested(Event event) const noexcept
     {
@@ -40,7 +41,6 @@ public:
 private:
     void emit(Event, DrillAudio&);
     bool session_{}, first_scene_{}, ten_left_{}, five_left_{}, last_scene_{}, victory_{}, defeat_{};
-    unsigned win_streak_{};
     bool paused_{}, have_score_{};
     std::array<std::int32_t, 2> previous_score_{};
     std::uint32_t last_result_round_{};

@@ -1,0 +1,32 @@
+diff --git a/Source/Core/FontEngineDefault/FreeTypeInterface.cpp b/Source/Core/FontEngineDefault/FreeTypeInterface.cpp
+index 5e8c663..383d753 100644
+--- a/Source/Core/FontEngineDefault/FreeTypeInterface.cpp
++++ b/Source/Core/FontEngineDefault/FreeTypeInterface.cpp
+@@ -32,6 +32,7 @@
+ #include "../../../Include/RmlUi/Core/Log.h"
+ #include <algorithm>
+ #include <ft2build.h>
++#include <math.h>
+ #include <limits.h>
+ #include <string.h>
+ #include FT_FREETYPE_H
+@@ -434,6 +435,19 @@ static bool BuildGlyph(FT_Face ft_face, const Character character, FontGlyphMap&
+ 					}
+ 				}
+ 
++				// Browsers thicken Roboto's soft edges for contrast. The same curve keeps menu text as heavy as the page design.
++				if (glyph.color_format == ColorFormat::A8 && ft_glyph->face->family_name && strcmp(ft_glyph->face->family_name, "Roboto") == 0)
++				{
++					static const Array<byte, 256> contrast = [] {
++						Array<byte, 256> table{};
++						for (int i = 0; i < 256; ++i)
++							table[i] = byte(255.f * powf(i / 255.f, 0.7f) + 0.5f);
++						return table;
++					}();
++					for (int k = 0; k < glyph.bitmap_dimensions.x * glyph.bitmap_dimensions.y; ++k)
++						glyph.bitmap_owned_data[k] = contrast[glyph.bitmap_owned_data[k]];
++				}
++
+ 				if (glyph.color_format == ColorFormat::RGBA8)
+ 				{
+ 					// Swizzle channels (BGRA -> RGBA)

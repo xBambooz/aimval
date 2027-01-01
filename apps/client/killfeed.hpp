@@ -54,6 +54,12 @@ struct KillFeedColors {
 
 [[nodiscard]] inline bool killfeed_me_border(KillFeedSide side) { return side == KillFeedSide::self; }
 
+struct KillFeedAssister {
+    std::string agent;
+    int color{-1};
+    KillFeedSide side{KillFeedSide::enemy};
+};
+
 struct KillFeedEntry {
     std::string killer_name, victim_name;
     std::string killer_agent, victim_agent; // portrait ids under ui/hud/killfeed/portraits
@@ -65,6 +71,8 @@ struct KillFeedEntry {
     bool headshot{};
     bool wallbang{};
     double start{}; // session seconds when the row appeared
+    unsigned round_kill_number{};
+    std::vector<KillFeedAssister> assisters;
 };
 
 struct KillFeedRow : KillFeedEntry {
@@ -74,6 +82,16 @@ struct KillFeedRow : KillFeedEntry {
 };
 
 namespace killfeed {
+
+// WBP_KillFeedAssister's AssistPortrait size.
+inline constexpr float assist_width = 36.f, assist_height = 18.f;
+
+// WBP_KillFeedRow_Base::SetTextForKillNumber hides 0 to 2 and defaults to X.
+[[nodiscard]] inline const char* round_kill_numeral(unsigned number)
+{
+    constexpr std::array numerals{"", "", "", "III", "IV", "V", "VI", "VII", "VIII", "IX", "X"};
+    return numerals[std::min(number, 10u)];
+}
 
 // Only recognized bot ranks are displayed; preserve human names verbatim.
 [[nodiscard]] inline std::string duel_bot_name(std::string_view rank)
@@ -150,6 +168,12 @@ inline constexpr std::size_t max_rows = 5;
     }
     if (out.size() > max_rows) out.erase(out.begin(), out.end() - static_cast<std::ptrdiff_t>(max_rows));
     return out;
+}
+
+// KillFeedGradient's compiled pixel shader: plate opacity across a participant, 0 at the outer edge.
+[[nodiscard]] inline float plate_alpha(float u)
+{
+    return std::clamp((u * u * u + u) * 1.5f - u * u * 1.5f, 0.f, 1.f);
 }
 
 using Point = std::array<float, 3>;

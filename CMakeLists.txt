@@ -1,5 +1,10 @@
 cmake_minimum_required(VERSION 3.25)
 
+# Populate pinned dependencies directly instead of configuring three extra Ninja builds.
+if(POLICY CMP0168)
+    cmake_policy(SET CMP0168 NEW)
+endif()
+
 option(AIMVAL_TRACY "Enable Tracy CPU profiling" OFF)
 option(AIMVAL_ALLOC_PROBE "Enable opt-in benchmark allocation probe" OFF)
 if("tracy" IN_LIST VCPKG_MANIFEST_FEATURES)
@@ -11,32 +16,14 @@ endif()
 
 project(AimVal LANGUAGES CXX)
 
-if(IS_DIRECTORY "${PROJECT_SOURCE_DIR}/private")
-    set(aimval_private_default ON)
-else()
-    set(aimval_private_default OFF)
-endif()
-option(AIMVAL_PRIVATE "Build with the private rendering and import overlay" ${aimval_private_default})
-if(AIMVAL_PRIVATE AND NOT aimval_private_default)
-    message(FATAL_ERROR "AIMVAL_PRIVATE requires the private source directory")
-endif()
-
 function(aimval_resolve out)
     set(paths)
     foreach(path IN LISTS ARGN)
-        if(AIMVAL_PRIVATE AND EXISTS "${PROJECT_SOURCE_DIR}/private/${path}")
-            list(APPEND paths "${PROJECT_SOURCE_DIR}/private/${path}")
-        else()
-            list(APPEND paths "${PROJECT_SOURCE_DIR}/${path}")
-        endif()
+        list(APPEND paths "${PROJECT_SOURCE_DIR}/${path}")
     endforeach()
     set(${out} "${paths}" PARENT_SCOPE)
 endfunction()
 
-if(AIMVAL_PRIVATE)
-    add_compile_definitions(AV_PRIVATE_VISUALS=1)
-    include_directories(BEFORE "${PROJECT_SOURCE_DIR}/private")
-endif()
 include_directories("${PROJECT_SOURCE_DIR}")
 
 file(READ "${CMAKE_CURRENT_SOURCE_DIR}/vcpkg.json" av_product_manifest)
@@ -86,6 +73,8 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 if(MSVC)
     # /fp:precise is the MSVC default and does not contract a * b + c into FMA.
     add_compile_options(/utf-8 /fp:precise)
+    # Same code gives the same bytes, so a relink alone never reships a program or rechecks its output.
+    add_link_options($<$<CONFIG:Release>:/Brepro>)
 else()
     # Replays must match bit for bit between the Windows client and the Linux server.
     add_compile_options(-ffp-contract=off)
@@ -93,9 +82,46 @@ endif()
 
 option(AIMVAL_HEADLESS "Build only core, simulation and networking" OFF)
 
-# Shared compiler cache. tools/devshell.ps1 puts sccache on PATH and sets SCCACHE_DIR
-# under %LOCALAPPDATA% so every worktree hits the same cache. Without sccache the
-# build is unchanged. sccache cannot cache /Zi, so Debug uses /Z7 (CMP0141 Embedded).
+# Use MSVC whole-program optimization for supported Windows Release client builds.
+# Ordinary unsupported configurations stay unchanged; explicit experiments are strict.
+set(AIMVAL_MSVC_OPT_PROFILE "auto" CACHE STRING "MSVC optimization: auto, off, ipo, pgo-train, pgo-use")
+set_property(CACHE AIMVAL_MSVC_OPT_PROFILE PROPERTY STRINGS auto off ipo pgo-train pgo-use)
+if(NOT AIMVAL_MSVC_OPT_PROFILE MATCHES "^(auto|off|ipo|pgo-train|pgo-use)$")
+    message(FATAL_ERROR "Invalid AIMVAL_MSVC_OPT_PROFILE: ${AIMVAL_MSVC_OPT_PROFILE}")
+endif()
+set(av_msvc_ipo_enabled OFF)
+if(NOT AIMVAL_MSVC_OPT_PROFILE STREQUAL "off")
+    if(WIN32 AND CMAKE_CXX_COMPILER_ID STREQUAL "MSVC"
+        AND CMAKE_BUILD_TYPE STREQUAL "Release" AND NOT AIMVAL_HEADLESS)
+        include(CheckIPOSupported)
+        check_ipo_supported(RESULT av_ipo_supported OUTPUT av_ipo_error LANGUAGES CXX)
+        if(av_ipo_supported)
+            set(av_msvc_ipo_enabled ON)
+        elseif(AIMVAL_MSVC_OPT_PROFILE STREQUAL "auto")
+            message(WARNING "MSVC IPO unavailable; continuing with normal Release flags: ${av_ipo_error}")
+        else()
+            message(FATAL_ERROR "MSVC IPO unavailable: ${av_ipo_error}")
+        endif()
+    elseif(NOT AIMVAL_MSVC_OPT_PROFILE STREQUAL "auto")
+        message(FATAL_ERROR "AIMVAL_MSVC_OPT_PROFILE requires a native MSVC Windows Release client build")
+    endif()
+endif()
+if(av_msvc_ipo_enabled)
+    message(STATUS "AimVal MSVC whole-program optimization enabled (${AIMVAL_MSVC_OPT_PROFILE})")
+endif()
+if(AIMVAL_MSVC_OPT_PROFILE MATCHES "^pgo-(train|use)$")
+    set(av_pgo_dir "${CMAKE_BINARY_DIR}/pgo")
+    set(av_pgd "${av_pgo_dir}/aimval.pgd")
+    file(MAKE_DIRECTORY "${av_pgo_dir}")
+    if(AIMVAL_MSVC_OPT_PROFILE STREQUAL "pgo-use")
+        file(GLOB av_pgc "${av_pgo_dir}/aimval*.pgc")
+        if(NOT EXISTS "${av_pgd}" OR NOT av_pgc)
+            message(FATAL_ERROR "PGO training data missing. Build release-pgo-train and run training before release-pgo-use.")
+        endif()
+    endif()
+endif()
+
+# sccache cannot cache a shared /Zi PDB, so Debug uses /Z7 (CMP0141 Embedded).
 find_program(AIMVAL_SCCACHE NAMES sccache
     HINTS "${CMAKE_CURRENT_SOURCE_DIR}/.tools/sccache-v0.21.0-x86_64-pc-windows-msvc")
 if(AIMVAL_SCCACHE)
@@ -104,12 +130,17 @@ if(AIMVAL_SCCACHE)
     endif()
     # Force preprocessing before cache lookup. Direct mode reused objects across
     # worktrees with different headers, causing incompatible simulation layouts.
-    set(CMAKE_C_COMPILER_LAUNCHER
-        "${CMAKE_COMMAND}" -E env SCCACHE_DIRECT=false "${AIMVAL_SCCACHE}")
-    set(CMAKE_CXX_COMPILER_LAUNCHER "${CMAKE_C_COMPILER_LAUNCHER}")
+    set(CMAKE_C_COMPILER_LAUNCHER "${CMAKE_COMMAND}" -E env SCCACHE_DIRECT=false)
     if(MSVC)
+        # Normalize the external include flag. Keep source paths in __FILE__
+        # and path-valued test definitions in the preprocessed cache key.
+        # Debug objects contain local paths even without __FILE__.
+        list(APPEND CMAKE_C_COMPILER_LAUNCHER "SCCACHE_BASEDIRS=${VCPKG_INSTALLED_DIR}"
+            "$<IF:$<CONFIG:Release>,--,SCCACHE_C_CUSTOM_CACHE_BUSTER=${CMAKE_BINARY_DIR}>")
         set(CMAKE_MSVC_DEBUG_INFORMATION_FORMAT "$<$<CONFIG:Debug>:Embedded>")
     endif()
+    list(APPEND CMAKE_C_COMPILER_LAUNCHER "${AIMVAL_SCCACHE}")
+    set(CMAKE_CXX_COMPILER_LAUNCHER "${CMAKE_C_COMPILER_LAUNCHER}")
     message(STATUS "sccache found: ${AIMVAL_SCCACHE}")
 endif()
 
@@ -144,6 +175,14 @@ set(map_decor_collision_file "${CMAKE_CURRENT_SOURCE_DIR}/data/map_decor_collisi
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${map_decor_collision_file}")
 file(READ "${map_decor_collision_file}" map_decor_collision)
 string(REPLACE "\n" "\n)AimValJson\"\nR\"AimValJson(" map_decor_collision "${map_decor_collision}")
+set(map_walk_file "${CMAKE_CURRENT_SOURCE_DIR}/data/map_walk.json")
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${map_walk_file}")
+file(READ "${map_walk_file}" map_walk)
+string(REPLACE "\n" "\n)AimValJson\"\nR\"AimValJson(" map_walk "${map_walk}")
+set(map_volumes_file "${CMAKE_CURRENT_SOURCE_DIR}/data/map_volumes.json")
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${map_volumes_file}")
+file(READ "${map_volumes_file}" map_volumes)
+string(REPLACE "\n" "\n)AimValJson\"\nR\"AimValJson(" map_volumes "${map_volumes}")
 configure_file(engine/sim/decor_collision_data.hpp.in "${CMAKE_CURRENT_BINARY_DIR}/decor_collision_data.hpp" @ONLY)
 set(step_materials_file "${CMAKE_CURRENT_SOURCE_DIR}/data/footstep-materials.json")
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${step_materials_file}")
@@ -163,9 +202,10 @@ target_sources(av_sim PRIVATE
 target_sources(av_sim PRIVATE engine/sim/src/movement.cpp engine/sim/src/movement_rules.cpp)
 target_sources(av_sim PRIVATE
     engine/sim/src/weapons.cpp engine/sim/src/weapon_rules.cpp engine/sim/src/weapon_spray.cpp)
-target_sources(av_sim PRIVATE engine/sim/src/hitscan.cpp engine/sim/src/projectile_world.cpp)
+target_sources(av_sim PRIVATE engine/sim/src/hitscan.cpp engine/sim/src/projectile_world.cpp engine/sim/src/throws.cpp)
 target_sources(av_sim PRIVATE engine/sim/src/drill_body.cpp engine/sim/src/buy_menu.cpp)
-target_sources(av_sim PRIVATE engine/sim/src/abilities.cpp)
+target_sources(av_sim PRIVATE engine/sim/src/abilities.cpp engine/sim/src/hush.cpp
+    engine/sim/src/ability_hands.cpp)
 target_sources(av_sim PRIVATE
     engine/sim/src/drill_behavior.cpp
     engine/sim/src/drill_bot_effects.cpp
@@ -196,6 +236,55 @@ target_sources(av_sim PRIVATE
     engine/sim/src/studio_copycat.cpp
     engine/sim/src/studio_export.cpp
 )
+find_package(xxHash CONFIG REQUIRED)
+find_program(CARGO_EXECUTABLE cargo REQUIRED)
+if(DEFINED ENV{CARGO_TARGET_DIR} AND NOT "$ENV{CARGO_TARGET_DIR}" STREQUAL "")
+    set(AV_RUST_TARGET_DIR "$ENV{CARGO_TARGET_DIR}")
+else()
+    set(AV_RUST_TARGET_DIR "${CMAKE_CURRENT_SOURCE_DIR}/rust/target")
+endif()
+if(CMAKE_BUILD_TYPE STREQUAL "Debug")
+    set(AV_RUST_PROFILE "debug")
+    set(AV_RUST_CARGO_FLAGS "")
+else()
+    set(AV_RUST_PROFILE "release")
+    set(AV_RUST_CARGO_FLAGS "--release")
+endif()
+if(WIN32)
+    set(AV_PACK_RUST_LIB "${AV_RUST_TARGET_DIR}/${AV_RUST_PROFILE}/av_pack.lib")
+else()
+    set(AV_PACK_RUST_LIB "${AV_RUST_TARGET_DIR}/${AV_RUST_PROFILE}/libav_pack.a")
+endif()
+file(GLOB_RECURSE AV_PACK_RUST_SOURCES CONFIGURE_DEPENDS
+    "${CMAKE_CURRENT_SOURCE_DIR}/rust/Cargo.toml"
+    "${CMAKE_CURRENT_SOURCE_DIR}/rust/Cargo.lock"
+    "${CMAKE_CURRENT_SOURCE_DIR}/rust/av_pack/Cargo.toml"
+    "${CMAKE_CURRENT_SOURCE_DIR}/rust/av_pack/src/*.rs"
+    "${CMAKE_CURRENT_SOURCE_DIR}/rust/av_pack/include/*.h"
+)
+add_custom_command(
+    OUTPUT "${AV_PACK_RUST_LIB}"
+    COMMAND "${CARGO_EXECUTABLE}" build --locked --manifest-path "${CMAKE_CURRENT_SOURCE_DIR}/rust/Cargo.toml"
+        --target-dir "${AV_RUST_TARGET_DIR}" -p av_pack ${AV_RUST_CARGO_FLAGS} ${AV_PACK_FEATURES}
+    WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/rust"
+    DEPENDS ${AV_PACK_RUST_SOURCES}
+    COMMENT "Building Rust static library av_pack (${AV_RUST_PROFILE})"
+    VERBATIM
+)
+add_custom_target(av_pack_rs_build DEPENDS "${AV_PACK_RUST_LIB}")
+add_library(av_pack_rs STATIC IMPORTED GLOBAL)
+set_target_properties(av_pack_rs PROPERTIES IMPORTED_LOCATION "${AV_PACK_RUST_LIB}")
+add_dependencies(av_pack_rs av_pack_rs_build)
+add_library(av_asset_pack STATIC engine/assets/src/pack.cpp)
+target_include_directories(av_asset_pack PUBLIC engine/assets/include
+    "${PROJECT_SOURCE_DIR}/rust/av_pack/include")
+target_link_libraries(av_asset_pack PUBLIC av_core PRIVATE xxHash::xxhash av_pack_rs)
+if(WIN32)
+    target_link_libraries(av_asset_pack PRIVATE kernel32 ntdll userenv ws2_32 dbghelp synchronization)
+endif()
+add_library(av_agent_rig STATIC engine/render/agents/agent_data.cpp)
+target_link_libraries(av_agent_rig PUBLIC av_asset_pack)
+
 aimval_module(net engine/net av_core)
 add_subdirectory(engine/net)
 
@@ -204,9 +293,6 @@ if(NOT AIMVAL_HEADLESS)
     aimval_module(input engine/input av_core)
     target_link_libraries(av_input PUBLIC av_platform PRIVATE comctl32)
     aimval_module(assets engine/assets av_core fastgltf::fastgltf meshoptimizer::meshoptimizer)
-    if(AIMVAL_PRIVATE)
-        target_include_directories(av_assets BEFORE PUBLIC private/engine/assets/include)
-    endif()
     find_package(basisu CONFIG REQUIRED)
     find_package(libavif CONFIG REQUIRED)
     find_package(Stb REQUIRED)
@@ -217,66 +303,17 @@ if(NOT AIMVAL_HEADLESS)
     target_include_directories(av_audio SYSTEM PRIVATE ${MINIAUDIO_INCLUDE_DIR} ${Stb_INCLUDE_DIR})
     target_link_libraries(av_audio PUBLIC av_core)
     find_package(WebP CONFIG REQUIRED)
-    find_package(xxHash CONFIG REQUIRED)
     find_package(zstd CONFIG REQUIRED)
-    find_program(CARGO_EXECUTABLE cargo REQUIRED)
-    if(DEFINED ENV{CARGO_TARGET_DIR} AND NOT "$ENV{CARGO_TARGET_DIR}" STREQUAL "")
-        set(AV_RUST_TARGET_DIR "$ENV{CARGO_TARGET_DIR}")
-    else()
-        set(AV_RUST_TARGET_DIR "${CMAKE_CURRENT_SOURCE_DIR}/rust/target")
-    endif()
-    if(AIMVAL_PRIVATE)
-        string(APPEND AV_RUST_TARGET_DIR "/private")
-        set(AV_PACK_FEATURES --features private)
-    endif()
-    if(CMAKE_BUILD_TYPE STREQUAL "Debug")
-        set(AV_RUST_PROFILE "debug")
-        set(AV_RUST_CARGO_FLAGS "")
-    else()
-        set(AV_RUST_PROFILE "release")
-        set(AV_RUST_CARGO_FLAGS "--release")
-    endif()
-    if(WIN32)
-        set(AV_PACK_RUST_LIB "${AV_RUST_TARGET_DIR}/${AV_RUST_PROFILE}/av_pack.lib")
-    else()
-        set(AV_PACK_RUST_LIB "${AV_RUST_TARGET_DIR}/${AV_RUST_PROFILE}/libav_pack.a")
-    endif()
-    file(GLOB_RECURSE AV_PACK_RUST_SOURCES CONFIGURE_DEPENDS
-        "${CMAKE_CURRENT_SOURCE_DIR}/rust/Cargo.toml"
-        "${CMAKE_CURRENT_SOURCE_DIR}/rust/Cargo.lock"
-        "${CMAKE_CURRENT_SOURCE_DIR}/rust/av_pack/Cargo.toml"
-        "${CMAKE_CURRENT_SOURCE_DIR}/rust/av_pack/src/*.rs"
-        "${CMAKE_CURRENT_SOURCE_DIR}/rust/av_pack/include/*.h"
-    )
-    if(AIMVAL_PRIVATE)
-        list(APPEND AV_PACK_RUST_SOURCES
-            "${PROJECT_SOURCE_DIR}/private/rust/av_pack/src/skin_plan.rs"
-            "${PROJECT_SOURCE_DIR}/private/rust/av_pack/src/skin_plan_ffi.rs")
-    endif()
-    add_custom_command(
-        OUTPUT "${AV_PACK_RUST_LIB}"
-        COMMAND "${CARGO_EXECUTABLE}" build --locked --manifest-path "${CMAKE_CURRENT_SOURCE_DIR}/rust/Cargo.toml"
-            --target-dir "${AV_RUST_TARGET_DIR}" -p av_pack ${AV_RUST_CARGO_FLAGS} ${AV_PACK_FEATURES}
-        WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/rust"
-        DEPENDS ${AV_PACK_RUST_SOURCES}
-        COMMENT "Building Rust static library av_pack (${AV_RUST_PROFILE})"
-        VERBATIM
-    )
-    add_custom_target(av_pack_rs_build DEPENDS "${AV_PACK_RUST_LIB}")
-    add_library(av_pack_rs STATIC IMPORTED GLOBAL)
-    set_target_properties(av_pack_rs PROPERTIES IMPORTED_LOCATION "${AV_PACK_RUST_LIB}")
-    add_dependencies(av_pack_rs av_pack_rs_build)
     target_sources(av_assets PRIVATE
         engine/assets/src/basis.cpp
         engine/assets/src/gltf.cpp
         engine/assets/src/image.cpp
-        engine/assets/src/pack.cpp
         engine/assets/src/scene.cpp
     )
     target_include_directories(av_assets PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/rust/av_pack/include")
     target_include_directories(av_assets SYSTEM PRIVATE ${Stb_INCLUDE_DIR})
     target_link_libraries(av_assets PRIVATE basisu::basisu_encoder avif
-        WebP::webpdecoder xxHash::xxhash zstd::libzstd av_pack_rs
+        WebP::webpdecoder zstd::libzstd av_pack_rs PUBLIC av_asset_pack
     )
     if(WIN32)
         target_link_libraries(av_assets PRIVATE kernel32 ntdll userenv ws2_32 dbghelp synchronization)
@@ -309,7 +346,7 @@ if(NOT AIMVAL_HEADLESS)
         VERBATIM
     )
 
-    aimval_module(render engine/render av_assets av_platform av_core)
+    aimval_module(render engine/render av_assets av_platform av_core av_agent_rig meshoptimizer::meshoptimizer)
     aimval_resolve(AV_RENDER_OVERLAYS
         engine/render/src/height_fog.cpp
         engine/render/src/map_vfx.cpp
@@ -324,7 +361,6 @@ if(NOT AIMVAL_HEADLESS)
         ${AV_RENDER_OVERLAYS}
         engine/render/shader_library.cpp
         "${AV_SHADER_LIB_CPP}"
-        engine/render/agents/agent_data.cpp
         engine/render/agents/death_clips.cpp
         engine/render/vfx/corpse_puck.cpp
         engine/render/agents/agent_renderer.cpp
@@ -332,12 +368,14 @@ if(NOT AIMVAL_HEADLESS)
         engine/render/agents/kayo_tints.cpp
         engine/render/agents/ground_shadows.cpp
         engine/render/src/map_data.cpp
+        engine/render/src/map_occlusion.cpp
         engine/render/src/map_overlap.cpp
         engine/render/src/map_pvs.cpp
         engine/render/src/map_samples.cpp
         engine/render/src/static_map.cpp
         engine/render/src/scene_target.cpp
         engine/render/viewmodel/rig.cpp
+        engine/render/viewmodel/ability_montage.cpp
         engine/render/viewmodel/fpgraph.cpp
         engine/render/viewmodel/procedural.cpp
         engine/render/viewmodel/viewmodel.cpp
@@ -345,25 +383,25 @@ if(NOT AIMVAL_HEADLESS)
     )
     target_include_directories(av_render PUBLIC engine/render)
     target_include_directories(av_render PRIVATE engine/render/src engine/render/viewmodel engine/render/vfx)
-    if(AIMVAL_PRIVATE)
-        target_include_directories(av_render BEFORE PUBLIC private/engine/render/include private/engine/render)
-        target_compile_definitions(av_render PRIVATE
-            AV_RENDER_PRIVATE_SHADER_DIR="${PROJECT_SOURCE_DIR}/private/engine/render/shaders")
-    endif()
     # Pairs with the pragmas in the file, which keep Debug map loads fast.
     set_source_files_properties(engine/render/src/map_overlap.cpp PROPERTIES
         COMPILE_OPTIONS "$<$<CONFIG:Debug>:/Ob2>")
     target_compile_definitions(av_render PRIVATE
         AV_RENDER_SHADER_DIR="${AV_SHADER_DIR}"
     )
-    target_link_libraries(av_render PRIVATE d3d11 dxgi d3dcompiler av_sim)
+    target_link_libraries(av_render PRIVATE d3d11 dxgi d3dcompiler av_sim PUBLIC xxHash::xxhash)
     aimval_module(latency engine/latency av_render av_core)
     add_subdirectory(engine/latency)
     aimval_module(ui engine/ui av_render av_input av_core)
     find_package(RmlUi CONFIG REQUIRED)
-    target_sources(av_ui PRIVATE engine/ui/src/rml_context.cpp engine/ui/src/rml_d3d11.cpp)
+    target_sources(av_ui PRIVATE
+        engine/ui/src/rml_context.cpp
+        engine/ui/src/rml_d3d11.cpp
+        engine/ui/src/menu_clip.cpp
+        engine/ui/src/menu_clip_decoder.cpp
+    )
     target_compile_definitions(av_ui PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)
-    target_link_libraries(av_ui PUBLIC RmlUi::RmlUi PRIVATE av_assets d3d11 d3dcompiler)
+    target_link_libraries(av_ui PUBLIC RmlUi::RmlUi PRIVATE av_assets d3d11 d3dcompiler mfplat mfreadwrite mfuuid ole32)
     aimval_module(game game av_sim av_ui av_render av_audio av_input av_net av_assets av_core)
 
     add_subdirectory(apps/installer_common)
@@ -381,6 +419,10 @@ if(NOT AIMVAL_HEADLESS)
         find_package(Tracy CONFIG REQUIRED)
     endif()
     aimval_resolve(AV_SMOKE_DRAW apps/client/smoke_draw.cpp)
+    aimval_resolve(AV_AGENT_CUES apps/client/hush_world_fx.cpp apps/client/jett_world_fx.cpp
+        apps/client/reyna_world_fx.cpp apps/client/neon_world_fx.cpp
+        apps/client/raze_world_fx.cpp apps/client/iso_world_fx.cpp
+        apps/client/agent_cue_player.cpp)
     add_subdirectory(apps/client)
     set_property(SOURCE apps/common/aimval.rc
         TARGET_DIRECTORY aimval AimValLauncher AimValSetup
@@ -398,4 +440,33 @@ if(NOT AIMVAL_HEADLESS)
             --verify "${AV_SHADER_LIB_BIN}"
             --manifest "${AV_SHADER_MANIFEST}"
     )
+endif()
+
+# Limit profile generation/consumption to the client link. Its first-party static
+# dependencies participate in IPO, but imported libraries, Rust, tools, and the
+# ordinary toolchain flags remain unchanged; downstream executables link
+# IPO objects with LTCG rather than relying on implicit linker restart.
+if(av_msvc_ipo_enabled)
+    foreach(av_ipo_target IN ITEMS aimval av_core av_sim av_net av_asset_pack
+        av_agent_rig av_platform av_input av_assets av_audio av_render av_latency
+        av_ui av_game av_player_settings)
+        if(TARGET ${av_ipo_target})
+            set_property(TARGET ${av_ipo_target} PROPERTY INTERPROCEDURAL_OPTIMIZATION_RELEASE TRUE)
+            # Avoid relying on cache-tool support for /GL object files.
+            set_property(TARGET ${av_ipo_target} PROPERTY CXX_COMPILER_LAUNCHER "")
+            get_target_property(av_ipo_type ${av_ipo_target} TYPE)
+            if(av_ipo_type STREQUAL "STATIC_LIBRARY")
+                target_link_options(${av_ipo_target} INTERFACE
+                    $<$<CONFIG:Release>:/LTCG> $<$<CONFIG:Release>:/INCREMENTAL:NO>)
+            endif()
+        endif()
+    endforeach()
+    if(AIMVAL_MSVC_OPT_PROFILE STREQUAL "pgo-train")
+        target_link_options(aimval PRIVATE "/GENPROFILE:EXACT,PGD=${av_pgd}")
+    elseif(AIMVAL_MSVC_OPT_PROFILE STREQUAL "pgo-use")
+        # Treat linker warnings (including stale/incompatible profile warnings)
+        # as errors instead of silently accepting a non-PGO link.
+        target_link_options(aimval PRIVATE "/USEPROFILE:PGD=${av_pgd}" /WX)
+        set_property(TARGET aimval APPEND PROPERTY LINK_DEPENDS "${av_pgd}" ${av_pgc})
+    endif()
 endif()

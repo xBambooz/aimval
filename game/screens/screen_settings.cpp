@@ -1,10 +1,12 @@
 #include "player_screens.hpp"
 
+#include "chat_color.hpp"
 #include "crosshair.hpp"
 #include "crosshair_presets.hpp"
 #include "sens_tools.hpp"
 #include "player_data.hpp"
 #include "valorant_import.hpp"
+#include "valorant_preview.hpp"
 
 #include <RmlUi/Core.h>
 #define WIN32_LEAN_AND_MEAN
@@ -13,8 +15,10 @@
 #include <commdlg.h>
 
 #include <algorithm>
+#include <utility>
 #include <array>
 #include <cmath>
+#include <cstdlib>
 #include <cstdio>
 #include <format>
 #include <stdexcept>
@@ -23,25 +27,56 @@
 namespace aimval {
 namespace {
 
-constexpr std::array<const char*, 6> settings_tabs{
-    "General", "Crosshair", "Controls", "Video", "Audio", "Language"
-};
-// Rail order of openVaim 1.5.1; values index settings_tabs.
-constexpr std::array<int, 6> settings_tab_order{0, 2, 1, 3, 4, 5};
+// A small screen painted in the colors the theme sets.
+std::string theme_preview(const Theme& theme, std::string_view name)
+{
+    return std::format(
+        "<span class='theme-screen theme-preview-{}'>"
+        "<span class='theme-bar'><span class='theme-accent'></span><span class='theme-muted'></span>"
+        "<span class='theme-muted'></span></span>"
+        "<span class='theme-block'><span class='theme-text' style='width:70%;'></span>"
+        "<span class='theme-muted' style='width:45%;'></span><span class='theme-button theme-accent'></span></span>"
+        "<span class='theme-name'>{}</span></span>",
+        &theme - themes.data(), name);
+}
 
-constexpr std::array<std::pair<const char*, const char*>, 31> keybind_actions{{
+constexpr int chat_tab = PlayerScreens::chat_settings_tab;
+constexpr std::array settings_tabs{
+    "General", "Crosshair", "Controls", "Video", "Audio", "Language", "Appearance", "Chat"
+};
+// Values index settings_tabs and preserve the existing tab IDs.
+constexpr std::array settings_tab_order{0, 2, 1, 3, 4, chat_tab, 5, 6};
+constexpr std::array chat_preset_labels{
+    "Quick chat 1", "Quick chat 2", "Quick chat 3", "Quick chat 4", "Quick chat 5", "Quick chat 6"
+};
+constexpr std::array chat_word_fields{"chat-filter", "chat-watch"};
+constexpr std::array<std::size_t, 2> chat_word_caps{100, 20};
+
+const ChatOption* find_chat_option(std::string_view key)
+{
+    const auto option = std::ranges::find(chat_options, key, &ChatOption::key);
+    return option == chat_options.end() ? nullptr : &*option;
+}
+
+constexpr auto keybind_actions = std::to_array<std::pair<const char*, const char*>>({
     {"moveForward", "Forward"}, {"moveBack", "Backward"}, {"moveLeft", "Left"},
     {"moveRight", "Right"}, {"jump", "Jump"}, {"walk", "Walk"}, {"crouch", "Crouch"},
-    {"fire", "Fire"}, {"ads", "Aim down sights"}, {"adsZoom2", "Scope 2x zoom"}, {"reload", "Reload"}, {"use", "Use"},
+    {"fire", "Fire"}, {"ads", "Aim down sights"}, {"adsZoom2", "Toggle Zoom Level"}, {"reload", "Reload"}, {"use", "Use"},
     {"equipPrimary", "Primary weapon"}, {"equipSecondary", "Secondary weapon"},
     {"equipMelee", "Melee"}, {"equipSpike", "Spike"}, {"equipLast", "Last equipped weapon"}, {"inspect", "Inspect"},
     {"ability1", "Ability 1"}, {"ability2", "Ability 2"}, {"ability3", "Ability 3"},
     {"ultimate", "Ultimate"}, {"bigMap", "Map"}, {"buyMenu", "Buy menu"},
-    {"agentPicker", "Change agent"}, {"allChat", "All chat (with Shift)"},
+    {"scoreboard", "Scoreboard"},
+    {"agentPicker", "Change agent"}, {"serverAgentPicker", "Change server agent"},
+    {"allChat", "Global chat"},
+    {"quickChat1", chat_preset_labels[0]}, {"quickChat2", chat_preset_labels[1]},
+    {"quickChat3", chat_preset_labels[2]}, {"quickChat4", chat_preset_labels[3]},
+    {"quickChat5", chat_preset_labels[4]}, {"quickChat6", chat_preset_labels[5]},
     {"flagStuck", "Flag stuck spawn"}, {"flagSeen", "Flag seen at spawn"},
     {"flagAngle", "Flag unfair angle"}, {"flagOther", "Flag other"},
-    {"skipVote", "Skip scene vote"},
-}};
+    {"skipVote", "Skip scene vote"}, {"restart", "Restart replay"},
+    {"practiceSave", "Save practice position"}, {"practiceFind", "Find Incendiary lineup"},
+});
 
 constexpr std::array<const char*, 9> xh_colors{
     "White", "Green", "Yellow green", "Green yellow", "Yellow", "Cyan", "Pink", "Red", "Custom"
@@ -98,6 +133,24 @@ std::string tracer_value_label(const TracerRange& range, double value)
 
 }
 
+void PlayerScreens::layout_theme_cards()
+{
+    auto* grid = document_->GetElementById("theme-grid");
+    if (!grid) return;
+    const float width = grid->GetClientWidth();
+    if (width <= 0 || width == grid->GetAttribute("layout-width", 0.f)) return;
+    grid->SetAttribute("layout-width", width);
+
+    constexpr float minimum = 230.f;
+    constexpr float gap = 16.f;
+    const int columns = std::clamp(int((width + gap) / (minimum + gap)), 1, grid->GetNumChildren());
+    const float card_width = std::floor((width - (columns - 1) * gap) * 32.f / columns) / 32.f;
+    const auto css_width = std::format("{:.3f}px", card_width);
+    for (int i = 0; i < grid->GetNumChildren(); ++i) {
+        grid->GetChild(i)->SetProperty("width", css_width);
+    }
+}
+
 void PlayerScreens::update_settings()
 {
     const bool in_match = menus_.match_settings();
@@ -110,7 +163,20 @@ void PlayerScreens::update_settings()
             }
         }
     }
+    const auto* capture_profile = _wgetenv(L"AIMVAL_PLAYER_SETTINGS");
+    if (std::getenv("AIMVAL_LOCAL_CHAT_CAPTURE") && capture_profile &&
+        menus_.path_ == std::filesystem::path(capture_profile)) {
+        menus_.settings_tab_ = chat_tab;
+    }
     const int active_tab = std::clamp(menus_.settings_tab_, 0, int(settings_tabs.size()) - 1);
+    document_->SetClass("st-appearance", active_tab == 6);
+    const bool from_pause = in_match || menus_.return_to_ == Screen::pause;
+    document_->SetClass("st-lab-page", true);
+    if (from_pause) {
+        document_->SetClass("lab-shell", true);
+        document_->SetClass("st-pause-settings", true);
+        if (auto* bar = document_->QuerySelector(".tb")) bar->SetClass("lab-context", true);
+    }
     auto* scroll_body = document_->GetElementById("st-body");
     const bool tab_changed = active_tab != settings_scroll_tab_;
     if (tab_changed) {
@@ -125,6 +191,22 @@ void PlayerScreens::update_settings()
         if (auto* input = dynamic_cast<Rml::ElementFormControl*>(
                 document_->GetElementById("active-num-input"))) {
             num_edit_text_ = input->GetValue();
+        }
+    }
+    std::string chat_focus_id;
+    std::string chat_focus_text;
+    bool chat_focus_keyboard = false;
+    if (auto* focus = dynamic_cast<Rml::ElementFormControl*>(ui_.context().GetFocusElement());
+        active_tab == chat_tab && focus && focus->GetOwnerDocument() == document_ &&
+        focus->IsClassSet("st-chat-input")) {
+        chat_focus_id = focus->GetId();
+        chat_focus_text = focus->GetValue();
+        chat_focus_keyboard = focus->IsPseudoClassSet("focus-visible");
+    }
+    for (std::size_t i = 0; i < chat_word_fields.size(); ++i) {
+        if (auto* input = dynamic_cast<Rml::ElementFormControl*>(
+                document_->GetElementById(chat_word_fields[i]))) {
+            chat_word_drafts_[i] = input->GetValue();
         }
     }
     std::string tabs_rml;
@@ -146,30 +228,41 @@ void PlayerScreens::update_settings()
     // port: app/valorant-import-ui.js:160-165 @ e2f5531
     tabs_rml += std::format("<button action='vi-open' class='st-tab st-import es-quiet es-red-left'>"
                             "{}</button>", t("Import VALORANT settings"));
+    if (has_import_backup(menus_.path_)) {
+        tabs_rml += std::format("<button action='vi-revert' class='st-tab st-import es-quiet es-red-left'>"
+                                "{}</button>", t("Undo last import"));
+    }
     tabs_rml += std::format("<button action='ov-open' class='st-tab st-import es-quiet es-red-left'>"
                             "{}</button>", t("Import OpenVAIM settings"));
-    set_text(document_, "st-tabs", tabs_rml);
+    set_text_if_changed(*document_->GetElementById("st-tabs"), tabs_rml);
 
+    const auto num_input = [](std::string_view id, std::string_view field, std::string_view classes,
+                              std::string_view value) {
+        return std::format("<input id='{}' type='text' field='{}' class='st-input es-input {}' value='{}'/>",
+                           id, markup(field), classes, markup(value));
+    };
     const auto num_row = [&](std::string_view id, std::string_view label, const std::string& display,
                              const std::string& edit_value, double step_down, double step_up) {
+        const bool direct = id == "cap" || id == "background-cap";
+        const auto input_id = std::format("fps-{}", id);
         std::string ctrl;
-        if (num_edit_field_ == id) {
-            ctrl = std::format(
-                "<input id='active-num-input' type='text' field='{}' class='st-input es-input' value='{}'/>"
-                "<button action='num-cancel' class='es-control'>{}</button>",
-                markup(id), markup(num_edit_text_.value_or(edit_value)), t("Cancel"));
+        if (!direct && num_edit_field_ == id) {
+            ctrl = num_input("active-num-input", id, "", num_edit_text_.value_or(edit_value)) +
+                std::format("<button action='num-cancel' class='es-control'>{}</button>", t("Cancel"));
         } else {
+            const auto middle = direct ? num_input(input_id, id, "st-val", "") : std::format(
+                "<button action='num-edit' field='{}' class='st-val es-control'>{}</button>",
+                markup(id), markup(display));
             ctrl = std::format(
                 "<button action='num-step' field='{}' step='{:.6g}' class='st-step es-control'>-</button>"
-                "<button action='num-edit' field='{}' class='st-val es-control'>{}</button>"
+                "{}"
                 "<button action='num-step' field='{}' step='{:.6g}' class='st-step es-control'>+</button>",
-                markup(id), step_down, markup(id), markup(display), markup(id), step_up);
+                markup(id), step_down, middle, markup(id), step_up);
         }
-        return std::format(
-            "<div class='st-row'>"
-            "<span class='st-row-label es-text'>{}</span>"
-            "<div class='st-ctrl'>{}</div></div>",
-            t(label), ctrl);
+        const auto row_label = direct
+            ? std::format("<label for='{}' class='st-row-label es-text'>{}</label>", input_id, t(label))
+            : std::format("<span class='st-row-label es-text'>{}</span>", t(label));
+        return std::format("<div class='st-row'>{}<div class='st-ctrl'>{}</div></div>", row_label, ctrl);
     };
 
     const auto toggle_row = [&](std::string_view action, std::string_view field,
@@ -182,6 +275,27 @@ void PlayerScreens::update_settings()
             t(on ? "On" : "Off"));
     };
 
+    const auto chat_row = [&](const ChatOption& option) {
+        const auto value = menus_.settings_.chat.*option.value;
+        const auto field = std::string("chat:") + option.key;
+        if (option.toggle()) return toggle_row("chat-option", option.key, option.label, value != 0);
+        if (!option.choices[0]) {
+            const auto display = option.value == &ChatSettings::fold && value == 0
+                ? t("Off") : chat_option_text(option, value);
+            return num_row(field, option.label, display, std::to_string(value), -option.step, option.step);
+        }
+
+        std::string buttons;
+        for (int i = option.low; i <= option.high; ++i) {
+            buttons += std::format(
+                "<button action='chat-option' field='{}' index='{}' class='es-control {}'>{}</button>",
+                option.key, i, value == i ? "es-red-wash" : "", t(option.choices[i]));
+        }
+        return std::format(
+            "<div class='st-row'><span class='st-row-label es-text'>{}</span>"
+            "<div class='st-seg'>{}</div></div>", t(option.label), buttons);
+    };
+
     std::string body;
     if (active_tab == 0) {
         const auto metrics = compute_sens_metrics(menus_.settings_.sensitivity, menus_.settings_.dpi);
@@ -191,25 +305,33 @@ void PlayerScreens::update_settings()
         body += "<div class='st-columns'><div class='st-col'>";
         body += std::format("<h2 class='st-section-title'>{}</h2>", t("Mouse"));
         body += num_row("sens", "Sensitivity",
-                        std::format("{:.4f}", menus_.settings_.sensitivity),
+                        std::format("{:.6g}", menus_.settings_.sensitivity),
                         std::format("{:.4f}", menus_.settings_.sensitivity), -0.02, 0.02);
         body += num_row("ads", "ADS multiplier",
-                        std::format("{:.3f}", menus_.settings_.ads),
+                        std::format("{:.6g}", menus_.settings_.ads),
                         std::format("{:.3f}", menus_.settings_.ads), -0.05, 0.05);
         body += num_row("scope", "Scope multiplier",
-                        std::format("{:.3f}", menus_.settings_.scope),
+                        std::format("{:.6g}", menus_.settings_.scope),
                         std::format("{:.3f}", menus_.settings_.scope), -0.05, 0.05);
         body += std::format(
             "<div class='st-row'>"
             "<span class='st-row-label es-text'>{}</span>"
             "<div class='st-seg'>"
-            "<button action='sens-ads-mode' index='1' class='es-control {}'>{}</button>"
             "<button action='sens-ads-mode' index='0' class='es-control {}'>{}</button>"
+            "<button action='sens-ads-mode' index='1' class='es-control {}'>{}</button>"
             "</div></div>",
-            t("ADS mode"),
-            menus_.settings_.ads_toggle ? "es-red-wash" : "", t("Toggle"),
-            !menus_.settings_.ads_toggle ? "es-red-wash" : "", t("Hold"));
-        if (menus_.settings_.ads_toggle) {
+            t("Aim down sights"),
+            !menus_.settings_.ads_toggle ? "es-red-wash" : "", t("Hold"),
+            menus_.settings_.ads_toggle ? "es-red-wash" : "", t("Toggle"));
+        const bool sniper_toggle = menus_.settings_.sniper_ads_toggle.value_or(menus_.settings_.ads_toggle);
+        body += std::format(
+            "<div class='st-row'><span class='st-row-label es-text'>{}</span>"
+            "<div class='st-seg'><button action='sens-sniper-mode' index='0' class='es-control {}'>{}</button>"
+            "<button action='sens-sniper-mode' index='1' class='es-control {}'>{}</button></div></div>",
+            t("Sniper rifle aim"),
+            !sniper_toggle ? "es-red-wash" : "", t("Hold"),
+            sniper_toggle ? "es-red-wash" : "", t("Toggle"));
+        if (sniper_toggle) {
             body += std::format(
                 "<div class='st-row'><span class='st-row-label es-text'>{}</span>"
                 "<div class='st-seg'><button action='sens-scope-zoom' index='0' class='es-control {}'>{}</button>"
@@ -217,6 +339,13 @@ void PlayerScreens::update_settings()
                 t("2x zoom (toggle scope)"),
                 !menus_.settings_.scope_zoom_key_only ? "es-red-wash" : "", t("Second click"),
                 menus_.settings_.scope_zoom_key_only ? "es-red-wash" : "", t("2x key only"));
+            body += std::format(
+                "<div class='st-row'><span class='st-row-label es-text'>{}</span>"
+                "<div class='st-seg'><button action='sens-auto-rescope' index='1' class='es-control {}'>{}</button>"
+                "<button action='sens-auto-rescope' index='0' class='es-control {}'>{}</button></div></div>",
+                t("Auto Re-enter Scope"),
+                menus_.settings_.auto_rescope_sniper ? "es-red-wash" : "", t("On"),
+                !menus_.settings_.auto_rescope_sniper ? "es-red-wash" : "", t("Off"));
         }
         body += num_row("dpi", "Mouse DPI",
                         std::format("{}", menus_.settings_.dpi),
@@ -224,8 +353,35 @@ void PlayerScreens::update_settings()
         body += std::format(
             "<div class='st-row'>"
             "<span class='st-row-label es-text'>{}</span>"
-            "<span class='st-val es-raised es-line es-soft'>{:.1f} deg (16:9)</span></div>",
+            "<span class='es-soft'>{:.1f} deg (16:9)</span></div>",
             t("Horizontal FOV"), fov_);
+        body += std::format(
+            "<div class='st-row'><span class='st-row-label es-text'>{}</span>"
+            "<div class='st-seg'><button action='view-hand' index='1' class='es-control {}'>{}</button>"
+            "<button action='view-hand' index='0' class='es-control {}'>{}</button></div></div>",
+            t("Viewmodel Position"),
+            menus_.settings_.left_handed ? "es-red-wash" : "", t("Left"),
+            !menus_.settings_.left_handed ? "es-red-wash" : "", t("Right"));
+
+        body += std::format(
+            "<div class='st-row'>"
+            "<span class='st-row-label es-text'>{}</span>"
+            "<div class='st-seg'>"
+            "<button action='sens-movement' index='1' class='es-control {}'>VALORANT</button>"
+            "<button action='sens-movement' index='0' class='es-control {}'>Upstream</button>"
+            "</div></div>",
+            t("Movement rules"),
+            menus_.settings_.movement_ruleset == "valorant" ? "es-red-wash" : "",
+            menus_.settings_.movement_ruleset == "upstream" ? "es-red-wash" : "");
+        body += toggle_row("share-ranked-replays", "", "Post top 10 replays publicly", menus_.settings_.share_ranked_replays);
+        body += toggle_row("discord-presence", "", "Discord activity", menus_.settings_.discord_presence);
+        body += std::format("<h2 class='st-section-title st-section-gap'>{}</h2>",
+                            t("Training"));
+        body += toggle_row("restart-death", "", "Restart when a bot kills you", menus_.ui_prefs_.auto_restart_on_death);
+        body += toggle_row("skip-death", "", "Skip death animation",
+                           menus_.settings_.skip_death_cam);
+        body += toggle_row("restart-win", "", "Restart on clear or timeout", menus_.ui_prefs_.auto_restart_on_win);
+        body += toggle_row("preaim-analysis", "", "Pre-aim analysis for new runs", menus_.settings_.preaim_analysis);
 
         body += "</div><div class='st-col'>";
         body += std::format("<h2 class='st-section-title'>{}</h2>", t("Sensitivity tools"));
@@ -252,13 +408,13 @@ void PlayerScreens::update_settings()
         }
         body += "</div></div>";
         body += num_row("other-sens", "Sensitivity in that game",
-                        std::format("{:.3f}", sens_other_value_),
+                        std::format("{:.6g}", sens_other_value_),
                         std::format("{:.3f}", sens_other_value_), -0.1, 0.1);
         body += std::format(
             "<div class='st-row'>"
             "<span class='st-row-label es-text'>{}</span>"
             "<div class='st-ctrl'>"
-            "<span class='st-val es-raised es-line es-text'>{}</span>"
+            "<span class='es-text'>{}</span>"
             "<button action='sens-use-conv' class='es-primary'>{}</button>"
             "</div></div>",
             t("VALORANT equivalent"),
@@ -274,7 +430,7 @@ void PlayerScreens::update_settings()
             const double val = convert_from_valorant_sens(menus_.settings_.sensitivity, entry.yaw);
             body += std::format(
                 "<div class='sens-table-row es-panel es-line'>"
-                "<span class='es-soft'>{}</span><strong class='es-text'>{:.3f}</strong></div>",
+                "<strong class='es-text'>{}</strong><span class='es-soft'>{:.3f}</span></div>",
                 markup(entry.name), val);
         }
         if (!sens_status_.empty()) {
@@ -282,19 +438,6 @@ void PlayerScreens::update_settings()
                                 markup(sens_status_));
         }
         body += "</div></div>";
-        body += std::format(
-            "<div class='st-row'>"
-            "<span class='st-row-label es-text'>{}</span>"
-            "<div class='st-seg'>"
-            "<button action='sens-movement' index='1' class='es-control {}'>VALORANT</button>"
-            "<button action='sens-movement' index='0' class='es-control {}'>Upstream</button>"
-            "</div></div>",
-            t("Movement rules"),
-            menus_.settings_.movement_ruleset == "valorant" ? "es-red-wash" : "",
-            menus_.settings_.movement_ruleset == "upstream" ? "es-red-wash" : "");
-        body += toggle_row("discord-presence", "", "Discord activity", menus_.settings_.discord_presence);
-        body += toggle_row("restart-death", "", "Restart when a bot kills you", menus_.ui_prefs_.auto_restart_on_death);
-        body += toggle_row("restart-win", "", "Restart on clear or timeout", menus_.ui_prefs_.auto_restart_on_win);
     } else if (active_tab == 1) {
         auto& root = menus_.settings_.crosshair;
         auto& cfg = active_crosshair_node(root, xh_scope_);
@@ -369,7 +512,7 @@ void PlayerScreens::update_settings()
             in.stretch = 1.0f;
             in.movement_error_px = xh_err_preview_ ? 8.0f : 0.0f;
             in.firing_error_px = xh_err_preview_ ? 10.0f : 0.0f;
-            std::string out = std::format("<div class='xh-stage {}'>", stage_cls);
+            std::string out = std::format("<div class='xh-stage {}'><div class='xh-canvas'>", stage_cls);
             for (const auto& r : av::crosshair_rects(config, in)) {
                 const float x = cx + r.bounds[0] * zoom;
                 const float y = cy + r.bounds[1] * zoom;
@@ -381,13 +524,14 @@ void PlayerScreens::update_settings()
                     int(std::lround(r.color[0] * 255)), int(std::lround(r.color[1] * 255)),
                     int(std::lround(r.color[2] * 255)), int(std::lround(r.color[3] * 255)));
             }
-            out += "</div>";
+            out += "</div></div>";
             return out;
         };
 
-        body += "<div class='st-columns'><div class='st-col-fixed'>";
+        body += "<div class='st-columns st-media-columns'><div class='st-col'>";
         body += std::format("<h2 class='st-section-title'>{}</h2>", t("Preview"));
-        body += std::format("<div class='xh-stage {}'>{}</div>", stage_cls, preview_rects);
+        body += std::format("<div class='xh-stage {}'><div class='xh-canvas'>{}</div></div>",
+                            stage_cls, preview_rects);
         body += "<div class='st-seg' style='margin-bottom:10px;'>";
         body += std::format("<button action='xh-bg' index='0' class='es-control {}'>{}</button>",
                             xh_bg_ == 0 ? "es-red-wash" : "", t("Dark"));
@@ -431,17 +575,16 @@ void PlayerScreens::update_settings()
         body += toggle_row("xh-root-toggle", "showSpectatedCrosshair", "Show spectated crosshair",
                            root.value("showSpectatedCrosshair", true));
 
+        std::string profiles;
         if (local_sel >= 0) {
-            body += std::format("<h2 class='st-section-title st-section-gap'>{}</h2>",
+            profiles += std::format("<h2 class='st-section-title st-section-gap'>{}</h2>",
                                 t("Saved crosshair"));
-            body += profile_preview(xh_local_profiles_[local_sel].profile.crosshair);
-            body += std::format(
+            profiles += profile_preview(xh_local_profiles_[local_sel].profile.crosshair);
+            profiles += std::format(
                 "<div class='es-muted' style='font-size:12px;'>{}</div>",
                 markup(xh_local_profiles_[local_sel].profile.name));
         }
-        body += "</div><div class='st-col'>";
-
-        body += "<div class='st-row'><span class='st-row-label es-text'>" +
+        profiles += "<div class='st-row'><span class='st-row-label es-text'>" +
                 t("Presets") + "</span><div class='st-seg'>";
         for (unsigned i = 0; i < std::size(crosshair_presets); ++i) {
             const auto& preset = crosshair_presets[i];
@@ -451,11 +594,11 @@ void PlayerScreens::update_settings()
                     const auto value = root.find(item.key());
                     return value != root.end() && *value == item.value();
                 });
-            body += std::format(
+            profiles += std::format(
                 "<button action='xh-preset' index='{}' class='es-control {}'>{}</button>",
                 i, selected ? "es-red-wash" : "", t(preset.name));
         }
-        body += "</div></div>";
+        profiles += "</div></div>";
 
         bool multi_account = false;
         for (std::size_t i = 1; i < xh_local_profiles_.size(); ++i) {
@@ -464,43 +607,42 @@ void PlayerScreens::update_settings()
                 break;
             }
         }
-        body += std::format("<h2 class='st-section-title st-section-gap'>{}</h2>",
+        profiles += std::format("<h2 class='st-section-title st-section-gap'>{}</h2>",
                             t("Saved VALORANT crosshairs"));
         if (xh_local_profiles_.empty()) {
-            body += std::format("<p class='es-muted'>{}</p>",
-                                t("No saved crosshairs found. Play VALORANT once or import its settings."));
+            profiles += "<p class='es-muted'>" + t("Your saved VALORANT crosshairs will show up here.") + "</p>";
         } else {
-            body += "<div class='xh-picker'>";
+            profiles += "<div class='xh-picker'>";
             for (std::size_t i = 0; i < xh_local_profiles_.size(); ++i) {
                 const auto& entry = xh_local_profiles_[i];
                 std::string label = markup(entry.profile.name);
                 if (multi_account) {
-                    label += std::format("<span class='es-muted'> | {}</span>",
+                    label += std::format("<span class='inline es-muted'> | {}</span>",
                                          markup(entry.account.substr(0, 8)));
                 }
                 if (entry.profile.active) {
-                    label += std::format("<span class='es-red'> ({})</span>", t("active"));
+                    label += std::format("<span class='inline es-red'> ({})</span>", t("active"));
                 }
-                body += std::format(
+                profiles += std::format(
                     "<button action='xh-local-pick' index='{}' class='xh-pick es-control {}'>{}</button>",
                     i, int(i) == local_sel ? "es-red-wash" : "", label);
             }
-            body += "</div>";
-            body += "<div class='st-row'><span class='st-row-label es-text'>" +
+            profiles += "</div>";
+            profiles += "<div class='st-row'><span class='st-row-label es-text'>" +
                 t("Selected profile") + "</span><div class='st-seg'>";
-            body += std::format(
+            profiles += std::format(
                 "<button action='xh-local-apply' index='{}' class='es-primary' {}>{}</button>",
                 local_sel, local_sel < 0 ? "disabled" : "", t("Apply crosshair"));
-            body += "</div></div>";
+            profiles += "</div></div>";
         }
         if (!xh_local_status_.empty()) {
-            body += std::format("<p class='es-amber'>{}</p>", markup(xh_local_status_));
+            profiles += std::format("<p class='es-amber'>{}</p>", markup(xh_local_status_));
         }
-        body += "<div class='st-row'><span class='st-row-label es-text'>" +
+        profiles += "<div class='st-row'><span class='st-row-label es-text'>" +
             t("Local profiles") + "</span><div class='st-seg'>";
-        body += std::format("<button action='xh-local-refresh' class='es-control'>{}</button>",
+        profiles += std::format("<button action='xh-local-refresh' class='es-control'>{}</button>",
                             t("Refresh"));
-        body += "</div></div>";
+        profiles += "</div></div>";
 
         if (is_sniper) {
             body += std::format("<h2 class='st-section-title'>{}</h2>", t("Sniper scope"));
@@ -576,7 +718,7 @@ void PlayerScreens::update_settings()
             const auto line_section = [&](const char* prefix, const char* title, double def_len,
                                           double def_op, double def_gap, bool def_move) {
                 const std::string p(prefix);
-                std::string out = std::format("<h3 class='st-section-title st-section-gap'>{}</h3>", t(title));
+                std::string out = std::format("<h3 class='st-section-title'>{}</h3>", t(title));
                 out += toggle_row("xh-toggle", p + "Lines", "Show lines", cfg.value(p + "Lines", true));
                 out += num_row("xh:" + p + "Opacity", "Opacity",
                                std::format("{:.2f}", cfg.value(p + "Opacity", def_op)),
@@ -609,11 +751,15 @@ void PlayerScreens::update_settings()
                                std::format("{:.2f}", cfg.value(p + "FiringErrorScale", 1.0)), -0.25, 0.25);
                 return out;
             };
+            body += "</div><div class='st-col'>";
             body += line_section("inner", "Inner lines", 6.0, 0.8, 3.0, false);
             body += line_section("outer", "Outer lines", 2.0, 0.35, 10.0, true);
         }
-        body += "</div></div>";
+        if (is_sniper) body += "</div><div class='st-col'>";
+        body += profiles + "</div></div>";
     } else if (active_tab == 2) {
+        body += std::format("<div class='st-columns st-media-columns'><div class='st-col'><h2 class='st-section-title'>{}</h2>",
+                            t("Controls"));
         body += toggle_row("ctl-invert-y", "", "Invert mouse Y", menus_.settings_.invert_mouse_y);
         body += toggle_row("ctl-default-walk", "", "Default movement: walk",
                            menus_.settings_.default_to_walk);
@@ -621,12 +767,12 @@ void PlayerScreens::update_settings()
             "<div class='st-row'>"
             "<span class='st-row-label es-text'>{}</span>"
             "<div class='st-seg'>"
-            "<button action='sens-crouch-mode' index='1' class='es-control {}'>{}</button>"
             "<button action='sens-crouch-mode' index='0' class='es-control {}'>{}</button>"
+            "<button action='sens-crouch-mode' index='1' class='es-control {}'>{}</button>"
             "</div></div>",
             t("Crouch mode"),
-            menus_.settings_.crouch_toggle ? "es-red-wash" : "", t("Toggle"),
-            !menus_.settings_.crouch_toggle ? "es-red-wash" : "", t("Hold"));
+            !menus_.settings_.crouch_toggle ? "es-red-wash" : "", t("Hold"),
+            menus_.settings_.crouch_toggle ? "es-red-wash" : "", t("Toggle"));
         {
             std::string buttons;
             constexpr std::array scroll_modes{"Off", "Up", "Down", "Both"};
@@ -662,10 +808,15 @@ void PlayerScreens::update_settings()
                 action, !enabled ? "es-red-wash" : "", t(off));
         }
         body += std::format(
-            "<div class='st-row'>"
-            "<span class='st-row-label es-muted'>{}</span></div><div class='kb-grid'>",
-            t("Esc cancels. Delete clears the binding."));
+            "<h3 class='st-section-title'>{}</h3>"
+            "<div class='st-row'><span class='es-muted'>{}</span></div>",
+            t("Key bindings"), t("Esc cancels. Delete clears the binding."));
+        // The left column also holds the seven rows above, so it takes fewer bindings.
+        std::size_t left = keybind_actions.size() / 2 - 4;
         for (const auto& [action_id, label] : keybind_actions) {
+            if (left-- == 0)
+                body += std::format("</div><div class='st-col'><h2 class='st-section-title'>{}</h2>",
+                                    t("More key bindings"));
             const auto it = menus_.settings_.binds.find(action_id);
             const nlohmann::json keys = it != menus_.settings_.binds.end()
                 ? *it : nlohmann::json::array({0, 0});
@@ -680,13 +831,14 @@ void PlayerScreens::update_settings()
                     action_id, slot, active ? "es-red-wash" : "", markup(key_label));
             }
             body += std::format(
-                "<div class='kb-item es-panel es-line'>"
-                "<span class='kb-action es-text'>{}</span>"
+                "<div class='st-row'>"
+                "<span class='st-row-label es-text'>{}</span>"
                 "<div class='kb-slots'>{}</div></div>",
                 t(label), slots);
         }
-        body += "</div>";
+        body += "</div></div>";
     } else if (active_tab == 3) {
+        body += "<div class='st-columns st-media-columns'><div class='st-col'>";
         body += std::format("<h2 class='st-section-title'>{}</h2>", t("Video"));
         body += std::format(
             "<div class='st-row'>"
@@ -741,8 +893,7 @@ void PlayerScreens::update_settings()
             "<button action='vid-interface' index='0' class='es-control {}'>{}</button>"
             "<button action='vid-interface' index='1' class='es-control {}'>{}</button>"
             "</div></div>",
-            video_label("Interface",
-                        "Performance uses solid panels and fewer effects"),
+            video_label("Interface"),
             menus_.settings_.interface_mode == InterfaceMode::enhanced ? "es-red-wash" : "",
             t("Enhanced"),
             menus_.settings_.interface_mode == InterfaceMode::performance ? "es-red-wash" : "",
@@ -750,11 +901,14 @@ void PlayerScreens::update_settings()
 
         body += std::format(
             "<div class='st-row'>{}<div class='st-seg'>"
+            "<button action='vid-display' index='2' class='es-control {}'>{}</button>"
             "<button action='vid-display' index='0' class='es-control {}'>{}</button>"
             "<button action='vid-display' index='1' class='es-control {}'>{}</button>"
             "</div></div>",
             video_label("Display mode"),
-            menus_.settings_.borderless ? "es-red-wash" : "", t("Borderless"),
+            menus_.settings_.fullscreen ? "es-red-wash" : "", t("Fullscreen"),
+            menus_.settings_.borderless && !menus_.settings_.fullscreen ? "es-red-wash" : "",
+            t("Borderless"),
             !menus_.settings_.borderless ? "es-red-wash" : "", t("Windowed"));
 
         const auto video_choices = [&](const char* label, const char* action, int selected,
@@ -830,7 +984,6 @@ void PlayerScreens::update_settings()
         if constexpr (legacy_video_controls_enabled)
             body += toggle_row("vid-profile-passes", "", "Pass timings", menus_.settings_.profile_passes);
         body += toggle_row("vid-bot-ragdoll", "", "Bot ragdoll", menus_.settings_.bot_ragdoll);
-        body += toggle_row("vid-smooth-aim", "", "Smooth aim (adds delay)", menus_.settings_.smooth_aim);
         video_choices("Anisotropic Filtering", "vid-af", menus_.settings_.anisotropic_filtering,
                       std::array{"Off", "2x", "4x", "8x", "16x"}, std::array{1, 2, 4, 8, 16});
         if constexpr (legacy_video_controls_enabled) {
@@ -861,19 +1014,15 @@ void PlayerScreens::update_settings()
 
         body += toggle_row("vid-background-limit", "", "Limit FPS in background",
                            menus_.settings_.limit_fps_background);
-        body += num_row("background-cap", "Max FPS in background",
-                        std::format("{}", menus_.settings_.max_fps_background),
-                        std::format("{}", menus_.settings_.max_fps_background), -1, 1);
-        body += num_row("cap", "FPS cap (0 for unlimited)",
-                        menus_.settings_.cap == 0 ? tr("Unlimited") : std::format("{}", menus_.settings_.cap),
-                        std::format("{}", menus_.settings_.cap), -60, 60);
+        body += num_row("background-cap", "Max FPS in background", "", "", -1, 1);
+        body += num_row("cap", "FPS cap (0 for unlimited)", "", "", -60, 60);
         body += "<div class='st-row'>" +
                 video_label("FPS presets") +
-                "<div class='st-seg'>";
+                "<div class='st-seg' id='fps-presets'>";
         for (int preset : {0, 144, 240, 360, 480}) {
             body += std::format(
-                "<button action='vid-cap' index='{}' class='es-control {}'>{}</button>",
-                preset, menus_.settings_.cap == preset ? "es-red-wash" : "",
+                "<button action='vid-cap' index='{}' class='es-control'>{}</button>",
+                preset,
                 preset == 0 ? t("Unlimited") : std::to_string(preset));
         }
         body += "</div></div>";
@@ -884,6 +1033,8 @@ void PlayerScreens::update_settings()
                       std::clamp(menus_.settings_.performance_counter, 0, 2),
                       std::array{"Off", "On", "On + details"}, std::array{0, 1, 2});
 
+        body += "</div><div class='st-col'><h2 class='st-section-title'>" +
+                t("Rendering and HUD") + "</h2>";
         body += "<div class='st-row'><span class='st-row-label es-text'>" +
                 t("Enemy highlight color") + "</span><div class='st-seg'>";
         const std::array<const char*, 4> highlight_labels{
@@ -906,21 +1057,23 @@ void PlayerScreens::update_settings()
                     r, menus_.settings_.reflex == r ? "es-red-wash" : "", t(reflex_labels[r]));
             }
             body += "</div></div>";
+        } else if (amd_anti_lag_available_) {
+            body += "<div class='st-row'>" + video_label("AMD Radeon Anti-Lag 2") +
+                    "<div class='st-seg'>";
+            const int selected = menus_.settings_.reflex == 0 ? 0 : 1;
+            const std::array<const char*, 2> labels{"Off", "On"};
+            for (int r = 0; r < 2; ++r) {
+                body += std::format(
+                    "<button action='vid-reflex' index='{}' class='es-control {}'>{}</button>",
+                    r, selected == r ? "es-red-wash" : "", t(labels[r]));
+            }
+            body += "</div></div>";
         } else {
-            // NVAPI found no NVIDIA GPU, so the driver runs without Reflex whatever is saved.
-            body += "<div class='st-row'>" + video_label("NVIDIA Reflex", "Needs an NVIDIA GPU") +
+            body += "<div class='st-row'>" + video_label("Low latency", "Supported NVIDIA or AMD GPU/driver required") +
                     "<div class='st-seg'><button class='es-control es-red-wash' disabled>" +
                     t("Off") + "</button></div></div>";
         }
 
-        body += std::format(
-            "<div class='st-row'>{}<div class='st-seg'>"
-            "<button action='vid-pipeline' index='1' class='es-control {}'>{}</button>"
-            "<button action='vid-pipeline' index='0' class='es-control {}'>{}</button>"
-            "</div></div>",
-            video_label("Pipeline"),
-            menus_.settings_.threaded ? "es-red-wash" : "", t("VALORANT"),
-            !menus_.settings_.threaded ? "es-red-wash" : "", t("Lowest latency"));
         body += toggle_row("minimap-rotate", "", "Minimap rotate", menus_.settings_.minimap_rotates);
         body += std::format(
             "<div class='st-row'><label for='minimap-zoom' class='st-row-label es-text'>{}</label>"
@@ -938,16 +1091,20 @@ void PlayerScreens::update_settings()
             t("Minimap size"), menus_.settings_.minimap_size, menus_.settings_.minimap_size);
         body += toggle_row("minimap-cones", "", "Minimap vision cones",
                            menus_.settings_.minimap_vision_cones);
+        body += toggle_row("minimap-drill-enemies", "", "Show drill enemies on minimap",
+                           menus_.settings_.minimap_drill_enemies);
         auto& tracers = menus_.settings_.tracers;
         body += std::format(
-            "<button action='tracer-expand' class='st-tracer-heading es-control'>{}</button>",
-            t("Advanced bullet tracers"));
+            "<div class='st-row'><span class='st-row-label es-text'>{}</span>"
+            "<button action='tracer-expand' class='es-control' aria-expanded='{}'>{}</button></div>",
+            t("Advanced bullet tracers"), tracer_controls_open_, t(tracer_controls_open_ ? "Close" : "Open"));
         if (tracer_controls_open_) {
             // app/advanced-tracers.js:21-33 at 91eb5be.
-            body += "<div class='st-tracer-settings es-panel es-line'>";
+            body += "<div class='st-tracer-settings'>";
             video_choices("Appearance", "tracer-mode", int(tracers.custom),
                           std::array{"Original", "Custom"}, std::array{0, 1});
-            body += "<button action='tracer-reset' class='es-control'>" + t("Reset tracers") + "</button>";
+            body += "<div class='st-row'><span class='st-row-label es-text'>" + t("Reset tracers") +
+                    "</span><button action='tracer-reset' class='es-control'>" + t("Reset") + "</button></div>";
             if (tracers.custom) {
                 const auto tracer_controls = [&](int index) {
                     const auto& look = tracers.look(index);
@@ -989,7 +1146,7 @@ void PlayerScreens::update_settings()
                 };
                 body += "<div class='st-tracer-grid'>";
                 for (int index = 0; index < 2; ++index) {
-                    body += "<div class='st-tracer-column es-line'><h3>" +
+                    body += "<div class='st-tracer-column'><h3>" +
                         t(index == 0 ? "Your shots" : "Enemy shots") + "</h3>";
                     tracer_controls(index);
                     body += "</div>";
@@ -997,7 +1154,7 @@ void PlayerScreens::update_settings()
                 body += "</div><h3>" + t("Skin tracers") + "</h3><div class='st-tracer-grid'>";
                 for (int index = 0; index < int(std::size(tracer_skins)); ++index) {
                     const auto& skin = tracer_skins[index];
-                    body += std::format("<div class='st-tracer-column es-line'><h4>{} {}</h4>",
+                    body += std::format("<div class='st-tracer-column'><h4>{} {}</h4>",
                                         t(skin.label), t(skin.weapon));
                     tracer_controls(index + 2);
                     body += "</div>";
@@ -1006,9 +1163,9 @@ void PlayerScreens::update_settings()
             }
             body += "</div>";
         }
-        video_choices("Headshot effect", "vid-headshot-effect",
-                      static_cast<int>(menus_.settings_.headshot_effect),
-                      std::array{"Flash", "Blood", "Sparks"}, std::array{0, 1, 2});
+        video_choices("Damage effect", "vid-headshot-effect",
+                      menus_.settings_.headshot_effect == HeadshotEffect::blood ? 1 : 2,
+                      std::array{"Blood", "Sparks"}, std::array{1, 2});
         if constexpr (legacy_video_controls_enabled) {
         body += toggle_row("vid-valorant-lighting", "", "Valorant lighting",
                            menus_.settings_.valorant_lighting);
@@ -1050,16 +1207,17 @@ void PlayerScreens::update_settings()
         for (const bool easy : {true, false}) {
             const auto& aids = easy ? menus_.settings_.easy_angle_aids : menus_.settings_.angle_aids;
             const auto group = easy ? "easy" : "other";
-            body += "<div class='st-tracer-column es-line'><h3>" +
+            body += "<div class='st-tracer-column'><h3>" +
                 t(easy ? "Easy drills" : "Other drills") + "</h3>";
             body += toggle_row("aid-order", group, "Kill order", aids.kill_order);
             body += toggle_row("aid-height", group, "Crosshair guide line", aids.height_tick);
             body += toggle_row("aid-xray", group, "Next bot through walls", aids.next_bot_xray);
             body += "</div>";
         }
-        body += "</div>";
+        body += "</div></div></div>";
     } else if (active_tab == 4) {
-        body += std::format("<h2 class='st-section-title'>{}</h2>", t("Audio"));
+        body += "<div class='st-columns st-media-columns'><div class='st-col'><h2 class='st-section-title'>" +
+                t("Volume") + "</h2>";
         const int master_pct = int(std::lround(menus_.settings_.volume * 100.0f));
         const int sfx_pct = int(std::lround(menus_.ui_prefs_.sfx_volume * 100.0f));
         const int announcer_pct = int(std::lround(menus_.settings_.announcer_volume * 100.0f));
@@ -1068,67 +1226,212 @@ void PlayerScreens::update_settings()
                         std::format("{}%", master_pct), std::format("{}", master_pct), -10, 10);
         body += num_row("vol-sfx", "SFX volume",
                         std::format("{}%", sfx_pct), std::format("{}", sfx_pct), -10, 10);
+        body += chat_row(*find_chat_option("sound"));
+        body += chat_row(*find_chat_option("volume"));
+        body += "</div><div class='st-col'><h2 class='st-section-title'>" +
+                t("Audio mix") + "</h2>";
         body += num_row("vol-announcer", "Announcer volume",
                         std::format("{}%", announcer_pct), std::format("{}", announcer_pct), -10, 10);
+        body += toggle_row("streak-announcements", "", "Kill streak announcements",
+                           menus_.settings_.streak_announcements);
+        body += toggle_row("match-title-sound", "", "Match title sound",
+                           menus_.settings_.match_title_sound);
         body += num_row("vol-ambience", "Map ambience",
                         std::format("{}%", ambience_pct), std::format("{}", ambience_pct), -10, 10);
+        body += "</div></div>";
+    } else if (active_tab == chat_tab) {
+        if (!document_->GetElementById("chat-settings-end")) chat_reset_confirm_ = false;
+        const auto& settings = menus_.settings_;
+        const auto& chat = settings.chat;
+        const auto heading = [&](std::string_view title) {
+            body += std::format("<h2 class='st-section-title'>{}</h2>", t(title));
+        };
+        const auto group = [&](ChatGroup group_id) {
+            heading(chat_group_names[static_cast<std::size_t>(group_id)]);
+            for (const auto& option : chat_options) {
+                if (option.group == group_id) body += chat_row(option);
+            }
+        };
+        const auto list_row = [&](std::string_view name, const char* action, std::size_t index,
+                                  std::string_view button, int list) {
+            body += std::format(
+                "<div class='st-row'><span class='st-chat-list-name es-text'>{}</span>"
+                "<button action='{}' field='{}' index='{}' class='es-control'>{}</button></div>",
+                markup(name), action, list, index, t(button));
+        };
+        const auto words = [&](int list, std::string_view title, const std::vector<std::string>& entries) {
+            heading(title);
+            const auto id = chat_word_fields[list];
+            body += std::format(
+                "<div class='st-row st-chat-input-row'><input id='{}' class='st-chat-input es-input' type='text' "
+                "maxlength='60' aria-label='{}' placeholder='{}'/>"
+                "<button action='chat-add-word' index='{}' class='es-control' {}>{}</button></div>",
+                id, t(title), t("Add a word or phrase"), list,
+                entries.size() >= chat_word_caps[list] ? "disabled" : "", t("Add"));
+            for (std::size_t i = 0; i < entries.size(); ++i) {
+                list_row(entries[i], "chat-remove-word", i, "Remove", list);
+            }
+        };
+
+        body += "<div class='st-columns st-media-columns st-chat-columns'><div class='st-col'>";
+        group(ChatGroup::channels);
+        group(ChatGroup::messages);
+        heading("Quick chat");
+        for (std::size_t i = 0; i < chat.presets.size(); ++i) {
+            body += std::format(
+                "<div class='st-row st-chat-input-row'><label for='chat-preset-{}' class='st-row-label es-text'>{}</label>"
+                "<input id='chat-preset-{}' field='chat-preset' index='{}' type='text' maxlength='100' "
+                "class='st-chat-input es-input'/></div>",
+                i, t(chat_preset_labels[i]), i, i);
+        }
+        words(0, "Filtered words", chat.filters);
+
+        body += "</div><div class='st-col'>";
+        group(ChatGroup::sound);
+        group(ChatGroup::look);
+        body += toggle_row("chat-visible", "", "Keep chat visible", settings.keep_match_chat_visible);
+        body += std::format(
+            "<div class='st-row'><span class='st-row-label es-text'>{}</span>"
+            "<button action='chat-color' index='-1' class='es-control {}'>{}</button></div>"
+            "<div class='st-row st-chat-swatches'>", t("Name color"),
+            settings.chat_name_rgb == 0 ? "es-red-wash" : "", t("Use default color"));
+        for (std::size_t i = 0; i < chat_swatches.size(); ++i) {
+            const auto rgb = chat_swatches[i];
+            body += std::format(
+                "<button action='chat-color' index='{}' class='st-chat-swatch es-control {}' "
+                "aria-label='#{:06X}'><span style='background-color:#{:06x};'></span></button>",
+                i, settings.chat_name_rgb == rgb ? "es-red-wash" : "", rgb, rgb);
+        }
+        body += "</div>";
+        group(ChatGroup::privacy);
+        words(1, "Watch words", chat.watch);
+        heading("Blocked players");
+        if (chat.blocked.empty()) {
+            body += std::format("<div class='st-row'><span class='es-muted'>{}</span></div>",
+                                t("No blocked players"));
+        }
+        for (std::size_t i = 0; i < chat.blocked.size(); ++i) {
+            const auto& player = chat.blocked[i];
+            list_row(player.name.empty() ? player.id : player.name, "chat-unblock", i, "Unblock", 0);
+        }
+        body += "<div class='st-row'><div class='st-ctrl'>";
+        if (chat_reset_confirm_) {
+            body += std::format(
+                "<button action='chat-reset-cancel' class='es-control'>{}</button>"
+                "<button action='chat-reset-confirm' class='es-primary'>{}</button>",
+                t("Cancel"), t("Confirm reset"));
+        } else {
+            body += std::format("<button action='chat-reset' class='es-control'>{}</button>",
+                                t("Reset chat settings"));
+        }
+        body += "</div></div></div></div><div id='chat-settings-end'></div>";
+    } else if (active_tab == 6) {
+        body += std::format("<h2 class='st-section-title'>{}</h2><div id='theme-grid'>", t("Theme"));
+        const auto& saved = menus_.ui_prefs_.theme;
+        const std::string_view selected = saved == "System" ? std::string_view(saved) : resolve_theme(saved, true).name;
+        const auto card = [&](std::string_view name, const std::string& screens) {
+            body += std::format("<button action='theme-pick' field='{}' class='theme-card {}'>{}</button>",
+                                name, selected == name ? "on" : "", screens);
+        };
+        card("System", std::format("{}<span class='theme-half'>{}</span>", theme_preview(themes.front(), t("System")),
+                                   theme_preview(themes.back(), t("System"))));
+        for (const auto& theme : themes) {
+            card(theme.name, theme_preview(theme, theme.name));
+        }
+        body += "</div>";
     } else if (active_tab == 5) {
         body += std::format("<h2 class='st-section-title'>{}</h2>", t("Interface language"));
         body += "<div class='lang-grid'>";
         for (const auto& loc : supported_locales) {
             const bool active = loc.id == menus_.ui_prefs_.language;
             body += std::format(
-                "<button action='lang-pick' field='{}' class='lang-card es-control {}'>"
-                "<div class='lang-card-main'>"
-                "<span class='lang-native es-text'>{}</span>"
-                "<span class='lang-english es-muted'>{}</span>"
-                "</div>"
-                "<span class='lang-badge {}'>{}</span>"
-                "</button>",
-                loc.id, active ? "es-red-wash es-red-line" : "",
-                markup(loc.native_name), t(loc.english_name),
-                active ? "es-primary" : "es-quiet",
-                t(active ? "In use" : "Switch"));
+                "<button action='lang-pick' field='{}' class='lang-card es-control {}' "
+                "aria-pressed='{}'>{}</button>",
+                loc.id, active ? "es-red-wash" : "", active ? "true" : "false",
+                markup(loc.native_name));
         }
         body += "</div>";
-
-        const auto active_info = locale_info(menus_.ui_prefs_.language);
-        body += std::format(
-            "<div class='lang-preview es-panel es-line'>"
-            "<h3>{} ({})</h3>"
-            "<div class='lang-preview-row'>"
-            "<span class='lang-chip es-raised es-line'>{}</span>"
-            "<span class='lang-chip es-raised es-line'>{}</span>"
-            "<span class='lang-chip es-raised es-line'>{}</span>"
-            "<span class='lang-chip es-primary'>{}</span>"
-            "</div></div>",
-            t("Preview"), markup(active_info.native_name),
-            t("VALORANT Training"), t("Collection"), t("Settings"), t("Quick start"));
     }
 
+    auto* import_dialog = document_->GetElementById("ov-dialog");
+    const bool import_was_open = import_dialog->IsClassSet("is-open");
+    import_dialog->SetClass("is-open", openvaim_import_open_);
     if (openvaim_import_open_) {
-        body = "<h2 class='st-section-title'>" + t("Import OpenVAIM settings") + "</h2>";
-        body += "<div class='st-row'><span class='st-row-label es-text'>" + t("Missing items import next launch. Existing choices are kept.") + "</span></div>";
-        if (!openvaim_status_.empty()) body += "<div class='st-row'><span class='st-row-label es-text'>" + t(openvaim_status_) + "</span></div>";
+        set_text(document_, "ov-title", t("Import OpenVAIM settings"));
+        set_text(document_, "ov-close", t("Close"));
+        std::string report;
+        if (!openvaim_status_.empty()) report += "<p class='es-soft'>" + t(openvaim_status_) + "</p>";
         if (openvaim_preview_ && openvaim_preview_->found && openvaim_status_.empty()) {
             const auto& p = *openvaim_preview_;
             const auto skins = p.ui.contains("skins") ? p.ui["skins"].size() : 0;
-            body += std::format("<div class='st-row'><span class='st-row-label es-text'>{}: {} | {}: {} | {}: {}</span></div>", t("Settings"), p.settings.size() + p.ui.size() - (p.ui.contains("skins") ? 1 : 0), t("Skins"), skins, t("Playlists"), p.playlists.size());
-            body += std::format("<div class='st-row'><span class='st-row-label es-text'>{}: {} | {}: {}</span></div>", t("Creator recordings"), p.runs.size(), t("Skipped"), p.runs_skipped);
-            body += std::format("<div class='st-row'><span class='st-row-label es-text'>{}: {} | {}: {}</span></div>", t("Creator drafts"), p.drafts.size(), t("Skipped"), p.drafts_skipped);
-            body += std::format("<div class='st-row'><span class='st-row-label es-text'>{}: {} | {}: {}</span></div>", t("Practice history"), p.history.size(), t("Skipped"), p.history_skipped);
+            const auto add_count = [&](const char* label, std::size_t count, std::size_t skipped = 0) {
+                report += std::format("<div class='vi-change'><span>{}</span><strong>{}{}</strong></div>",
+                    t(label), count, skipped ? std::format(" ({} {})", skipped, t("Skipped")) : "");
+            };
+            add_count("Settings", p.settings.size() + p.ui.size() - (p.ui.contains("skins") ? 1 : 0));
+            add_count("Skins", skins);
+            add_count("Playlists", p.playlists.size());
+            add_count("Creator recordings", p.runs.size(), p.runs_skipped);
+            add_count("Creator drafts", p.drafts.size(), p.drafts_skipped);
+            add_count("Practice history", p.history.size(), p.history_skipped);
         }
-        body += "<div class='st-row'>";
+        report += "<div class='vi-actions'>";
         if (openvaim_preview_ && openvaim_preview_->found && !openvaim_preview_->applied && openvaim_status_.empty()) {
-            body += "<button action='ov-confirm' class='es-primary'>" + t("Import") + "</button>";
+            report += "<button action='ov-confirm' class='es-primary'>" + t("Import") + "</button>";
         }
-        if (Menus::lobby_capture_view() != "openvaim-import" && pending_migration_exists(player_data_root())) body += "<button action='ov-remove' class='es-quiet'>" + t("Cancel import") + "</button>";
-        body += "<button action='ov-cancel' class='es-quiet'>" + t("Close") + "</button></div>";
+        if (Menus::lobby_capture_view() != "openvaim-import" && pending_migration_exists(player_data_root())) {
+            report += "<button action='ov-remove' class='es-quiet'>" + t("Cancel import") + "</button>";
+        }
+        report += "</div>";
+        set_text(document_, "ov-body", report);
+        if (!import_was_open) document_->GetElementById("ov-close")->Focus();
     }
-    set_text(document_, "st-body",
-             std::format("<div class='st-page{}'>{}</div>",
-                         settings_enter_ ? " st-enter" : "", body));
-    settings_enter_ = false;
+    if (scroll_body) {
+        const auto scroll = scroll_body->GetScrollTop();
+        const auto suppress = suppress_blur_commit_;
+        // RmlUi blurs removed inputs during a rebuild. Keep their drafts until a user commits.
+        suppress_blur_commit_ = suppress || !chat_focus_id.empty();
+        const bool rebuilt = set_text_if_changed(*scroll_body, "<div class='st-page'>" + body + "</div>");
+        suppress_blur_commit_ = suppress;
+        if (rebuilt && active_tab == chat_tab && !tab_changed) pending_scroll_ = scroll;
+    }
+    if (active_tab == chat_tab) {
+        const auto restore_input = [&](const std::string& id, const std::string& value) {
+            auto* input = static_cast<Rml::ElementFormControl*>(document_->GetElementById(id));
+            if (!input || input == ui_.context().GetFocusElement()) return;
+            const bool restore_focus = id == chat_focus_id;
+            const auto& text = restore_focus ? chat_focus_text : value;
+            if (input->GetValue() != text) input->SetValue(text);
+            if (restore_focus) input->Focus(chat_focus_keyboard);
+        };
+        const auto& presets = menus_.settings_.chat.presets;
+        for (std::size_t i = 0; i < presets.size(); ++i) {
+            restore_input(std::format("chat-preset-{}", i), presets[i]);
+        }
+        for (std::size_t i = 0; i < chat_word_fields.size(); ++i) {
+            restore_input(chat_word_fields[i], chat_word_drafts_[i]);
+        }
+    }
+    if (active_tab == 3) {
+        // Keep the FPS fields in the existing DOM so a blur can move focus to the other field.
+        const auto set_limit = [&](const char* id, int limit) {
+            auto* input = static_cast<Rml::ElementFormControl*>(document_->GetElementById(id));
+            if (input && input != ui_.context().GetFocusElement()) input->SetValue(std::to_string(limit));
+        };
+        set_limit("fps-cap", menus_.settings_.cap);
+        set_limit("fps-background-cap", menus_.settings_.max_fps_background);
+        if (auto* presets = document_->GetElementById("fps-presets")) {
+            for (int i = 0; i < presets->GetNumChildren(); ++i) {
+                auto* button = presets->GetChild(i);
+                button->SetClass("es-red-wash", button->GetAttribute<int>("index", -1) == menus_.settings_.cap);
+            }
+        }
+    }
+    if (const auto keyboard = std::exchange(pending_theme_focus_, std::nullopt)) {
+        if (auto* chosen = document_->QuerySelector(".theme-card.on")) {
+            chosen->Focus(*keyboard);
+        }
+    }
     if (tab_changed && scroll_body) {
         scroll_body->SetScrollTop(settings_scroll_[active_tab]);
     }
@@ -1196,9 +1499,71 @@ bool PlayerScreens::handle_settings_action(const std::string& action, Rml::Eleme
     if (action == "st-tab" && index >= 0 && index < int(settings_tabs.size())) {
         openvaim_import_open_ = false;
         openvaim_preview_.reset();
+        if (index != chat_tab) chat_reset_confirm_ = false;
         menus_.settings_tab_ = index;
-        settings_enter_ = true;
         menus_.binding_.clear();
+        return true;
+    }
+    if (action == "chat-option") {
+        const auto* option = find_chat_option(field);
+        if (!option) return false;
+        if (option->toggle()) {
+            step_chat_option(s.chat, *option, 1);
+        } else if (option->choices[0] && index >= option->low && index <= option->high) {
+            s.chat.*option->value = index;
+        }
+        menus_.save();
+        return true;
+    }
+    if (action == "chat-visible" || action == "chat-color") {
+        if (action == "chat-visible") {
+            s.keep_match_chat_visible = !s.keep_match_chat_visible;
+        } else if (index >= -1 && index < int(chat_swatches.size())) {
+            s.chat_name_rgb = index < 0 ? 0 : chat_swatches[index];
+        }
+        menus_.save();
+        return true;
+    }
+    if (action == "chat-add-word") {
+        if (index < 0 || index >= int(chat_word_fields.size())) return false;
+        auto* input = static_cast<Rml::ElementFormControl*>(
+            document_->GetElementById(chat_word_fields[index]));
+        if (!input) return false;
+        auto& list = index == 0 ? s.chat.filters : s.chat.watch;
+        const auto draft = input->GetValue();
+        const auto first = draft.find_first_not_of(" \t\r\n");
+        if (first == std::string::npos || list.size() >= chat_word_caps[index]) return true;
+        auto text = draft.substr(first, draft.find_last_not_of(" \t\r\n") - first + 1);
+        if (std::ranges::find(list, text) == list.end()) {
+            list.push_back(std::move(text));
+            menus_.save();
+        }
+        input->SetValue("");
+        return true;
+    }
+    if (action == "chat-remove-word" || action == "chat-unblock") {
+        if (index < 0) return false;
+        if (action == "chat-unblock") {
+            if (index >= int(s.chat.blocked.size())) return false;
+            s.chat.blocked.erase(s.chat.blocked.begin() + index);
+        } else {
+            auto& list = field == "0" ? s.chat.filters : s.chat.watch;
+            if (index >= int(list.size())) return false;
+            list.erase(list.begin() + index);
+        }
+        menus_.save();
+        return true;
+    }
+    if (action == "chat-reset" || action == "chat-reset-cancel" || action == "chat-reset-confirm") {
+        if (action == "chat-reset-confirm" && chat_reset_confirm_) {
+            const ChatSettings defaults;
+            for (const auto& option : chat_options) s.chat.*option.value = defaults.*option.value;
+            s.chat.presets = defaults.presets;
+            s.keep_match_chat_visible = false;
+            s.chat_name_rgb = 0;
+            menus_.save();
+        }
+        chat_reset_confirm_ = action == "chat-reset";
         return true;
     }
     if (action == "num-edit" && !field.empty()) {
@@ -1213,7 +1578,11 @@ bool PlayerScreens::handle_settings_action(const std::string& action, Rml::Eleme
     }
     if (action == "num-step" && !field.empty()) {
         const double delta = element->GetAttribute<double>("step", 0.0);
-        if (field == "sens") {
+        if (field.starts_with("chat:")) {
+            const auto* option = find_chat_option(std::string_view(field).substr(5));
+            if (!option || option->toggle() || option->choices[0]) return false;
+            step_chat_option(s.chat, *option, delta < 0.0 ? -1 : 1);
+        } else if (field == "sens") {
             s.sensitivity = std::clamp(s.sensitivity + delta, 0.001, 10.0);
         } else if (field == "ads") {
             s.ads = std::clamp(s.ads + delta, 0.01, 10.0);
@@ -1272,12 +1641,28 @@ bool PlayerScreens::handle_settings_action(const std::string& action, Rml::Eleme
         return true;
     }
     if (action == "sens-ads-mode" && (index == 0 || index == 1)) {
+        if (!s.sniper_ads_toggle) s.sniper_ads_toggle = s.ads_toggle;
         s.ads_toggle = (index == 1);
+        menus_.save();
+        return true;
+    }
+    if (action == "sens-sniper-mode" && (index == 0 || index == 1)) {
+        s.sniper_ads_toggle = (index == 1);
         menus_.save();
         return true;
     }
     if (action == "sens-scope-zoom" && (index == 0 || index == 1)) {
         s.scope_zoom_key_only = (index == 1);
+        menus_.save();
+        return true;
+    }
+    if (action == "view-hand" && (index == 0 || index == 1)) {
+        s.left_handed = (index == 1);
+        menus_.save();
+        return true;
+    }
+    if (action == "sens-auto-rescope" && (index == 0 || index == 1)) {
+        s.auto_rescope_sniper = (index == 1);
         menus_.save();
         return true;
     }
@@ -1355,7 +1740,6 @@ bool PlayerScreens::handle_settings_action(const std::string& action, Rml::Eleme
     }
     if (action == "xh-scope" && !field.empty()) {
         xh_scope_ = field;
-        settings_enter_ = true;
         num_edit_field_.clear();
         return true;
     }
@@ -1419,8 +1803,9 @@ bool PlayerScreens::handle_settings_action(const std::string& action, Rml::Eleme
         menus_.save();
         return true;
     }
-    if (action == "vid-display" && (index == 0 || index == 1)) {
-        s.borderless = (index == 0);
+    if (action == "vid-display" && index >= 0 && index <= 2) {
+        s.fullscreen = index == 2;
+        s.borderless = index != 1;
         menus_.save();
         return true;
     }
@@ -1497,11 +1882,6 @@ bool PlayerScreens::handle_settings_action(const std::string& action, Rml::Eleme
         menus_.save();
         return true;
     }
-    if (action == "vid-smooth-aim") {
-        s.smooth_aim = !s.smooth_aim;
-        menus_.save();
-        return true;
-    }
     if (action == "vid-performance-counter" && index >= 0 && index <= 2) {
         s.performance_counter = index;
         menus_.save();
@@ -1524,11 +1904,6 @@ bool PlayerScreens::handle_settings_action(const std::string& action, Rml::Eleme
         menus_.save();
         return true;
     }
-    if (action == "vid-pipeline" && (index == 0 || index == 1)) {
-        s.threaded = (index == 1);
-        menus_.save();
-        return true;
-    }
     if (action == "vid-highlight" && index >= 0 && index <= 3) {
         s.enemy_highlight = index;
         menus_.save();
@@ -1544,14 +1919,18 @@ bool PlayerScreens::handle_settings_action(const std::string& action, Rml::Eleme
         menus_.save();
         return true;
     }
+    if (action == "minimap-drill-enemies") {
+        s.minimap_drill_enemies = !s.minimap_drill_enemies;
+        menus_.save();
+        return true;
+    }
     if (action == "minimap-cones") {
         s.minimap_vision_cones = !s.minimap_vision_cones;
         menus_.save();
         return true;
     }
-    if (action == "vid-headshot-effect" && (index == 0 || index == 1 || index == 2)) {
-        s.headshot_effect = index == 1 ? HeadshotEffect::blood
-            : index == 2 ? HeadshotEffect::sparks : HeadshotEffect::flash;
+    if (action == "vid-headshot-effect" && (index == 1 || index == 2)) {
+        s.headshot_effect = index == 1 ? HeadshotEffect::blood : HeadshotEffect::sparks;
         menus_.save();
         return true;
     }
@@ -1605,11 +1984,36 @@ bool PlayerScreens::handle_settings_action(const std::string& action, Rml::Eleme
         menus_.save();
         return true;
     }
+    if (action == "streak-announcements") {
+        s.streak_announcements = !s.streak_announcements;
+        menus_.save();
+        return true;
+    }
+    if (action == "match-title-sound") {
+        s.match_title_sound = !s.match_title_sound;
+        menus_.save();
+        return true;
+    }
+    if (action == "preaim-analysis") {
+        s.preaim_analysis = !s.preaim_analysis;
+        menus_.save();
+        return true;
+    }
     if (action == "restart-death" || action == "restart-win") {
         auto& enabled = action == "restart-death" ? menus_.ui_prefs_.auto_restart_on_death
                                                    : menus_.ui_prefs_.auto_restart_on_win;
         enabled = !enabled;
         menus_.save_ui_prefs();
+        return true;
+    }
+    if (action == "skip-death") {
+        s.skip_death_cam = !s.skip_death_cam;
+        menus_.save();
+        return true;
+    }
+    if (action == "share-ranked-replays") {
+        s.share_ranked_replays = !s.share_ranked_replays;
+        menus_.save();
         return true;
     }
     if (action == "discord-presence") {
@@ -1625,6 +2029,14 @@ bool PlayerScreens::handle_settings_action(const std::string& action, Rml::Eleme
     if (action == "vid-packet-loss") {
         s.show_packet_loss = !s.show_packet_loss;
         menus_.save();
+        return true;
+    }
+    if (action == "theme-pick" && !field.empty()) {
+        if (ui_.context().GetFocusElement() == element) {
+            pending_theme_focus_ = element->IsPseudoClassSet("focus-visible");
+        }
+        menus_.ui_prefs_.theme = field;
+        menus_.save_ui_prefs();
         return true;
     }
     if (action == "lang-pick" && !field.empty()) {
@@ -1677,6 +2089,19 @@ bool PlayerScreens::handle_settings_action(const std::string& action, Rml::Eleme
         }
         return true;
     }
+    if (action == "vi-revert") {
+        try {
+            s = undo_valorant_import(menus_.path_, menus_.default_settings_);
+            enforce_competitive_lighting(s);
+            menus_.save();
+        } catch (const std::exception& error) {
+            // The wizard has the status line, so a failed undo is never silent.
+            open_import_wizard();
+            import_.status = error.what();
+            import_.dirty = true;
+        }
+        return true;
+    }
     if (action == "vi-open") {
         openvaim_import_open_ = false;
         openvaim_preview_.reset();
@@ -1698,6 +2123,16 @@ void PlayerScreens::handle_input_commit(Rml::Element* element, bool blur_only)
     const std::string raw = control ? control->GetValue()
                                     : element->GetAttribute<Rml::String>("value", {});
     if (field.empty()) {
+        return;
+    }
+    if (field == "chat-preset") {
+        if (blur_only) return;
+        auto& presets = menus_.settings_.chat.presets;
+        const int index = element->GetAttribute<int>("index", -1);
+        if (index >= 0 && index < int(presets.size()) && raw != presets[index]) {
+            presets[index] = raw;
+            menus_.save();
+        }
         return;
     }
     if (field.starts_with("tracer:")) {
@@ -1790,6 +2225,19 @@ void PlayerScreens::handle_input_commit(Rml::Element* element, bool blur_only)
     if (blur_only) {
         return;
     }
+    if (field == "cap" || field == "background-cap") {
+        auto& s = menus_.settings_;
+        const bool background = field == "background-cap";
+        int& limit = background ? s.max_fps_background : s.cap;
+        const int next = parse_fps_limit(raw, limit, background ? 1 : 0);
+        if (control) control->SetValue(std::to_string(next));
+        if (limit != next) {
+            limit = next;
+            menus_.save();
+            update_ = true;
+        }
+        return;
+    }
     double val = 0.0;
     if (!parse_double(raw, val)) {
         num_edit_field_.clear();
@@ -1797,7 +2245,12 @@ void PlayerScreens::handle_input_commit(Rml::Element* element, bool blur_only)
         return;
     }
     auto& s = menus_.settings_;
-    if (field == "sens") {
+    if (field.starts_with("chat:")) {
+        if (const auto* option = find_chat_option(std::string_view(field).substr(5));
+            option && !option->toggle() && !option->choices[0]) {
+            s.chat.*option->value = int(std::lround(std::clamp(val, double(option->low), double(option->high))));
+        }
+    } else if (field == "sens") {
         s.sensitivity = std::clamp(val, 0.001, 10.0);
     } else if (field == "ads") {
         s.ads = std::clamp(val, 0.01, 10.0);
@@ -1810,10 +2263,6 @@ void PlayerScreens::handle_input_commit(Rml::Element* element, bool blur_only)
         num_edit_field_.clear();
         update_ = true;
         return;
-    } else if (field == "background-cap") {
-        s.max_fps_background = std::clamp(int(std::lround(val)), 1, 10000);
-    } else if (field == "cap") {
-        s.cap = std::clamp(int(std::lround(val)), 0, 10000);
     } else if (field == "vol-master") {
         s.volume = std::clamp(float(val) / 100.0f, 0.0f, 1.0f);
     } else if (field == "vol-sfx") {

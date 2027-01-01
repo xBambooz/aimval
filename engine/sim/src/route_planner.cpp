@@ -315,7 +315,7 @@ std::vector<RouteLink> build_rope_links(std::span<const MapRope> ropes)
         const Vec3 v{rope.points.back().x, rope.points.back().y - kRopeAttachOffset,
                      rope.points.back().z};
         links.push_back({p, v, seconds});
-        links.push_back({v, p, seconds});
+        if (!rope.automatic) links.push_back({v, p, seconds});
     }
     return links;
 }

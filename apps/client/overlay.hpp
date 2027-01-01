@@ -70,22 +70,31 @@ public:
         size_ = std::min(size_ + 1, static_cast<unsigned>(times_.size()));
     }
 
-    [[nodiscard]] std::optional<FrameMetricsSnapshot> snapshot(double at_ms) const
+    [[nodiscard]] std::optional<FrameMetricsSnapshot> snapshot(
+        double at_ms, bool include_low = true) const
     {
         if (!std::isfinite(at_ms) || !last_ || size_ == 0) return std::nullopt;
         const auto capacity = static_cast<unsigned>(times_.size());
-        std::vector<double> long_frames;
-        long_frames.reserve(size_);
+        if (include_low) {
+            scratch_.clear();
+            if (scratch_.capacity() < size_) scratch_.reserve(size_);
+        }
         double total = 0.0;
+        double retained = 0.0;
         double worst = 0.0;
         unsigned recent = 0;
+        unsigned frames = 0;
         for (unsigned i = 0; i < size_; ++i) {
             const auto j = (cursor_ + capacity - 1 - i) % capacity;
             const double t = times_[j];
             const double dt = intervals_[j];
             if (t <= at_ms - 5000.0) break;
-            long_frames.push_back(dt);
-            worst = std::max(worst, dt);
+            ++frames;
+            retained += dt;
+            if (include_low) {
+                scratch_.push_back(dt);
+                worst = std::max(worst, dt);
+            }
             if (t > at_ms - 1000.0) {
                 ++recent;
                 total += dt;
@@ -93,31 +102,35 @@ public:
         }
         // Do not silently substitute monitor callbacks when game frames stop.
         if (recent == 0) return std::nullopt;
-        std::sort(long_frames.begin(), long_frames.end(), std::greater<double>{});
-        const auto count = std::max<unsigned>(
-            1, static_cast<unsigned>(std::ceil(long_frames.size() * 0.01)));
-        double slow_sum = 0.0;
-        for (unsigned i = 0; i < count; ++i) slow_sum += long_frames[i];
-        const double slow_mean = slow_sum / count;
-        double retained = 0.0;
-        for (const double dt : long_frames) retained += dt;
-        const auto p99_index = std::max<unsigned>(
-            0, static_cast<unsigned>(std::ceil(long_frames.size() * 0.01)) - 1);
         FrameMetricsSnapshot out;
         out.fps = recent * 1000.0 / total;
         out.frame_ms = total / recent;
-        out.one_percent_low = slow_mean > 0.0 ? 1000.0 / slow_mean : 0.0;
-        out.p99_ms = long_frames[p99_index];
-        out.worst_ms = worst;
-        out.frames = static_cast<unsigned>(long_frames.size());
+        out.frames = frames;
         out.ready = at_ms - *start_ >= 500.0 && total >= 250.0;
         out.low_ready = at_ms - *start_ >= 5000.0 && retained >= 4500.0;
+        if (include_low) {
+            const auto count = std::max<unsigned>(
+                1, static_cast<unsigned>(std::ceil(scratch_.size() * 0.01)));
+            const auto nth = scratch_.begin() + count;
+            if (count < scratch_.size()) {
+                std::nth_element(scratch_.begin(), nth, scratch_.end(), std::greater<double>{});
+            }
+            // Sort only the top 1% descending so slow_sum order and p99 match a full sort.
+            std::sort(scratch_.begin(), nth, std::greater<double>{});
+            double slow_sum = 0.0;
+            for (unsigned i = 0; i < count; ++i) slow_sum += scratch_[i];
+            const double slow_mean = slow_sum / count;
+            out.one_percent_low = slow_mean > 0.0 ? 1000.0 / slow_mean : 0.0;
+            out.p99_ms = scratch_[count - 1];
+            out.worst_ms = worst;
+        }
         return out;
     }
 
 private:
     std::vector<double> times_;
     std::vector<double> intervals_;
+    mutable std::vector<double> scratch_;
     unsigned cursor_{};
     unsigned size_{};
     std::optional<double> last_;

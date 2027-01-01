@@ -6,6 +6,7 @@
 
 #include <filesystem>
 #include <memory>
+#include <span>
 #include <vector>
 
 namespace aimval {
@@ -30,6 +31,9 @@ public:
     void draw(ID3D11DeviceContext*, ID3D11RenderTargetView*, ID3D11DepthStencilView*,
               unsigned width, unsigned height, const av::MapCamera&,
               const std::vector<CloudburstVisual>& clouds);
+    void draw_contacts(ID3D11DeviceContext*, ID3D11RenderTargetView*, ID3D11DepthStencilView*,
+                       unsigned width, unsigned height, const av::MapCamera&,
+                       std::span<const CloudburstVisual> clouds);
     void clear();
 
 private:

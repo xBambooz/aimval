@@ -32,12 +32,36 @@ public:
     bool rearm(std::string_view weapon);
     bool select(int slot);
     void aim(std::uint32_t buttons);
+    void refill_kit_weapon() { gun_.magazine = weapon().magazineSize; }
+    // Observed players render from snapshots without advancing the local weapon simulation.
+    void restore(const WeaponSnapshot&, bool observing);
     [[nodiscard]] std::optional<sim::WeaponShot> advance(const sim::PlayerInput& input,
-        const sim::PlayerState& player, sim::Vec3 eye, sim::ShotRandom& random, bool frozen);
+        const sim::PlayerState& player, sim::Vec3 eye, sim::ShotRandom& random, bool frozen,
+        const sim::MovementRules* movement = nullptr, std::string_view meleeSkin = {},
+        bool nominalCadence = false, bool suppressMovementError = false);
     [[nodiscard]] WeaponSnapshot snapshot() const;
     void restore(const WeaponSnapshot&);
     // Ages the weapon by one tick without simulating it, for phases where nothing is predicted.
-    void idle() { ++gun_.tick; }
+    void idle() { ++gun_.tick; gun_.nominalCadence.reset(); }
+    void refill_ammo()
+    {
+        for (std::size_t i = 0; i < slots_.size(); ++i)
+            if (slots_[i]) magazines_[i] = slots_[i]->magazineSize;
+        gun_.magazine = magazines_[active_];
+        gun_.reloadEndTick = 0;
+    }
+    // Confirmed FFA kill only. Preserve equip, fire/recoil cadence and inactive slots.
+    void refill_active_on_deathmatch_kill()
+    {
+        if (active_ == 2 || !slots_[active_] || weapon().magazineSize <= 0) return;
+        gun_.magazine = deathmatch_kill_magazine(weapon().id, gun_.magazine, weapon().magazineSize);
+        magazines_[active_] = gun_.magazine;
+        // The reload itself owns this exact zoom-lock deadline; do not remove
+        // unrelated scope recovery locks.
+        if (gun_.reloadEndTick && gun_.zoomUnlockTick == gun_.reloadEndTick - 1)
+            gun_.zoomUnlockTick = 0;
+        gun_.reloadEndTick = 0;
+    }
     [[nodiscard]] int active() const { return active_; }
     [[nodiscard]] const sim::WeaponDefinition& weapon() const { return *slots_[active_]; }
     [[nodiscard]] const sim::WeaponDefinition* weapon(int slot) const { return slots_[slot]; }

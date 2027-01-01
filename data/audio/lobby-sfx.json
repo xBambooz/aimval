@@ -1,6 +1,6 @@
 {
   "status": "Riot UI audio is never committed; the release ships the extracted clips",
-  "source": "Out-of-game UI Wwise events from the player's own VALORANT install",
+  "source": "UI Wwise events from the player's own VALORANT install; db, cents and cents_random are the Wwise values of the shop sounds",
   "volume": 0.8,
   "events": {
     "join": {
@@ -18,6 +18,36 @@
     "match_found": {
       "event": "WwiseAudio/Events/SFX/UI/Events_UI_OutofGame/PlayScreen/Play_UI_MatchFound_Sweetener",
       "note": "match found sweetener when the Duel starts"
+    },
+    "shop_open": {
+      "event": "WwiseAudio/Events/SFX/UI/Events_UI_InGame/InGame/Play_UI_Shop_Open",
+      "db": -14,
+      "note": "buy menu opens"
+    },
+    "shop_close": {
+      "event": "WwiseAudio/Events/SFX/UI/Events_UI_InGame/InGame/Play_UI_Shop_Close",
+      "db": -17,
+      "note": "buy menu is closed by the player or the end of the buy window"
+    },
+    "shop_hover": {
+      "event": "WwiseAudio/Events/SFX/UI/Events_UI_InGame/InGame/Play_UI_Shop_Mouseover",
+      "db": -25, "cents": 1000,
+      "note": "mouse enters a buy menu tile; container and sound each raise pitch 500 cents"
+    },
+    "shop_buy": {
+      "event": "WwiseAudio/Events/SFX/UI/Events_UI_InGame/InGame/Play_UI_Shop_Item_Buy",
+      "db": -10, "cents_random": 25,
+      "note": "weapon or armor bought"
+    },
+    "shop_error": {
+      "event": "WwiseAudio/Events/SFX/UI/Events_UI_InGame/InGame/Play_UI_Error_Beep_Generic",
+      "db": -6,
+      "note": "purchase refused"
+    },
+    "match_title": {
+      "event": "WwiseAudio/Events/SFX/Modes/SpikeRush/Events_SpikeRush_Orb_Capture_Notification/Play_Orb_SpikeRush_Capture_Ally",
+      "db": -2,
+      "note": "AudioEvent of FXC_HURM_StageChanged, plays with each match title when the setting is on"
     }
   }
 }

@@ -5,14 +5,15 @@
     <link type="text/rcss" href="duel_lobby.rcss"/>
     <link type="text/rcss" href="player.rcss"/>
     <link type="text/rcss" href="lobby.rcss"/>
+    <link type="text/rcss" href="home.rcss"/>
+    <link type="text/rcss" href="drills.rcss"/>
 </head>
 <body class="lobby-screen es-bg es-text es-head">
     <!-- S13 VALORANT Training lobby layout; open-aim/app/match-lobby.js @ 91eb5be -->
     <!-- port: app/lobby-bar.js and app/theme-esports.css .hall-tabs @ e2f5531 -->
     <div class="tb es-chrome es-red-bottom">
-        <div class="tb-brand">
-            <img id="brand-logo" class="brand-logo"/>
-            <span id="brand-title" class="tb-word">AimVal</span>
+        <div id="title-brand" class="tb-brand" role="img" aria-label="AimVal">
+            <span class="tb-word">AimVal</span>
         </div>
         <div class="tb-tabs">
             <button id="nav-lobby" class="tb-tab on"><div class="tb-slant"></div><span id="nav-lobby-l">VALORANT Training</span></button>
@@ -22,9 +23,11 @@
             <button id="nav-calibration" action="calibration" class="tb-tab"><div class="tb-slant"></div><span id="nav-calibration-l">Calibration</span></button>
             <button id="nav-settings" action="settings" class="tb-tab"><div class="tb-slant"></div><span id="nav-settings-l">Settings</span></button>
         </div>
+        <h1 id="drills-heading">Drills</h1>
         <div class="tb-end">
             <div class="profile-anchor">
                 <button id="profile-card" action="profile-open" class="profile-card es-raised es-line">
+                    <svg class="lab-icon lab-account-icon lab-profile-guest" src="/ui/screens/chrome/account.svg"/>
                     <img id="profile-avatar" class="profile-avatar es-line-2"/>
                     <span id="profile-name" class="profile-name es-text">Sign in</span>
                 </button>
@@ -41,7 +44,10 @@
                         <div id="account-panel-signed-in" class="account-panel-body">
                             <label for="profile-name-input">Display name</label>
                             <div class="account-row">
-                                <input id="profile-name-input" type="text" maxlength="24" class="es-input" placeholder="Use Discord name"/>
+                                <div class="account-name-field">
+                                    <input id="profile-name-input" type="text" maxlength="24" class="es-input"/>
+                                    <span id="profile-name-hint" class="account-name-hint es-muted" aria-hidden="true"></span>
+                                </div>
                                 <button action="account-save-name" class="es-control">Apply</button>
                             </div>
                             <label>Profile picture</label>
@@ -62,111 +68,254 @@
                 </div>
             </div>
             <span id="ml-hours" class="ml-hours-pill es-raised es-line es-soft">Played 0 min</span>
-            <button id="btn-duels-drawer" action="ml-toggle-duels" class="es-control">Duels</button>
+            <button id="btn-duels-drawer" action="ml-toggle-duels" class="es-control">Servers</button>
             <button id="quick-start" action="quick-start" class="es-primary">Quick start</button>
             <button id="nav-updates" action="updates" class="es-control">Updates</button>
             <button id="nav-quit" action="quit" class="es-control">Quit</button>
             <div class="tb-sens es-bg es-line">
                 <span class="tb-sens-label es-muted">Sens</span>
+                <div class="tb-stepper">
                 <button action="bar-sens" step="-0.01" class="tb-step es-muted">-</button>
                 <span id="tb-sens-val" class="tb-sens-val es-red"></span>
                 <button action="bar-sens" step="0.01" class="tb-step es-muted">+</button>
+                </div>
             </div>
         </div>
     </div>
 
     <div id="error" class="error-banner es-red-2"></div>
+    <div id="home-screen">
+        <div class="home-main">
+            <section class="home-shelf">
+                <div class="home-head">
+                    <div class="home-title"><h1 id="home-recent-title">Recent Drills</h1></div>
+                    <div class="home-tools">
+                        <button class="es-control home-arrow" action="home-page" shelf="0" step="-1" aria-label="Previous recent drills"><span class='menu-chevron menu-chevron-left' aria-hidden='true'></span></button>
+                        <button class="es-control home-arrow" action="home-page" shelf="0" step="1" aria-label="Next recent drills"><span class='menu-chevron' aria-hidden='true'></span></button>
+                    </div>
+                </div>
+                <div id="home-recent" class="home-track" tabindex="0" shelf="0" role="group" aria-labelledby="home-recent-title"></div>
+            </section>
+            <section class="home-shelf">
+                <div class="home-head">
+                    <h2 id="home-workshop-title">Workshop Maps</h2>
+                    <div class="home-tools">
+                        <button class="es-control home-arrow" action="home-page" shelf="1" step="-1" aria-label="Previous Workshop maps"><span class='menu-chevron menu-chevron-left' aria-hidden='true'></span></button>
+                        <button class="es-control home-arrow" action="home-page" shelf="1" step="1" aria-label="Next Workshop maps"><span class='menu-chevron' aria-hidden='true'></span></button>
+                    </div>
+                </div>
+                <div id="home-workshop" class="home-track" tabindex="0" shelf="1" role="group" aria-labelledby="home-workshop-title"></div>
+            </section>
+            <div class="home-tiles">
+                <section id="home-training" class="home-tile es-panel">
+                    <menu-clip class="home-tile-clip" still="/ui/menu/home/cover-training.png" aria-hidden="true"/>
+                    <menu-clip class="home-tile-clip" src="/ui/menu/home/motion-training.mp4" align-right="" aria-hidden="true"/>
+                    <menu-clip class="home-tile-clip home-tile-shade" still="/ui/menu/home/tile-shade.png" stretch="" aria-hidden="true"/>
+                    <div class="home-tile-copy"><h2>Training</h2><div id="home-training-detail"></div></div>
+                </section>
+                <section id="home-playlists" class="home-tile es-panel">
+                    <menu-clip class="home-tile-clip" still="/ui/menu/home/cover-playlists.png" aria-hidden="true"/>
+                    <menu-clip class="home-tile-clip" src="/ui/menu/home/motion-playlists.mp4" align-right="" aria-hidden="true"/>
+                    <menu-clip class="home-tile-clip home-tile-shade" still="/ui/menu/home/tile-shade.png" stretch="" aria-hidden="true"/>
+                    <div class="home-tile-copy"><h2>Playlists</h2><div id="home-playlists-detail"></div></div>
+                </section>
+                <section class="home-tile es-panel">
+                    <menu-clip class="home-tile-clip" still="/ui/menu/home/cover-loadout.png" align-right="" aria-hidden="true"/>
+                    <menu-clip id="home-loadout-clip" class="home-tile-clip" src="/ui/menu/home/motion-loadout.mp4" align-right="" aria-hidden="true"/>
+                    <menu-clip class="home-tile-clip home-tile-shade" still="/ui/menu/home/tile-shade.png" stretch="" aria-hidden="true"/>
+                    <div id="home-loadout-art" class="home-tile-art" aria-hidden="true"></div>
+                    <div class="home-tile-copy"><h2>Loadout</h2><div id="home-loadout-detail"></div></div>
+                </section>
+            </div>
+        </div>
+        <aside class="home-duels">
+            <div class="home-head">
+                <h2>Servers</h2>
+                <button id="home-refresh" class="es-control home-server-button" action="home-refresh">Refresh</button>
+            </div>
+            <div id="home-online-count" class="home-online-count es-muted" role="status"
+                 title="People in the lobby and games. Does not include bots.">Checking players online...</div>
+            <div class="home-duels-actions">
+                <button class="es-control" action="servers">Browse all</button>
+                <button class="es-primary" action="online">Host server</button>
+            </div>
+            <label for="home-code">Code or invite</label>
+            <div class="home-code-row">
+                <input id="home-code" class="es-input" type="text" maxlength="96"/>
+                <button class="es-control home-server-button" action="home-join-code">Join</button>
+            </div>
+            <div id="home-quick-status" class="duel-actions hidden" role="status"></div>
+            <div class="home-head"><h3 id="home-rooms-title">Open servers</h3><div id="home-sort" class="home-sort" role="group" aria-label="Sort servers"></div></div>
+            <div id="home-rooms" class="home-room-list"></div>
+            <section class="home-standings-card es-panel" aria-labelledby="home-standings-title">
+                <div class="home-head">
+                    <h2 id="home-standings-title">Standings</h2>
+                    <div class="home-tools"><button class="es-control" action="home-standings">Full standings</button></div>
+                </div>
+                <div id="home-standings-rows" class="home-standings-rows" tabindex="0" role="group" aria-labelledby="home-standings-title"></div>
+            </section>
+        </aside>
+    </div>
+    <aside id="home-global-chat" aria-label="Chat">
+        <button id="home-chat-toggle" class="es-control es-line" action="home-chat-toggle"
+                aria-controls="home-chat-body" aria-expanded="false"><span>Chat</span><span aria-hidden="true">+</span></button>
+        <div id="home-chat-body" class="es-panel es-line hidden">
+            <div class="home-chat-toolbar">
+                <button id="home-chat-global" class="es-control" action="home-chat-global"
+                        aria-pressed="true">Global</button>
+                <button id="home-chat-private" class="es-control hidden" action="home-chat-private"
+                        aria-pressed="false">Private</button>
+                <button id="home-chat-people" class="es-control hidden" action="home-chat-people"
+                        aria-expanded="false">People</button>
+                <button class="es-control home-chat-settings" action="home-chat-settings">Settings</button>
+            </div>
+            <div class="home-chat-options">
+                <label>
+                    <input id="home-chat-show-global" type="checkbox" checked="checked"/>
+                    <span class="home-chat-checkmark" aria-hidden="true"></span>Global chat
+                </label>
+                <span id="home-chat-recipient" class="es-muted"></span>
+            </div>
+            <div class="home-chat-viewport">
+                <div id="home-chat-log" role="log" aria-label="Messages" tabindex="0"></div>
+                <div id="home-chat-menu" class="hidden"></div>
+            </div>
+            <div id="home-chat-status" class="es-muted" role="status"></div>
+            <div class="home-chat-compose">
+                <input id="home-chat-input" class="es-input" type="text" maxlength="500"
+                       placeholder="Message" aria-label="Message"/>
+                <button id="home-chat-send" class="es-control" action="home-chat-send" disabled="">Send</button>
+            </div>
+        </div>
+    </aside>
+    <div id="practice-screen">
+        <div class="practice-main">
+            <div class="home-head"><h1>Practice</h1></div>
+            <div id="practice-maps" role="group" aria-label="Maps"></div>
+        </div>
+        <section id="practice-detail" class="hidden">
+            <div id="practice-detail-photo" class="practice-detail-photo">
+                <menu-clip id="practice-detail-art" class="home-photo" aria-hidden="true"/>
+                <div class="practice-detail-shade"></div>
+                <div class="practice-detail-head"><h2 id="practice-map-title"></h2></div>
+            </div>
+            <div id="practice-minimap" class="practice-minimap hidden" aria-hidden="true"></div>
+            <div class="practice-field">
+                <label for="practice-visibility">Lobby visibility</label>
+                <select id="practice-visibility" class="es-control">
+                    <option value="solo" selected="selected">Solo</option>
+                    <option value="code">Code Only</option>
+                    <option value="public">Public</option>
+                </select>
+            </div>
+            <button id="practice-load" action="practice-load" class="es-primary">Load map</button>
+            <h2 id="practice-positions-heading" class="hidden">Saved lineups and positions</h2>
+            <div id="practice-positions"></div>
+        </section>
+    </div>
     <div class="ml-shell es-bg">
         <div class="ml-content">
         <div id="ml-side" class="ml-side es-bg es-line">
-            <button id="ml-banner" action="ml-toggle-map" class="ml-banner">
-                <img id="ml-banner-img" class="ml-banner-img"/>
+            <button id="ml-banner" action="ml-toggle-map" class="ml-banner" aria-expanded="false">
+                <menu-clip id="ml-banner-img" class="ml-banner-img" aria-hidden="true"/>
+                <div class="ml-banner-shade"></div>
                 <span id="ml-banner-change" class="ml-banner-ch es-soft es-line-2">Change map</span>
                 <div class="ml-banner-who">
                     <img id="ml-banner-icon" class="ml-banner-icon"/>
                     <span id="ml-banner-name" class="ml-banner-name es-text">All maps</span>
                     <span id="ml-banner-count" class="ml-banner-count es-soft">0 drills</span>
+                    <img id="ml-banner-chevron" class="ml-banner-chevron" aria-hidden="true"/>
                 </div>
             </button>
 
-            <div id="ml-tabs" class="ml-tabs"></div>
-            <div id="ml-list" class="ml-list"></div>
-
+            <button id="ml-new-playlist" action="pl-new" class="es-control">New playlist</button>
             <div class="ml-under es-bg es-line">
                 <div class="ml-search">
                     <img id="ml-search-ic" class="ml-search-ic"/>
-                    <input id="ml-search-input" type="text" class="ml-search-input es-text" placeholder="Search drills"/>
+                    <input id="ml-search-input" type="text" class="ml-search-input es-text" aria-label="Search drills"/>
+                    <span id="ml-search-placeholder" class="ml-search-placeholder es-muted" aria-hidden="true">Search drills</span>
                     <button id="ml-search-clear" action="ml-search-clear" class="ml-search-clear es-muted">Clear</button>
                 </div>
                 <div id="ml-sort-wrap" class="ml-sort-wrap">
-                    <button id="ml-sort-btn" action="ml-toggle-sort" class="ml-sort-btn es-control">
+                    <button id="ml-sort-btn" action="ml-toggle-sort" class="ml-sort-btn es-control" aria-expanded="false">
                         <span id="ml-sort-label">Recommended</span>
                         <img id="ml-sort-chev" class="ml-sort-chev"/>
                     </button>
-                    <div id="ml-sort-menu" class="ml-sort-menu es-panel es-line hidden"></div>
+                    <div id="ml-sort-menu" class="ml-sort-menu menu-popover es-panel es-line hidden"></div>
                 </div>
             </div>
+            <div id="ml-tabs" class="ml-tabs"></div>
+            <div id="ml-list" class="ml-list"></div>
         </div>
 
         <div id="ml-stage" class="ml-stage es-bg">
             <div class="ml-plan-area es-bg">
-                <img id="ml-plan-img" class="ml-plan-img"/>
+                <div id="ml-plan-img" class="ml-plan-img"></div>
+                <div id="ml-board" class="ml-board hidden">
+                    <div class="ml-board-head">
+                        <h2>Leaderboard</h2>
+                        <span id="ml-board-count"></span>
+                        <button id="ml-board-toggle" action="ml-board-full" class="es-control">Full leaderboard</button>
+                    </div>
+                    <div id="ml-board-cols" class="ml-board-row hidden"><span class="ml-board-rank">Rank</span><span class="ml-board-name">Player</span><span class="ml-board-score">Score</span><span class="ml-board-time">Time</span><span class="ml-board-acc">Accuracy</span><span class="ml-board-watch"></span></div>
+                    <div id="ml-board-rows"></div>
+                    <div id="ml-board-own"></div>
+                    <p id="ml-board-note"></p>
+                </div>
                 <div id="playlist-stage" class="playlist-stage hidden"></div>
-                <div id="ml-gun-popup" class="ml-guns es-panel es-line es-red-top hidden"></div>
+                <div id="ml-gun-popup" class="ml-guns menu-popover-right es-panel es-line es-red-top hidden"></div>
             </div>
 
             <div id="ml-foot" class="ml-foot es-bg es-line">
-                <div class="ml-who">
-                    <div id="ml-title-row" class="ml-title-row">
-                        <h1 id="ml-title" class="es-text">Ascent</h1>
-                    </div>
-                    <div id="ml-facts" class="ml-facts es-muted"></div>
+                <div id="ml-detail-photo" class="ml-detail-photo">
+                    <menu-clip id="ml-detail-art" class="home-photo" aria-hidden="true"/>
+                    <div id="ml-title-row" class="ml-title-row"><h2 id="ml-title">Ascent</h2></div>
                 </div>
+                <div id="ml-detail-fields"></div>
 
                 <div id="ml-act" class="ml-act">
                     <div id="ml-vers" class="ml-vers"></div>
                     <div id="ml-tweaks" class="ml-tweaks"></div>
                     <button id="ml-gun-btn" action="ml-toggle-gun" class="ml-gun-btn es-text"></button>
                     <div id="ml-rank-step" class="ml-step"></div>
-                    <button id="ml-go" action="ml-start" class="ml-go es-primary">
-                        <img id="ml-go-ic" class="ml-go-ic"/>
-                        <span id="ml-go-label">Start training</span>
-                    </button>
+                    <p id="ml-description" class="es-muted"></p>
+                    <div id="ml-facts" class="ml-facts es-muted"></div>
                 </div>
+                <div id="ml-tools" class="ml-tools"></div>
+                <p id="ml-goal"></p>
+                <button id="ml-go" action="ml-start" class="ml-go es-primary">
+                    <img id="ml-go-ic" class="ml-go-ic"/>
+                    <span id="ml-go-label">Start training</span>
+                </button>
             </div>
             <div id="playlist-foot" class="ml-foot es-bg es-line hidden"></div>
         </div>
 
-        <div id="ml-picker" class="ml-picker hidden">
-            <slantscene id="ml-scene" class="ml-scene"></slantscene>
+        <div id="ml-picker" class="ml-picker menu-popover hidden">
             <div id="ml-fan" class="ml-fan">
-                <button id="ml-fan-head" action="ml-toggle-map" class="ml-fanhead es-text">
-                    <img id="ml-fan-head-bg" class="ml-band-bg"/>
-                    <span>Pick a map</span>
-                </button>
+                <div class="home-head"><h2>Maps</h2><button id="ml-fan-head" action="ml-toggle-map" class="es-control">Close</button></div>
                 <div id="ml-fan-list" class="ml-fan-list"></div>
-            </div>
-            <img id="ml-fan-edge" class="ml-fan-edge"/>
-            <div id="ml-scene-head" class="ml-scene-head">
-                <h2 id="ml-scene-title" class="ml-scene-title es-text">All maps</h2>
-                <span id="ml-scene-count" class="ml-scene-count es-soft">0 drills</span>
             </div>
         </div>
         </div>
 
+        <div id="drills-full-map" class="drills-full-map hidden">
+            <div class="home-head"><h2>Full map</h2><button action="ml-full" class="es-control">Close</button></div>
+            <div id="drills-full-map-art"></div>
+        </div>
         <div id="ml-stats" class="ml-stats hidden">
             <div id="ml-stats-scrim" action="ml-stats-close" class="ml-stats-scrim es-scrim"></div>
             <div id="ml-stats-pan" class="ml-stats-pan es-chrome es-line"></div>
         </div>
 
         <div id="duels" class="ml-duels-drawer es-panel es-line hidden">
+            <div class="dr-duel-setup">
             <section class="dh-head">
                 <div class="dh-title-row">
-                    <h2>Duels</h2>
-                    <button id="duels-close" action="ml-toggle-duels" class="dh-small es-quiet">Minimize</button>
+                    <h2>Servers</h2>
                 </div>
                 <div id="panel-account" class="dh-account hidden"></div>
-                <div id="duel-signin-prompt" class="dh-signin es-line hidden"></div>
+                <div id="duel-signin-prompt" class="dh-signin hidden"></div>
             </section>
             <section class="dh-section es-line">
                 <div class="dh-field">
@@ -185,33 +334,28 @@
                     <label for="panel-bot-server">Bot server</label>
                     <select id="panel-bot-server" class="es-control"></select>
                 </div>
-                <div id="panel-quick-field" class="dh-field hidden">
+                <div id="panel-quick-field" class="dh-field">
                     <label for="panel-friend-server">Server</label>
                     <select id="panel-friend-server" class="es-control"></select>
                 </div>
+                <div id="panel-visibility-field" class="dh-field hidden">
+                    <label for="panel-visibility">Visibility</label>
+                    <select id="panel-visibility" class="es-control">
+                        <option value="private" selected="selected">Private</option>
+                        <option value="public">Public</option>
+                    </select>
+                </div>
+                <div id="panel-capacity-field" class="dh-field hidden">
+                    <label id="panel-capacity-label" for="panel-capacity">Players: 2</label>
+                    <input id="panel-capacity" type="range" min="2" max="8" step="1" value="2"/>
+                </div>
                 <div class="dh-actions">
-                    <button id="panel-host" action="panel-host" class="es-primary">Host a lobby</button>
+                    <button id="panel-host" action="panel-host" class="es-primary">Host Duels</button>
                     <button id="panel-quick-host" action="panel-quick-host" class="es-control hidden">Host on this PC</button>
                     <button action="panel-solo" class="es-control">Play vs bot</button>
                 </div>
                 <div id="panel-quick-warn" class="dh-note es-muted hidden">Friends connect through a private relay that hides your IP.</div>
                 <div id="panel-quick-status" class="dh-quick-status hidden"></div>
-            </section>
-            <section class="dh-section es-line">
-                <div class="dh-title-row">
-                    <h2>Open lobbies</h2>
-                    <div class="dh-tools">
-                        <button action="servers" class="dh-small es-control">Servers</button>
-                        <button action="panel-refresh" class="dh-small es-quiet">Refresh</button>
-                    </div>
-                </div>
-                <div class="dh-field dh-code">
-                    <label for="panel-code">Code</label>
-                    <input id="panel-code" type="text" class="es-input" maxlength="96"/>
-                    <button id="panel-join" action="panel-join" class="es-control">Join</button>
-                </div>
-                <div id="panel-quick-join-warn" class="dh-note es-muted hidden">Private invites connect through a relay that hides your IP.</div>
-                <div id="panel-lobbies" class="dh-list"></div>
             </section>
             <section class="dh-section es-line">
                 <h2>Stats</h2>
@@ -220,6 +364,25 @@
             <section class="dh-section es-line">
                 <h2>History</h2>
                 <div id="panel-history" class="dh-history"></div>
+            </section>
+            </div>
+            <section class="dh-section dr-duel-rooms es-line">
+                <div class="dh-title-row">
+                    <h2>Open servers</h2>
+                    <div class="dh-tools">
+                        <button id="panel-browse-servers" action="servers" class="dh-small es-control">Browse servers</button>
+                        <button action="panel-refresh" class="dh-small es-control">Refresh</button>
+                        <button id="duels-close" action="ml-toggle-duels" class="dh-small es-control">Close</button>
+                    </div>
+                </div>
+                <div class="dh-field dh-code">
+                    <label for="panel-code">Code</label>
+                    <input id="panel-code" type="text" class="es-input" maxlength="96"/>
+                    <button id="panel-join" action="panel-join" class="es-control">Join</button>
+                </div>
+                <div id="panel-quick-join-warn" class="dh-note es-muted hidden">Private invites connect through a relay that hides your IP.</div>
+                <div id="panel-sort" class="home-sort" role="group" aria-label="Sort servers"></div>
+                <div id="panel-lobbies" class="dh-list home-room-list"></div>
             </section>
         </div>
     </div>
@@ -231,6 +394,18 @@
             <div id="account-modal-actions" class="account-modal-actions"></div>
         </div>
     </div>
+    <section id="updates-page" class="updates-page">
+        <h1>Updates</h1>
+        <div class="updates-row">
+            <p id="updates-status" role="status"></p>
+            <div class="duel-actions">
+                <button id="updates-notes" action="update-notes" class="es-control">Release notes</button>
+                <button id="updates-restart" action="update-restart" class="es-primary" disabled="disabled">Restart to apply</button>
+                <button action="update-later" class="es-control">Later</button>
+            </div>
+        </div>
+        <p id="updates-error" class="es-red-2"></p>
+    </section>
     <div id="update-toast" class="update-toast es-panel es-line es-red-top">
         <div id="update-toast-text"></div>
         <div class="update-toast-actions"><button action="update-restart" class="es-primary">Update and restart</button><button action="update-later" class="es-control">Later</button></div>

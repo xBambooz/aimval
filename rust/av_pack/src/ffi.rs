@@ -7,8 +7,6 @@ use crate::pack::{
     pack_is_current, read_pack, write_pack, AlphaMode, Material, Mesh, Node, Pack, PackedBlob,
     PackedImage, Primitive, Scene, Texture, TextureFormat, TextureMip, TextureSlot, Vertex,
 };
-#[cfg(feature = "private")]
-use crate::skin_plan::validate_registry_json;
 
 #[repr(C)]
 pub struct AvError {
@@ -519,13 +517,32 @@ pub unsafe extern "C" fn av_pack_free(pack: *mut AvPack) {
     }
 }
 
-#[cfg(feature = "private")]
-include!("../../../private/rust/av_pack/src/skin_plan_ffi.rs");
+/// Frees the pixels of one scene texture, or of one image, after the caller copied them.
+///
+/// # Safety
+/// `pack` must come from `av_pack_read` and not be freed. The entry's mips must not be read again,
+/// and no other thread may use the scene textures or images during the call.
+#[no_mangle]
+pub unsafe extern "C" fn av_pack_drop_mips(pack: *const AvPack, index: usize, image: bool) {
+    if pack.is_null() || unsafe { (*pack).owner }.is_null() {
+        return;
+    }
+    let owned = unsafe { (*pack).owner } as *mut OwnedPack;
+    // Only these lists are borrowed, because another thread may still copy the geometry.
+    let texture = if image {
+        let images = unsafe { &mut *ptr::addr_of_mut!((*owned)._pack.images) };
+        images.get_mut(index).map(|image| &mut image.texture)
+    } else {
+        unsafe { &mut *ptr::addr_of_mut!((*owned)._pack.scene.textures) }.get_mut(index)
+    };
+    if let Some(texture) = texture {
+        texture.mips = Vec::new();
+    }
+}
 
 /// # Safety
 /// `out_err` must be null or writable.
 #[no_mangle]
-#[cfg(not(feature = "private"))]
 pub unsafe extern "C" fn av_skin_plan_validate(
     _json_ptr: *const u8,
     _json_len: usize,
@@ -547,6 +564,11 @@ pub unsafe extern "C" fn av_pack_is_current(path: *const c_char, source_key: u64
         return false;
     };
     pack_is_current(Path::new(path_str), source_key)
+}
+
+#[no_mangle]
+pub extern "C" fn av_pack_use_legacy_output() {
+    crate::pack::use_legacy_output();
 }
 
 /// # Safety

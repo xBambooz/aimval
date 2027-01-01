@@ -1,7 +1,7 @@
 /* Native RmlUi Calibration Lab styling using AimVal es-* tokens. */
 .calibration-screen { width: 100%; height: 100%; display: flex; flex-direction: column; }
 .cal-error { padding: 0 24px; font-size: 14px; }
-.cal-notice { padding: 8px 24px; font-size: 13px; border-top-width: 1px; border-top-color: #252b36; flex-shrink: 0; }
+.cal-notice { padding: 8px 24px; font-size: 13px; border-top-width: 1px; border-top-color: #272d39; flex-shrink: 0; }
 .cal-content { flex: 1 1 0; min-height: 0; overflow-y: auto; padding: 16px 24px 24px; }
 .cal-page { width: 100%; }
 .cal-page h2 { font-size: 26px; margin: 0 0 14px; }
@@ -13,11 +13,24 @@
 .cal-card h3 { font-size: 20px; margin: 0 0 10px; }
 .cal-card p { font-size: 15px; margin: 6px 0; }
 .cal-card label { display: block; margin: 8px 0; font-size: 15px; }
-.cal-card input[type="text"], .cal-card select { margin-left: 8px; padding: 4px 8px; min-width: 90px; }
+.cal-card input[type="text"], .cal-card select { margin-left: 8px; min-width: 90px; vertical-align: middle; }
+.cal-card input[type="text"] { width: 184px; }
+.cal-card input[type="checkbox"] {
+    width: 14px;
+    height: 14px;
+    margin-right: 6px;
+    vertical-align: middle;
+    border: 1px #9aa1ae;
+    border-radius: 3px;
+    background-color: #171b23;
+}
+.cal-card input[type="checkbox"]:checked { background-color: #ff4655; border-color: #ff4655; }
+.cal-card input[type="checkbox"]:focus-visible { border-color: #ff4655; }
+.cal-card input[type="checkbox"]:checked:focus-visible { border-color: #f4f5f7; }
+.cal-card input[type="checkbox"]:disabled { opacity: 0.55; }
 .cal-field-row { display: flex; flex-direction: row; gap: 14px; flex-wrap: wrap; margin: 6px 0; }
 .cal-actions { display: flex; flex-direction: row; flex-wrap: wrap; gap: 10px; margin-top: 12px; align-items: center; }
 .cal-actions button { height: 36px; line-height: 34px; padding: 0 16px; box-sizing: border-box; margin: 0; vertical-align: middle; }
-.calibration-screen button:focus, .calibration-screen input:focus, .calibration-screen select:focus { border-width: 2px; border-color: #f5f3ee; }
 .calibration-screen button:disabled { opacity: 0.55; }
 .cal-keys { font-size: 24px; letter-spacing: 3px; margin: 10px 0; }
 .cal-meters { display: flex; flex-direction: column; gap: 10px; margin-top: 8px; }
@@ -27,3 +40,15 @@
 .cal-bar-fill { width: 0%; height: 100%; background-color: #ff4655; }
 .cal-key-val { width: 120px; font-size: 14px; text-align: right; }
 .cal-hidden { display: none; }
+
+.calibration-screen { font-family: Roboto; }
+.calibration-screen .cal-card, .calibration-screen .cal-notice { background-color: transparent; }
+.calibration-screen .cal-card { min-width: 0; margin: 0; padding: 0; border-width: 0; }
+.calibration-screen .cal-grid { gap: 20px; }
+.calibration-screen .cal-col { display: flex; flex-direction: column; gap: 20px; }
+.calibration-screen .cal-actions { gap: 8px; flex-wrap: wrap; }
+.calibration-screen .cal-notice { margin: 0 24px 16px; padding: 12px 0 0; }
+.calibration-screen #cal-dashboard .cal-col > .cal-card { flex: 0 0 auto; }
+@media (min-width: 1765px) {
+    .calibration-screen .cal-grid, .calibration-screen .cal-col { gap: 1.7vw; }
+}

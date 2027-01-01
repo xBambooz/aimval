@@ -9,6 +9,7 @@
 
 #include <algorithm>
 #include <array>
+#include <charconv>
 
 namespace aimval {
 namespace {
@@ -21,6 +22,27 @@ bool slider(const char* label, T& value, T low, T high, const char* format)
         std::is_same_v<T, float> ? ImGuiDataType_Float : ImGuiDataType_S32;
     return ImGui::SliderScalar(label, type, &value, &low, &high, format,
                                ImGuiSliderFlags_AlwaysClamp);
+}
+
+bool fps_limit(const char* label, int& limit, int minimum)
+{
+    ImGui::PushID(label);
+    bool changed = slider("##slider", limit, minimum, 10000, "%d");
+    ImGui::SameLine();
+    ImGui::SetNextItemWidth(72);
+    std::array<char, 32> text{};
+    std::to_chars(text.data(), text.data() + text.size(), limit);
+    const bool enter = ImGui::InputText("##value", text.data(), text.size(),
+        ImGuiInputTextFlags_EnterReturnsTrue | ImGuiInputTextFlags_AutoSelectAll);
+    if (enter || ImGui::IsItemDeactivatedAfterEdit()) {
+        const int next = parse_fps_limit(text.data(), limit, minimum);
+        changed |= next != limit;
+        limit = next;
+    }
+    ImGui::SameLine();
+    ImGui::TextUnformatted(label);
+    ImGui::PopID();
+    return changed;
 }
 
 std::vector<std::filesystem::path> choose_files(HWND window)
@@ -76,11 +98,25 @@ void Menus::settings_page(double fov, bool reflex_available)
             changed |= slider("Scope multiplier", settings_.scope, .01, 10., "%.3f");
             int ads_mode = settings_.ads_toggle ? 0 : 1;
             ImGui::SetNextItemWidth(260);
-            if (ImGui::Combo("ADS mode", &ads_mode, "Toggle\0Hold\0")) {
+            if (ImGui::Combo("Aim down sights", &ads_mode, "Toggle\0Hold\0")) {
+                if (!settings_.sniper_ads_toggle) settings_.sniper_ads_toggle = settings_.ads_toggle;
                 settings_.ads_toggle = ads_mode == 0;
                 changed = true;
             }
-            if (settings_.ads_toggle) {
+            int hand = settings_.left_handed ? 0 : 1;
+            ImGui::SetNextItemWidth(260);
+            if (ImGui::Combo("Viewmodel Position", &hand, "Left\0Right\0")) {
+                settings_.left_handed = hand == 0;
+                changed = true;
+            }
+            int sniper_mode = settings_.sniper_ads_toggle.value_or(settings_.ads_toggle) ? 0 : 1;
+            ImGui::SetNextItemWidth(260);
+            if (ImGui::Combo("Sniper rifle aim", &sniper_mode, "Toggle\0Hold\0")) {
+                settings_.sniper_ads_toggle = sniper_mode == 0;
+                changed = true;
+            }
+            if (sniper_mode == 0) {
+                changed |= ImGui::Checkbox("Auto Re-enter Scope", &settings_.auto_rescope_sniper);
                 int scope_mode = settings_.scope_zoom_key_only ? 1 : 0;
                 ImGui::SetNextItemWidth(260);
                 if (ImGui::Combo("2x zoom (toggle scope)", &scope_mode, "Second click\0" "2x key only\0")) {
@@ -184,10 +220,11 @@ void Menus::settings_page(double fov, bool reflex_available)
                                                         : InterfaceMode::enhanced;
                 changed = true;
             }
-            int display = !settings_.borderless;
+            int display = settings_.fullscreen ? 0 : settings_.borderless ? 1 : 2;
             ImGui::SetNextItemWidth(260);
-            if (ImGui::Combo("Display mode", &display, "Borderless\0Windowed\0")) {
-                settings_.borderless = display == 0;
+            if (ImGui::Combo("Display mode", &display, "Fullscreen\0Borderless\0Windowed\0")) {
+                settings_.fullscreen = display == 0;
+                settings_.borderless = display != 2;
                 changed = true;
             }
             ImGui::SetNextItemWidth(260);
@@ -235,7 +272,6 @@ void Menus::settings_page(double fov, bool reflex_available)
             if constexpr (legacy_video_controls_enabled)
                 changed |= ImGui::Checkbox("Pass timings", &settings_.profile_passes);
             changed |= ImGui::Checkbox("Bot ragdoll", &settings_.bot_ragdoll);
-            changed |= ImGui::Checkbox("Smooth aim (adds delay)", &settings_.smooth_aim);
 #ifdef AIMVAL_FRAME_WARP
             if (reflex_available)
                 changed |= ImGui::Checkbox("NVIDIA Reflex Frame Warp", &settings_.frame_warp);
@@ -245,6 +281,7 @@ void Menus::settings_page(double fov, bool reflex_available)
             changed |= ImGui::Checkbox("Minimap centered", &settings_.minimap_centered);
             changed |= slider("Minimap size", settings_.minimap_size, .8f, 1.2f, "%.2f");
             changed |= ImGui::Checkbox("Minimap vision cones", &settings_.minimap_vision_cones);
+            changed |= ImGui::Checkbox("Show drill enemies on minimap", &settings_.minimap_drill_enemies);
             int performance_counter = std::clamp(settings_.performance_counter, 0, 2);
             ImGui::SetNextItemWidth(260);
             if (ImGui::Combo("Performance counter", &performance_counter,
@@ -269,12 +306,10 @@ void Menus::settings_page(double fov, bool reflex_available)
             }
         }
             changed |= ImGui::Checkbox("KAY/O arms in Duels", &settings_.kayo_arms);
-            int headshot_fx = settings_.headshot_effect == HeadshotEffect::blood ? 1
-                : settings_.headshot_effect == HeadshotEffect::sparks ? 2 : 0;
+            int headshot_fx = settings_.headshot_effect == HeadshotEffect::blood ? 0 : 1;
             ImGui::SetNextItemWidth(260);
-            if (ImGui::Combo("Headshot effect", &headshot_fx, "Flash\0Blood\0Sparks\0")) {
-                settings_.headshot_effect = headshot_fx == 1 ? HeadshotEffect::blood
-                    : headshot_fx == 2 ? HeadshotEffect::sparks : HeadshotEffect::flash;
+            if (ImGui::Combo("Damage effect", &headshot_fx, "Blood\0Sparks\0")) {
+                settings_.headshot_effect = headshot_fx == 0 ? HeadshotEffect::blood : HeadshotEffect::sparks;
                 changed = true;
             }
         if constexpr (legacy_video_controls_enabled) {
@@ -301,20 +336,21 @@ void Menus::settings_page(double fov, bool reflex_available)
                 ImGui::EndCombo();
             }
             changed |= ImGui::Checkbox("VSync", &settings_.vsync);
-            changed |= slider("FPS cap (0 for unlimited)", settings_.cap, 0, 10000, "%d");
+            changed |= fps_limit("FPS cap (0 for unlimited)", settings_.cap, 0);
             changed |= ImGui::Checkbox("Limit FPS in background", &settings_.limit_fps_background);
-            changed |= slider("Max FPS in background", settings_.max_fps_background, 1, 10000, "%d");
+            changed |= fps_limit("Max FPS in background", settings_.max_fps_background, 1);
             if (reflex_available) {
                 ImGui::SetNextItemWidth(260);
                 changed |= ImGui::Combo("Reflex", &settings_.reflex, "Off\0On\0On + boost\0");
+            } else if (amd_anti_lag_available()) {
+                int anti_lag = settings_.reflex == 0 ? 0 : 1;
+                ImGui::SetNextItemWidth(260);
+                if (ImGui::Combo("AMD Radeon Anti-Lag 2", &anti_lag, "Off\0On\0")) {
+                    settings_.reflex = anti_lag;
+                    changed = true;
+                }
             } else {
-                ImGui::TextDisabled("Reflex: Off (needs an NVIDIA GPU)");
-            }
-            int pipeline = !settings_.threaded;
-            ImGui::SetNextItemWidth(260);
-            if (ImGui::Combo("Pipeline", &pipeline, "Legacy threaded\0Single-threaded\0")) {
-                settings_.threaded = pipeline == 0;
-                changed = true;
+                ImGui::TextDisabled("Low latency: Off (supported NVIDIA or AMD GPU/driver required)");
             }
             ImGui::SeparatorText("Stats");
             changed |= ImGui::Checkbox("Network RTT", &settings_.show_network_rtt);
@@ -335,6 +371,8 @@ void Menus::settings_page(double fov, bool reflex_available)
                 settings_.announcer_volume = percent / 100;
                 changed = true;
             }
+            changed |= ImGui::Checkbox("Kill streak announcements", &settings_.streak_announcements);
+            changed |= ImGui::Checkbox("Match title sound", &settings_.match_title_sound);
             ImGui::EndTabItem();
         }
         if (ImGui::BeginTabItem("Import", nullptr, tab(4))) {
@@ -345,7 +383,7 @@ void Menus::settings_page(double fov, bool reflex_available)
                     preview.reset();
                     const auto files = choose_files(static_cast<HWND>(window_));
                     if (!files.empty()) {
-                        preview = preview_valorant_import(files, settings_, true);
+                        preview = preview_valorant_import(files);
                     }
                 } catch (const std::exception& error) {
                     error_ = error.what();
@@ -362,16 +400,15 @@ void Menus::settings_page(double fov, bool reflex_available)
                 }
             }
             if (preview) {
-                if (!preview->profiles.empty() &&
+                if (!preview->imported.profiles.empty() &&
                     ImGui::BeginCombo("Crosshair profile",
-                                      preview->profiles[preview->profile].name.c_str())) {
-                    for (std::size_t i = 0; i < preview->profiles.size(); ++i) {
+                                      preview->imported.profiles[preview->profile].name.c_str())) {
+                    for (std::size_t i = 0; i < preview->imported.profiles.size(); ++i) {
                         ImGui::PushID(static_cast<int>(i));
-                        if (ImGui::Selectable(preview->profiles[i].name.c_str(),
+                        if (ImGui::Selectable(preview->imported.profiles[i].name.c_str(),
                                               i == preview->profile)) {
                             try {
-                                preview = preview_valorant_import(preview->files, settings_,
-                                                                  true, i);
+                                preview = preview_valorant_import(preview->files, true, i);
                             } catch (const std::exception& error) {
                                 error_ = error.what();
                             }
@@ -383,12 +420,12 @@ void Menus::settings_page(double fov, bool reflex_available)
                 for (const auto& diff : preview->diffs) {
                     ImGui::BulletText("%s: %s", diff.label.c_str(), diff.after.c_str());
                 }
-                for (const auto& warning : preview->warnings) {
+                for (const auto& warning : preview->imported.warnings) {
                     ImGui::TextWrapped("%s", warning.c_str());
                 }
                 if (preview->changed && button("Apply import", 244, true)) {
                     try {
-                        auto next = preview->next;
+                        auto next = preview->imported.apply(settings_, preview->profile);
                         enforce_competitive_lighting(next);
                         apply_valorant_import(path_, settings_, next);
                         settings_ = std::move(next);

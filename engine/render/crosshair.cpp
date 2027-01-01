@@ -147,6 +147,9 @@ std::vector<CrosshairRect> crosshair_rects(const json& profile, const CrosshairI
         profile.contains("ads") ? profile.at("ads") : profile;
     const auto rgba = color(cfg.value("colorIndex", 0),
         cfg.value("color", cfg.value("customColor", "#ffffff")), 1);
+    const bool show_dot = cfg.value("centerDot", false);
+    const float dot_size = setting(cfg, "centerDotThickness", 2, 6);
+    const float dot_opacity = setting(cfg, "centerDotOpacity", 1, 1);
     for (const std::string name : {"inner", "outer"}) {
         const bool inner = name == "inner";
         if (!cfg.value(name + "Lines", true)) {
@@ -168,12 +171,17 @@ std::vector<CrosshairRect> crosshair_rects(const json& profile, const CrosshairI
             (cfg.value("overrideErrorOffset", false) ? 0 : input.spread_px));
         const float fade = inner && profile.value("fadeWithFiringError", true)
             ? std::clamp(input.fade, 0.f, 1.f) : 0;
+        // Valorant draws this zero-gap 2-pixel dot profile without visible arms.
+        if (inner && show_dot && dot_size == 2 && dot_opacity == 1 && offset == 0 &&
+            thickness == 2 && length == 2 && vertical == 2) {
+            continue;
+        }
         lines(parts, thickness, length, vertical, offset, stretch, fade, ink);
     }
-    if (cfg.value("centerDot", false)) {
+    if (show_dot) {
         auto ink = rgba;
-        ink[3] = setting(cfg, "centerDotOpacity", 1, 1);
-        dot(parts, setting(cfg, "centerDotThickness", 2, 6), stretch, ink);
+        ink[3] = dot_opacity;
+        dot(parts, dot_size, stretch, ink);
     }
     if (!cfg.value("outlines", true)) {
         return parts;

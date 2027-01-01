@@ -1,5 +1,6 @@
 #include "viewmodel/procedural.hpp"
 
+#include "av/core/json.hpp"
 #include "av/sim/drill_round.hpp"
 #include "av/sim/hitscan.hpp"
 
@@ -222,3 +223,320 @@ TEST_CASE("Vandal ADS shot records the kick cycle")
     CHECK(state.viewmodel_burst.cycle_seconds < 1.0);
     CHECK(weapon.camFollowPitch == doctest::Approx(0.5));
 }
+
+TEST_CASE("Zoomed stability profiles govern Stinger, Bulldog, Headhunter, Guardian and Outlaw ADS")
+{
+    const auto shoot_ads = [](std::string_view id, int shotsToFire) {
+        const auto& weapon = rules().weapon(id);
+        auto state = equip_weapon(weapon);
+        WeaponInput input;
+        PlayerState player;
+        ShotRandom random(9);
+        update_weapon_zoom(state, weapon, 1);
+        input.fire = true;
+        input.holdFire = true;
+        std::vector<WeaponShot> shots;
+        for (int tick = 0; tick < 256 && static_cast<int>(shots.size()) < shotsToFire; ++tick) {
+            if (tick > 0) {
+                update_weapon_zoom(state, weapon, 1);
+            }
+            input.fire = weapon.automaticPrimary || tick % 2 == 0;
+            if (const auto s = step_weapon(state, weapon, input, player, {}, random)) {
+                shots.push_back(*s);
+            }
+        }
+        return std::pair{state, shots};
+    };
+
+    // Stinger burst ADS uses BurstModeStability: first 0.35 deg, 0.5 cam follow.
+    const auto [stingerState, stingerShots] = shoot_ads("stinger", 4);
+    REQUIRE(stingerShots.size() == 4);
+    CHECK(stingerShots[0].firingDegrees == doctest::Approx(0.35));
+    CHECK(stingerShots[3].firingDegrees > stingerShots[0].firingDegrees);
+    CHECK(stingerState.shotRecoil.pitch * degrees > 1.0);
+    CHECK(stingerState.cameraRecoil.pitch / stingerState.shotRecoil.pitch == doctest::Approx(0.5));
+
+    // Bulldog burst ADS uses SecondaryModeStability: first 0.1 deg, 2nd shot 0.18 deg, 0.5 cam follow.
+    const auto [bulldogState, bulldogShots] = shoot_ads("bulldog", 3);
+    REQUIRE(bulldogShots.size() == 3);
+    CHECK(bulldogShots[0].firingDegrees == doctest::Approx(0.1));
+    CHECK(bulldogShots[1].firingDegrees == doctest::Approx(0.18).epsilon(0.05));
+    CHECK(bulldogShots[2].firingDegrees > bulldogShots[1].firingDegrees);
+    CHECK(bulldogState.cameraRecoil.pitch / bulldogState.shotRecoil.pitch == doctest::Approx(0.5));
+
+    // Headhunter ADS uses ZoomedStability: first 0.0 deg, 2nd shot ~1.1 deg, 1.0 deg pitch, 0.8 cam follow.
+    const auto [hhState, hhShots] = shoot_ads("headhunter", 2);
+    REQUIRE(hhShots.size() == 2);
+    CHECK(hhShots[0].firingDegrees == doctest::Approx(0.0));
+    CHECK(hhShots[1].firingDegrees > 0.9);
+    CHECK(hhState.shotRecoil.pitch * degrees == doctest::Approx(1.0).epsilon(0.05));
+    CHECK(hhState.cameraRecoil.pitch / hhState.shotRecoil.pitch == doctest::Approx(0.8));
+
+    // Guardian ADS uses 0.8 camera follow and Outlaw ADS uses 0.3 pitch / 0.5 yaw follow.
+    const auto [guardianState, guardianShots] = shoot_ads("guardian", 2);
+    REQUIRE(guardianShots.size() == 2);
+    CHECK(guardianState.cameraRecoil.pitch / guardianState.shotRecoil.pitch == doctest::Approx(0.8));
+    CHECK(guardianState.cameraRecoil.yaw / guardianState.shotRecoil.yaw == doctest::Approx(0.8));
+
+    // Outlaw ADS uses 0.3 pitch follow once pop finishes and recovery begins.
+    {
+        const auto& outlaw = rules().weapon("outlaw");
+        auto outlawState = equip_weapon(outlaw);
+        WeaponInput outlawIn;
+        PlayerState player;
+        ShotRandom rng(9);
+        update_weapon_zoom(outlawState, outlaw, 1);
+        outlawIn.fire = true;
+        REQUIRE(step_weapon(outlawState, outlaw, outlawIn, player, {}, rng));
+        outlawIn.fire = false;
+        for (int tick = 0; tick < 128 && outlawState.zoom.progress.target != 0.0; ++tick) {
+            update_weapon_zoom(outlawState, outlaw, 1);
+            (void)step_weapon(outlawState, outlaw, outlawIn, player, {}, rng);
+        }
+        REQUIRE(outlawState.shotRecoil.pitch > 0.0);
+        CHECK(outlawState.cameraRecoil.pitch / outlawState.shotRecoil.pitch == doctest::Approx(0.3));
+    }
+}
+
+TEST_CASE("All guns hip vs ADS first-bullet bloom and 13.09 recoil/air parity")
+{
+    const auto first_shot = [](std::string_view id, bool ads, bool crouched, bool airborne) {
+        const auto& weapon = rules().weapon(id);
+        auto state = equip_weapon(weapon);
+        PlayerState player;
+        player.grounded = !airborne;
+        player.crouchAmount = crouched ? 1.0 : 0.0;
+        WeaponInput input;
+        input.crouchHeld = crouched;
+        input.movable = airborne;
+        ShotRandom random(7);
+        for (int tick = 0; tick < 48; ++tick) {
+            update_weapon_zoom(state, weapon, ads ? 1 : 0);
+            (void)step_weapon(state, weapon, input, player, {}, random);
+        }
+        input.fire = true;
+        update_weapon_zoom(state, weapon, ads ? 1 : 0);
+        const auto shot = step_weapon(state, weapon, input, player, {}, random);
+        REQUIRE(shot.has_value());
+        return *shot;
+    };
+
+    struct BloomExpectation {
+        const char* id;
+        double hip;
+        double ads;
+        double crouchHip;
+        double crouchAds;
+    };
+    constexpr BloomExpectation expected[] = {
+        {"vandal", 0.25, 0.1575, 0.2125, 0.133875},
+        {"phantom", 0.20, 0.11, 0.17, 0.0935},
+        {"bulldog", 0.30, 0.10, 0.255, 0.075},
+        {"guardian", 0.10, 0.0, 0.085, 0.0},
+        {"warden", 0.15, 0.0425, 0.1275, 0.036125},
+        {"stinger", 0.65, 0.35, 0.5525, 0.2625},
+        {"spectre", 0.40, 0.25, 0.34, 0.2125},
+        {"ares", 1.0, 0.90, 0.60, 0.54},
+        {"odin", 0.80, 0.79, 0.48, 0.474},
+        {"marshal", 1.0, 0.0, 0.90, 0.0},
+        {"outlaw", 3.5, 0.0, 3.15, 0.0},
+        {"operator", 5.0, 0.0, 4.5, 0.0},
+        {"headhunter", 0.25, 0.0, 0.1875, 0.0},
+        {"tourdeforce", 5.0, 0.0, 4.5, 0.0},
+    };
+    for (const auto& e : expected) {
+        CAPTURE(e.id);
+        CHECK(first_shot(e.id, false, false, false).firingDegrees == doctest::Approx(e.hip).epsilon(1e-4));
+        CHECK(first_shot(e.id, true, false, false).firingDegrees == doctest::Approx(e.ads).epsilon(1e-4));
+        CHECK(first_shot(e.id, false, true, false).firingDegrees == doctest::Approx(e.crouchHip).epsilon(1e-4));
+        CHECK(first_shot(e.id, true, true, false).firingDegrees == doctest::Approx(e.crouchAds).epsilon(1e-4));
+    }
+
+    // VALORANT 13.09 rifles inherit JumpMovementErrorCurve_Gun (10 deg) because ExternalCurve is not cleared.
+    CHECK(first_shot("phantom", false, false, true).spreadDegrees == doctest::Approx(10.2).epsilon(1e-3));
+    CHECK(first_shot("bulldog", false, false, true).spreadDegrees == doctest::Approx(10.3).epsilon(1e-3));
+    CHECK(first_shot("guardian", false, false, true).spreadDegrees == doctest::Approx(10.1).epsilon(1e-3));
+
+    // VALORANT 13.09 BattleRifle (warden) Curve_BR_PitchRecoil and ZoomTransitionSettings.
+    const auto wardenRows = spray("warden", false);
+    REQUIRE(wardenRows.size() >= 4);
+    CHECK(wardenRows[1].recoilPitch == doctest::Approx(0.45).epsilon(1e-3));
+    CHECK(wardenRows[2].recoilPitch == doctest::Approx(0.9).epsilon(1e-3));
+    CHECK(wardenRows[3].recoilPitch == doctest::Approx(1.8).epsilon(1e-3));
+    CHECK(rules().weapon("warden").zoomInSeconds == doctest::Approx(0.1));
+    CHECK(rules().weapon("warden").zoomOutSeconds == doctest::Approx(0.0));
+    CHECK(rules().weapon("tourdeforce").zoomInSeconds == doctest::Approx(0.1));
+
+    // VALORANT 13.09 BasePistol BurstStability GunRecoveryTimeInSeconds = 0.1s.
+    const auto& classic = rules().weapon("classic");
+    auto classicState = equip_weapon(classic);
+    PlayerState player;
+    WeaponInput burstInput;
+    burstInput.alternate = true;
+    ShotRandom random(3);
+    const auto burstShot = step_weapon(classicState, classic, burstInput, player, {}, random);
+    REQUIRE(burstShot.has_value());
+    CHECK(classicState.burst.recovery == doctest::Approx(0.1).epsilon(1e-4));
+}
+
+
+namespace {
+
+std::vector<std::int64_t> cadence_shots(const std::string& id, bool ads,
+                                        bool experiment, bool replay = false,
+                                        bool holdFire = true, bool tap = false)
+{
+    const auto& weapon = rules().weapon(id);
+    auto state = equip_weapon(weapon);
+    ShotRandom random(123);
+    PlayerState player;
+    WeaponInput input;
+    input.limitedAmmo = false;
+    input.holdFire = holdFire;
+    input.openVaimReplay = replay;
+    input.nominalCadenceExperiment = experiment;
+    std::vector<std::int64_t> shots;
+    for (int i = 0; i < 256; ++i) {
+        update_weapon_zoom(state, weapon, ads ? 1 : 0);
+        (void)step_weapon(state, weapon, input, player, {}, random);
+    }
+    for (int i = 0; i < 20000 && shots.size() < 256; ++i) {
+        input.fire = !tap || i % 32 == 0;
+        update_weapon_zoom(state, weapon, ads ? 1 : 0);
+        if (step_weapon(state, weapon, input, player, {}, random)) {
+            shots.push_back(state.tick);
+        }
+    }
+    return shots;
+}
+
+} // namespace
+
+TEST_CASE("Experimental nominal automatic cadence has bounded phase error, legacy is unchanged")
+{
+    for (const std::string id : {"vandal", "phantom", "warden", "spectre", "stinger",
+                                "ares", "odin", "frenzy", "judge", "bulldog"}) {
+        CAPTURE(id);
+        for (const bool ads : {false, true}) {
+            // Bulldog/Stinger ADS is burst, not part of nominal primary experiment.
+            if (ads && (id == "bulldog" || id == "stinger" || id == "judge" || id == "frenzy")) continue;
+            CAPTURE(ads);
+            const auto& weapon = rules().weapon(id);
+            if (ads && weapon.zoomFireRate <= 0) continue;
+            const double period = tick_rate / (ads ? weapon.zoomFireRate : weapon.fireRate);
+            const auto legacy = cadence_shots(id, ads, false);
+            const auto experimental = cadence_shots(id, ads, true);
+            REQUIRE(legacy.size() == 256);
+            REQUIRE(experimental.size() == 256);
+            for (std::size_t i = 1; i < legacy.size(); ++i) {
+                CHECK(legacy[i] - legacy[i - 1] == std::llround(period));
+                const double elapsed = static_cast<double>(experimental[i] - experimental.front());
+                const double ideal = static_cast<double>(i) * period;
+                CHECK(elapsed >= ideal - NominalFireCadence::tolerance);
+                CHECK(elapsed < ideal + 1 + NominalFireCadence::tolerance);
+            }
+        }
+    }
+}
+
+TEST_CASE("Nominal cadence experiment leaves replay and nonautomatic timing unchanged")
+{
+    for (const std::string id : {"vandal", "phantom"}) {
+        CHECK(cadence_shots(id, false, true, true) == cadence_shots(id, false, false, true));
+        CHECK(cadence_shots(id, true, true, true) == cadence_shots(id, true, false, true));
+    }
+    for (const std::string id : {"bulldog", "stinger"}) {
+        CHECK(cadence_shots(id, true, true) == cadence_shots(id, true, false));
+    }
+    for (const std::string id : {"classic", "sheriff", "guardian", "operator"}) {
+        CHECK(cadence_shots(id, false, true, false, false, true) ==
+              cadence_shots(id, false, false, false, false, true));
+    }
+    CHECK(cadence_shots("vandal", false, true, false, false, true) ==
+          cadence_shots("vandal", false, false, false, false, true));
+}
+
+TEST_CASE("Nominal cadence resets on release, reload, block, and a new weapon")
+{
+    const auto& weapon = rules().weapon("vandal");
+    auto state = equip_weapon(weapon);
+    ShotRandom random(123);
+    PlayerState player;
+    WeaponInput input;
+    input.nominalCadenceExperiment = true;
+    input.limitedAmmo = true;
+    input.fire = true;
+    const auto step = [&] { return step_weapon(state, weapon, input, player, {}, random); };
+    const auto fire_next = [&] {
+        for (int i = 0; i < 2048; ++i) {
+            if (step()) return true;
+        }
+        return false;
+    };
+    REQUIRE(fire_next());
+    REQUIRE(fire_next());
+    REQUIRE(state.nominalCadence.lag.has_value());
+
+    input.fire = false;
+    for (int i = 0; i < 64; ++i) CHECK_FALSE(step());
+    CHECK_FALSE(state.nominalCadence.lag.has_value());
+    input.fire = true;
+    REQUIRE(step());
+    REQUIRE(state.nominalCadence.lag.has_value());
+    CHECK(*state.nominalCadence.lag == 0);
+
+    input.blocked = true;
+    for (int i = 0; i < 64; ++i) CHECK_FALSE(step());
+    CHECK_FALSE(state.nominalCadence.lag.has_value());
+    input.blocked = false;
+    REQUIRE(step());
+    REQUIRE(state.nominalCadence.lag.has_value());
+    CHECK(*state.nominalCadence.lag == 0);
+
+    input.fire = false;
+    input.reload = true;
+    CHECK_FALSE(step());
+    CHECK_FALSE(state.nominalCadence.lag.has_value());
+    input.reload = false;
+    input.fire = true;
+    REQUIRE(fire_next());
+    REQUIRE(state.nominalCadence.lag.has_value());
+    CHECK(*state.nominalCadence.lag == 0);
+
+    auto fresh = equip_weapon(rules().weapon("phantom"));
+    CHECK_FALSE(fresh.nominalCadence.lag.has_value());
+    CHECK(fresh.nominalCadence.period == 0);
+}
+
+
+TEST_CASE("Nominal cadence phase helper is deterministic and cannot bank missed shots")
+{
+    for (const double rate : {9.75, 11., 7., 13.333, 16.}) {
+        NominalFireCadence cadence;
+        cadence.configure(128.0 / rate);
+        std::int64_t last = -1000, first = -1;
+        int fired = 0;
+        for (std::int64_t tick = 0; tick < 100000 && fired < 512; ++tick) {
+            if (!cadence.ready(tick, last)) continue;
+            cadence.commit(tick, last);
+            last = tick;
+            if (first < 0) first = tick;
+            const auto phaseError = double(tick - first) - fired * 128.0 / rate;
+            CHECK(phaseError >= -1e-6);
+            CHECK(phaseError < 1.000001);
+            ++fired;
+        }
+        CHECK(fired == 512);
+        cadence.reset();
+        cadence.configure(128.0 / rate);
+        const auto afterIdle = last + 1000;
+        CHECK(cadence.ready(afterIdle, last));
+        cadence.commit(afterIdle, last);
+        REQUIRE(cadence.lag.has_value());
+        CHECK(*cadence.lag == 0);
+        CHECK_FALSE(cadence.ready(afterIdle + 1, afterIdle));
+        cadence.configure(128.0 / (rate * .9));
+        CHECK_FALSE(cadence.lag.has_value());
+    }
+}
+

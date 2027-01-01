@@ -253,6 +253,7 @@ ViewAngles camera_recoil(const SprayState& state, const FireModel& model, bool a
             * std::max(std::min(std::abs(y), model.yawMaxPop), model.yawMinPop)
             * sample_weapon_curve(model.yawPop, t);
     }
+    ads = ads && state.adsCameraFollow;
     const double yawFollow = ads && model.adsYawFollow ? *model.adsYawFollow : model.yawFollow;
     const double pitchFollow = ads && model.adsPitchFollow ? *model.adsPitchFollow : model.pitchFollow;
     return {recoil.yaw * yawFollow + yaw * radians,

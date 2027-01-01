@@ -1,17 +1,77 @@
 use std::fs::{self, File};
 use std::io::{BufReader, BufWriter, Read, Seek, SeekFrom, Write};
 use std::path::Path;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 static TMP_COUNTER: AtomicU64 = AtomicU64::new(0);
+static LEGACY_OUTPUT: AtomicBool = AtomicBool::new(false);
 
+#[cfg(windows)]
+struct SpaceCheckedFile {
+    file: File,
+    directory: Vec<u16>,
+    cursor: u64,
+    length: u64,
+}
+
+#[cfg(windows)]
+impl Write for SpaceCheckedFile {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        #[link(name = "kernel32")]
+        extern "system" {
+            fn GetDiskFreeSpaceExW(
+                directory: *const u16,
+                available: *mut u64,
+                total: *mut u64,
+                total_free: *mut u64,
+            ) -> i32;
+        }
+        let growth = (self.cursor + bytes.len() as u64).saturating_sub(self.length);
+        let mut available = 0;
+        // The compressed size is known only when the encoded block reaches the writer.
+        if growth > 0
+            && unsafe {
+                GetDiskFreeSpaceExW(
+                    self.directory.as_ptr(),
+                    &mut available,
+                    std::ptr::null_mut(),
+                    std::ptr::null_mut(),
+                )
+            } != 0
+            && available < growth
+        {
+            return Err(std::io::Error::other(format!(
+                "AIMVAL_DISK_SPACE {growth} {available}"
+            )));
+        }
+        let written = self.file.write(bytes)?;
+        self.cursor += written as u64;
+        self.length = self.length.max(self.cursor);
+        Ok(written)
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        self.file.flush()
+    }
+}
+
+#[cfg(windows)]
+impl Seek for SpaceCheckedFile {
+    fn seek(&mut self, position: SeekFrom) -> std::io::Result<u64> {
+        self.cursor = self.file.seek(position)?;
+        Ok(self.cursor)
+    }
+}
+
+use crate::blocks::{self, BlockReader, BlockWriter};
 use thiserror::Error;
 use xxhash_rust::xxh3::Xxh3;
 
 pub const PACK_MAGIC: [u8; 8] = *b"AIMVALPK";
-pub const PACK_VERSION: u32 = 1;
+pub const PACK_VERSION: u32 = 2;
 pub const HEADER_SIZE: usize = 8 + 4 + 8 + 8 + 8; // 36 bytes
+const V2_HEADER_SIZE: usize = HEADER_SIZE + 8;
 
 #[derive(Debug, Error)]
 pub enum PackError {
@@ -202,9 +262,21 @@ pub struct Pack {
 }
 
 struct Header {
+    version: u32,
     source_key: u64,
     size: u64,
     checksum: u64,
+    decoded_size: u64,
+}
+
+impl Header {
+    fn length(&self) -> u64 {
+        (if self.version == 1 {
+            HEADER_SIZE
+        } else {
+            V2_HEADER_SIZE
+        }) as u64
+    }
 }
 
 fn read_exact_checked<R: Read>(r: &mut R, buf: &mut [u8]) -> Result<(), PackError> {
@@ -224,7 +296,7 @@ fn read_header<R: Read>(r: &mut R, file_len: u64) -> Result<Header, PackError> {
     let mut u32_buf = [0u8; 4];
     read_exact_checked(r, &mut u32_buf)?;
     let version = u32::from_le_bytes(u32_buf);
-    if version != PACK_VERSION {
+    if !matches!(version, 1 | PACK_VERSION) {
         return Err(PackError::UnsupportedVersion);
     }
     let mut u64_buf = [0u8; 8];
@@ -235,19 +307,28 @@ fn read_header<R: Read>(r: &mut R, file_len: u64) -> Result<Header, PackError> {
     read_exact_checked(r, &mut u64_buf)?;
     let checksum = u64::from_le_bytes(u64_buf);
 
-    if size != file_len - HEADER_SIZE as u64 {
-        return Err(PackError::PayloadLengthMismatch);
-    }
-    Ok(Header {
+    let mut header = Header {
+        version,
         source_key,
         size,
         checksum,
-    })
+        decoded_size: size,
+    };
+    if file_len.checked_sub(header.length()) != Some(size) {
+        return Err(PackError::PayloadLengthMismatch);
+    }
+    if version >= 2 {
+        read_exact_checked(r, &mut u64_buf)?;
+        header.decoded_size = u64::from_le_bytes(u64_buf);
+        if !blocks::valid_lengths(header.decoded_size, size) {
+            return Err(PackError::PayloadLengthMismatch);
+        }
+    }
+    Ok(header)
 }
 
 fn verify_checksum<R: Read>(r: &mut R, header: &Header) -> Result<(), PackError> {
-    let mut hasher = Xxh3::new();
-    hasher.update(&header.source_key.to_le_bytes());
+    let mut hasher = pack_hasher(header.version, header.source_key);
     let mut remaining = header.size;
     let mut buf = [0u8; 128 * 1024];
     while remaining > 0 {
@@ -256,10 +337,35 @@ fn verify_checksum<R: Read>(r: &mut R, header: &Header) -> Result<(), PackError>
         hasher.update(&buf[..to_read]);
         remaining -= to_read as u64;
     }
+    if header.version >= 2 {
+        hasher.update(&header.decoded_size.to_le_bytes());
+    }
     if hasher.digest() != header.checksum {
         return Err(PackError::ChecksumMismatch);
     }
     Ok(())
+}
+
+fn pack_hasher(version: u32, source_key: u64) -> Xxh3 {
+    let mut hasher = Xxh3::new();
+    if version >= 2 {
+        hasher.update(&version.to_le_bytes());
+    }
+    hasher.update(&source_key.to_le_bytes());
+    hasher
+}
+
+struct HashReader<R> {
+    inner: R,
+    hasher: Xxh3,
+}
+
+impl<R: Read> Read for HashReader<R> {
+    fn read(&mut self, bytes: &mut [u8]) -> std::io::Result<usize> {
+        let count = self.inner.read(bytes)?;
+        self.hasher.update(&bytes[..count]);
+        Ok(count)
+    }
 }
 
 struct Reader<R: Read> {
@@ -268,6 +374,16 @@ struct Reader<R: Read> {
 }
 
 impl<R: Read> Reader<R> {
+    // Minimum wire sizes, with strings and child arrays empty, in both pack versions.
+    const MESH_SIZE: usize = 8 + 8;
+    const PRIMITIVE_SIZE: usize = 8 + 8 + 4 + 4;
+    const NODE_SIZE: usize = 8 + 4 + 4 + 2 * 16 * 4 + 8;
+    const MATERIAL_SIZE: usize = 8 + 12 * 4 + 2 + 5 * 11 * 4 + 8;
+    const TEXTURE_SIZE: usize = 1 + 1 + 8;
+    const MIP_SIZE: usize = 4 + 4 + 8;
+    const BLOB_SIZE: usize = 8 + 8;
+    const IMAGE_SIZE: usize = 8 + Self::TEXTURE_SIZE;
+
     fn new(inner: R, remaining: u64) -> Self {
         Self { inner, remaining }
     }
@@ -343,29 +459,30 @@ impl<R: Read> Reader<R> {
         String::from_utf8(bytes).map_err(|_| PackError::InvalidUtf8)
     }
 
-    fn read_vec_u32(&mut self) -> Result<Vec<u32>, PackError> {
-        let count = self.read_count(4)?;
-        let mut out = Vec::with_capacity(count);
-        for _ in 0..count {
-            out.push(self.read_u32()?);
+    /// # Safety
+    /// `T` must be plain numbers without padding, laid out like the file.
+    unsafe fn read_plain<T: Copy>(&mut self) -> Result<Vec<T>, PackError> {
+        const { assert!(cfg!(target_endian = "little")) };
+        let size = std::mem::size_of::<T>();
+        let count = self.read_count(size)?;
+        let mut out = Vec::<T>::with_capacity(count);
+        unsafe {
+            std::ptr::write_bytes(out.as_mut_ptr(), 0, count);
+            let bytes = std::slice::from_raw_parts_mut(out.as_mut_ptr().cast::<u8>(), count * size);
+            self.read_bytes(bytes)?;
+            out.set_len(count);
         }
         Ok(out)
     }
 
+    fn read_vec_u32(&mut self) -> Result<Vec<u32>, PackError> {
+        unsafe { self.read_plain() }
+    }
+
     fn read_vec_vertices(&mut self) -> Result<Vec<Vertex>, PackError> {
-        let count = self.read_count(std::mem::size_of::<Vertex>())?;
-        let mut out = Vec::with_capacity(count);
-        for _ in 0..count {
-            out.push(Vertex {
-                position: self.read_f32_array()?,
-                normal: self.read_f32_array()?,
-                tangent: self.read_f32_array()?,
-                uv0: self.read_f32_array()?,
-                uv1: self.read_f32_array()?,
-                color: self.read_f32_array()?,
-            });
-        }
-        Ok(out)
+        // 18 floats, so there is no padding.
+        const { assert!(std::mem::size_of::<Vertex>() == 18 * 4) };
+        unsafe { self.read_plain() }
     }
 
     fn read_texture_slot(&mut self) -> Result<TextureSlot, PackError> {
@@ -383,17 +500,20 @@ impl<R: Read> Reader<R> {
     }
 
     fn read_texture_mip(&mut self) -> Result<TextureMip, PackError> {
+        let width = self.read_u32()?;
+        let height = self.read_u32()?;
+        let bytes = self.read_vec_u8()?;
         Ok(TextureMip {
-            width: self.read_u32()?,
-            height: self.read_u32()?,
-            bytes: self.read_vec_u8()?,
+            width,
+            height,
+            bytes,
         })
     }
 
     fn read_texture(&mut self) -> Result<Texture, PackError> {
         let format = TextureFormat::from_u8(self.read_u8()?)?;
         let srgb = self.read_bool()?;
-        let count = self.read_count(8)?;
+        let count = self.read_count(Self::MIP_SIZE)?;
         let mut mips = Vec::with_capacity(count);
         for _ in 0..count {
             mips.push(self.read_texture_mip()?);
@@ -412,7 +532,7 @@ impl<R: Read> Reader<R> {
 
     fn read_mesh(&mut self) -> Result<Mesh, PackError> {
         let name = self.read_string()?;
-        let count = self.read_count(8)?;
+        let count = self.read_count(Self::PRIMITIVE_SIZE)?;
         let mut primitives = Vec::with_capacity(count);
         for _ in 0..count {
             primitives.push(self.read_primitive()?);
@@ -453,25 +573,25 @@ impl<R: Read> Reader<R> {
     }
 
     fn read_scene(&mut self) -> Result<Scene, PackError> {
-        let mesh_count = self.read_count(8)?;
+        let mesh_count = self.read_count(Self::MESH_SIZE)?;
         let mut meshes = Vec::with_capacity(mesh_count);
         for _ in 0..mesh_count {
             meshes.push(self.read_mesh()?);
         }
 
-        let node_count = self.read_count(8)?;
+        let node_count = self.read_count(Self::NODE_SIZE)?;
         let mut nodes = Vec::with_capacity(node_count);
         for _ in 0..node_count {
             nodes.push(self.read_node()?);
         }
 
-        let material_count = self.read_count(8)?;
+        let material_count = self.read_count(Self::MATERIAL_SIZE)?;
         let mut materials = Vec::with_capacity(material_count);
         for _ in 0..material_count {
             materials.push(self.read_material()?);
         }
 
-        let texture_count = self.read_count(8)?;
+        let texture_count = self.read_count(Self::TEXTURE_SIZE)?;
         let mut textures = Vec::with_capacity(texture_count);
         for _ in 0..texture_count {
             textures.push(self.read_texture()?);
@@ -504,13 +624,13 @@ impl<R: Read> Reader<R> {
     fn read_pack(&mut self, source_key: u64) -> Result<Pack, PackError> {
         let scene = self.read_scene()?;
 
-        let blob_count = self.read_count(8)?;
+        let blob_count = self.read_count(Self::BLOB_SIZE)?;
         let mut blobs = Vec::with_capacity(blob_count);
         for _ in 0..blob_count {
             blobs.push(self.read_blob()?);
         }
 
-        let image_count = self.read_count(8)?;
+        let image_count = self.read_count(Self::IMAGE_SIZE)?;
         let mut images = Vec::with_capacity(image_count);
         for _ in 0..image_count {
             images.push(self.read_image()?);
@@ -531,26 +651,21 @@ impl<R: Read> Reader<R> {
 
 struct Writer<W: Write> {
     inner: W,
-    hasher: Xxh3,
-    size: u64,
+    hasher: Option<Xxh3>,
 }
 
 impl<W: Write> Writer<W> {
-    fn new(inner: W, source_key: u64) -> Self {
-        let mut hasher = Xxh3::new();
-        hasher.update(&source_key.to_le_bytes());
+    fn new(inner: W) -> Self {
         Self {
             inner,
-            hasher,
-            size: 0,
+            hasher: None,
         }
     }
 
     fn write_bytes(&mut self, data: &[u8]) -> Result<(), PackError> {
-        if !data.is_empty() {
-            self.inner.write_all(data).map_err(PackError::WriteFailed)?;
-            self.hasher.update(data);
-            self.size += data.len() as u64;
+        self.inner.write_all(data).map_err(PackError::WriteFailed)?;
+        if let Some(hasher) = &mut self.hasher {
+            hasher.update(data);
         }
         Ok(())
     }
@@ -723,7 +838,7 @@ impl<W: Write> Writer<W> {
 
 fn write_header<W: Write>(w: &mut W, header: &Header) -> Result<(), PackError> {
     w.write_all(&PACK_MAGIC).map_err(PackError::WriteFailed)?;
-    w.write_all(&PACK_VERSION.to_le_bytes())
+    w.write_all(&header.version.to_le_bytes())
         .map_err(PackError::WriteFailed)?;
     w.write_all(&header.source_key.to_le_bytes())
         .map_err(PackError::WriteFailed)?;
@@ -731,6 +846,10 @@ fn write_header<W: Write>(w: &mut W, header: &Header) -> Result<(), PackError> {
         .map_err(PackError::WriteFailed)?;
     w.write_all(&header.checksum.to_le_bytes())
         .map_err(PackError::WriteFailed)?;
+    if header.version >= 2 {
+        w.write_all(&header.decoded_size.to_le_bytes())
+            .map_err(PackError::WriteFailed)?;
+    }
     Ok(())
 }
 
@@ -742,15 +861,69 @@ pub fn read_pack(path: &Path) -> Result<Pack, PackError> {
         .len();
     let mut reader = BufReader::new(file);
     let header = read_header(&mut reader, file_len)?;
-    verify_checksum(&mut reader, &header)?;
+    let decoded = if header.version >= 2 {
+        std::thread::scope(|scope| {
+            let hasher = pack_hasher(header.version, header.source_key);
+            let mut blocks =
+                BlockReader::new(&mut reader, header.decoded_size, header.size, hasher, scope)
+                    .map_err(|_| PackError::TruncatedOrUnreadable)?;
+            let mut archive = Reader::new(&mut blocks, header.decoded_size);
+            let pack = archive.read_pack(header.source_key)?;
+            let checksum = blocks
+                .finish()
+                .map_err(|_| PackError::TruncatedOrUnreadable)?;
+            if checksum != header.checksum {
+                return Err(PackError::ChecksumMismatch);
+            }
+            Ok(pack)
+        })
+    } else {
+        read_legacy_pack(&mut reader, &header)
+    };
+    if decoded.is_err() {
+        // Keep checksum errors ahead of parser errors for malformed files.
+        reader
+            .seek(SeekFrom::Start(header.length()))
+            .map_err(|_| PackError::TruncatedOrUnreadable)?;
+        verify_checksum(&mut reader, &header)?;
+    }
+    decoded
+}
+
+fn read_legacy_pack(reader: &mut BufReader<File>, header: &Header) -> Result<Pack, PackError> {
+    // Reset header read-ahead so hashing sees each payload byte once.
     reader
-        .seek(SeekFrom::Start(HEADER_SIZE as u64))
+        .seek(SeekFrom::Start(header.length()))
         .map_err(|_| PackError::TruncatedOrUnreadable)?;
-    let mut archive = Reader::new(reader, header.size);
-    archive.read_pack(header.source_key)
+    let input = HashReader {
+        inner: reader.get_mut().take(header.size),
+        hasher: pack_hasher(header.version, header.source_key),
+    };
+    let mut archive = Reader::new(BufReader::with_capacity(128 * 1024, input), header.size);
+    let pack = archive.read_pack(header.source_key)?;
+    if archive.inner.get_ref().hasher.digest() != header.checksum {
+        return Err(PackError::ChecksumMismatch);
+    }
+    Ok(pack)
 }
 
 pub fn pack_is_current(path: &Path, source_key: u64) -> bool {
+    pack_is_current_as(path, source_key, write_version())
+}
+
+pub(crate) fn use_legacy_output() {
+    LEGACY_OUTPUT.store(true, Ordering::Relaxed);
+}
+
+fn write_version() -> u32 {
+    if LEGACY_OUTPUT.load(Ordering::Relaxed) {
+        1
+    } else {
+        PACK_VERSION
+    }
+}
+
+fn pack_is_current_as(path: &Path, source_key: u64, version: u32) -> bool {
     let Ok(file) = File::open(path) else {
         return false;
     };
@@ -761,10 +934,16 @@ pub fn pack_is_current(path: &Path, source_key: u64) -> bool {
     let Ok(header) = read_header(&mut reader, meta.len()) else {
         return false;
     };
-    header.source_key == source_key && verify_checksum(&mut reader, &header).is_ok()
+    header.version == version
+        && header.source_key == source_key
+        && verify_checksum(&mut reader, &header).is_ok()
 }
 
 pub fn write_pack(path: &Path, pack: &Pack) -> Result<(), PackError> {
+    write_pack_as(path, pack, write_version())
+}
+
+fn write_pack_as(path: &Path, pack: &Pack, version: u32) -> Result<(), PackError> {
     if let Some(parent) = path.parent() {
         if !parent.as_os_str().is_empty() {
             fs::create_dir_all(parent).map_err(PackError::WriteFailed)?;
@@ -779,9 +958,7 @@ pub fn write_pack(path: &Path, pack: &Pack) -> Result<(), PackError> {
     let seq = TMP_COUNTER.fetch_add(1, Ordering::Relaxed);
     let tmp_name = format!(
         "{}.tmp-{}-{}-{}",
-        path.file_name()
-            .and_then(|n| n.to_str())
-            .unwrap_or("pack"),
+        path.file_name().and_then(|n| n.to_str()).unwrap_or("pack"),
         nanos,
         pid,
         seq
@@ -790,32 +967,54 @@ pub fn write_pack(path: &Path, pack: &Pack) -> Result<(), PackError> {
 
     let result = (|| -> Result<(), PackError> {
         let file = File::create(&tmp_path).map_err(PackError::WriteFailed)?;
-        let mut writer = BufWriter::new(file);
-        write_header(
-            &mut writer,
-            &Header {
-                source_key: 0,
-                size: 0,
-                checksum: 0,
-            },
-        )?;
-        let mut archive = Writer::new(&mut writer, pack.source_key);
-        archive.write_pack(pack)?;
-        let payload_size = archive.size;
-        let checksum = archive.hasher.digest();
-
-        writer.flush().map_err(PackError::WriteFailed)?;
+        #[cfg(windows)]
+        let file = {
+            use std::os::windows::ffi::OsStrExt;
+            let parent = tmp_path
+                .parent()
+                .filter(|path| !path.as_os_str().is_empty());
+            let directory = parent
+                .unwrap_or(Path::new("."))
+                .as_os_str()
+                .encode_wide()
+                .chain(std::iter::once(0))
+                .collect();
+            SpaceCheckedFile {
+                file,
+                directory,
+                cursor: 0,
+                length: 0,
+            }
+        };
+        let mut writer = BufWriter::with_capacity(1024 * 1024, file);
+        let mut header = Header {
+            version,
+            source_key: pack.source_key,
+            size: 0,
+            checksum: 0,
+            decoded_size: 0,
+        };
+        write_header(&mut writer, &header)?;
+        let hasher = pack_hasher(version, pack.source_key);
+        if version == 1 {
+            let mut archive = Writer {
+                inner: &mut writer,
+                hasher: Some(hasher),
+            };
+            archive.write_pack(pack)?;
+            header.checksum = archive.hasher.unwrap().digest();
+        } else {
+            (header.decoded_size, header.checksum) = std::thread::scope(|scope| {
+                let mut blocks = BlockWriter::new(&mut writer, hasher, scope);
+                Writer::new(&mut blocks).write_pack(pack)?;
+                blocks.finish().map_err(PackError::WriteFailed)
+            })?;
+        }
+        header.size = writer.stream_position().map_err(PackError::WriteFailed)? - header.length();
         writer
             .seek(SeekFrom::Start(0))
             .map_err(PackError::WriteFailed)?;
-        write_header(
-            &mut writer,
-            &Header {
-                source_key: pack.source_key,
-                size: payload_size,
-                checksum,
-            },
-        )?;
+        write_header(&mut writer, &header)?;
         writer.flush().map_err(PackError::WriteFailed)?;
         drop(writer);
         fs::rename(&tmp_path, path).map_err(PackError::WriteFailed)?;
@@ -916,6 +1115,38 @@ mod tests {
     }
 
     #[test]
+    fn rgba8_payload_compresses_and_decodes_byte_for_byte() {
+        let shipped_version = include_str!("../../../data/pack-version.txt");
+        assert_eq!(shipped_version.trim().parse::<u32>().unwrap(), PACK_VERSION);
+        const SIDE: u32 = 2048;
+        let mut state = 191_u32;
+        let bytes: Vec<u8> = (0..SIDE * SIDE * 4)
+            .map(|index| {
+                if index < SIDE * SIDE {
+                    return ((index / (SIDE * 4)) % 32) as u8;
+                }
+                state ^= state << 13;
+                state ^= state >> 17;
+                state ^= state << 5;
+                state as u8
+            })
+            .collect();
+        let dir = std::env::temp_dir().join(format!("av_pack_rgba8_test_{}", std::process::id()));
+        let path = dir.join("atlas.pack");
+        let mut pack = sample_pack();
+        pack.images[0].texture.mips[0] = TextureMip {
+            width: SIDE,
+            height: SIDE,
+            bytes,
+        };
+        write_pack(&path, &pack).unwrap();
+        assert!(fs::metadata(&path).unwrap().len() < u64::from(SIDE * SIDE * 4 - 1_000_000));
+        assert!(pack_is_current(&path, pack.source_key));
+        assert_eq!(read_pack(&path).unwrap(), pack);
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
     fn round_trip_and_error_cases() {
         let dir = std::env::temp_dir().join(format!("av_pack_test_{}", std::process::id()));
         fs::create_dir_all(&dir).unwrap();
@@ -955,6 +1186,52 @@ mod tests {
     }
 
     #[test]
+    fn rejects_impossible_mesh_counts_in_both_pack_versions() {
+        let dir = std::env::temp_dir().join(format!("av_pack_count_test_{}", std::process::id()));
+        let path = dir.join("asset.pack");
+        let pack = sample_pack();
+        // One mesh is declared, but only its empty name fits in the body.
+        let payload = [1u64.to_le_bytes(), 0u64.to_le_bytes()].concat();
+        for version in [1, PACK_VERSION] {
+            write_pack_as(&path, &pack, version).unwrap();
+            assert_eq!(read_pack(&path).unwrap(), pack);
+
+            let mut hasher = pack_hasher(version, pack.source_key);
+            let mut stored = Vec::new();
+            let (decoded_size, checksum) = if version == 1 {
+                hasher.update(&payload);
+                stored.extend_from_slice(&payload);
+                (payload.len() as u64, hasher.digest())
+            } else {
+                std::thread::scope(|scope| {
+                    let mut blocks = BlockWriter::new(&mut stored, hasher, scope);
+                    blocks.write_all(&payload).unwrap();
+                    blocks.finish().unwrap()
+                })
+            };
+            let mut file = Vec::new();
+            write_header(
+                &mut file,
+                &Header {
+                    version,
+                    source_key: pack.source_key,
+                    size: stored.len() as u64,
+                    checksum,
+                    decoded_size,
+                },
+            )
+            .unwrap();
+            file.extend_from_slice(&stored);
+            fs::write(&path, file).unwrap();
+            assert!(matches!(
+                read_pack(&path),
+                Err(PackError::InvalidContainerLength)
+            ));
+        }
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
     fn pack_is_current_checks_key_and_integrity() {
         let dir = std::env::temp_dir().join(format!("av_pack_current_test_{}", std::process::id()));
         fs::create_dir_all(&dir).unwrap();
@@ -966,6 +1243,13 @@ mod tests {
         assert!(pack_is_current(&path, pack.source_key));
         assert!(!pack_is_current(&path, pack.source_key ^ 1));
 
+        let legacy = sample_pack();
+        write_pack_as(&path, &legacy, 1).unwrap();
+        assert_eq!(read_pack(&path).unwrap(), legacy);
+        assert!(pack_is_current_as(&path, legacy.source_key, 1));
+        assert!(!pack_is_current(&path, legacy.source_key));
+
+        write_pack(&path, &pack).unwrap();
         // Corrupt checksum
         let mut bytes = fs::read(&path).unwrap();
         let last = bytes.len() - 1;

@@ -7,7 +7,7 @@
 
 namespace av::assets {
 
-inline constexpr std::uint32_t pack_version = 1;
+inline constexpr std::uint32_t pack_version = 2;
 
 struct SourceFile {
     std::string name;
@@ -34,6 +34,14 @@ struct Pack {
 
 [[nodiscard]] std::vector<std::byte> read_asset_bytes(const std::filesystem::path& path);
 [[nodiscard]] std::uint64_t hash_sources(std::span<const SourceFile> files);
+
+// The minimap of a map pack. The picture is empty when the pack has no RGBA8 minimap.
+struct MapMinimap {
+    std::string map;
+    TextureMip picture;
+    std::string layout; // <map>.minimap.json
+};
+[[nodiscard]] MapMinimap map_minimap(const Pack& pack, std::string map);
 
 // Existing packs are replaced only after the full new pack has been written.
 void write_pack(const std::filesystem::path& path, const Pack& pack);

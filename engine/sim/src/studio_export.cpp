@@ -6,6 +6,7 @@
 #include <cmath>
 #include <cstdint>
 #include <ctime>
+#include <deque>
 #include <map>
 #include <set>
 #include <vector>
@@ -1494,12 +1495,28 @@ StudioDrill import_drill_impl(const DrillFile& file)
     // its spots, so recompiling keeps that dispatcher instead of merging every
     // actor into one shared queue. A shared "One at a time" queue is imported
     // one bot per route, with the round order and gap from the dispatcher.
-    const json* shared = nullptr;
+    std::optional<json> shared;
     const auto has_spawners = !file.doc.spawners.empty();
     if (file.doc.extras.contains("dispatchers") && file.doc.extras["dispatchers"].is_array()) {
-        for (const auto& dispatcher : file.doc.extras["dispatchers"]) {
+        const auto& dispatchers = file.doc.extras["dispatchers"];
+        std::deque<std::pair<json, bool>> pending;
+        for (const auto& dispatcher : dispatchers) pending.emplace_back(dispatcher, false);
+        while (!pending.empty()) {
+            auto [dispatcher, plain_route] = std::move(pending.front());
+            pending.pop_front();
             if (!dispatcher.contains("routes") || !dispatcher["routes"].is_array()) {
                 continue;
+            }
+            if (text(dispatcher, "name") == "One at a time") {
+                json routes = json::array();
+                for (const auto& route : dispatcher["routes"]) {
+                    if (route.contains("studioFlashRoutes") && route["studioFlashRoutes"].is_array()) {
+                        for (const auto& variant : route["studioFlashRoutes"]) routes.push_back(variant);
+                    } else {
+                        routes.push_back(route);
+                    }
+                }
+                dispatcher["routes"] = std::move(routes);
             }
             const bool wave = flag(dispatcher, "wave", false);
             if (!wave && has(dispatcher, "tradeD")) {
@@ -1521,6 +1538,11 @@ StudioDrill import_drill_impl(const DrillFile& file)
             if (actors.empty()) {
                 continue;
             }
+            if (plain_route) {
+                add_bot(make_bot(*actors.front(), route_at(dispatcher["routes"].front(), *actors.front())),
+                    actors);
+                continue;
+            }
             const bool is_shared = text(dispatcher, "name") == "One at a time";
             const bool per_bot = names.size() == 1;
             if (wave && (!per_bot || is_shared)) {
@@ -1531,7 +1553,7 @@ StudioDrill import_drill_impl(const DrillFile& file)
                     throw std::runtime_error(
                         "Creator import: more than one shared dispatch queue is not represented");
                 }
-                shared = &dispatcher;
+                shared = dispatcher;
             }
             if (!per_bot) {
                 if (shared) {
@@ -1546,14 +1568,43 @@ StudioDrill import_drill_impl(const DrillFile& file)
                     throw std::runtime_error(
                         "Creator import: a shared queue with trades is not represented");
                 }
-                shared = &dispatcher;
+                shared = dispatcher;
+                std::vector<std::pair<json, bool>> parts;
+                std::map<std::string, std::size_t> weighted_bots;
+                for (const auto* actor : actors) {
+                    const auto* cross = behavior_named(*actor, "cross");
+                    const auto* data = cross ? cross->as<CrossBehavior>() : nullptr;
+                    if (data && !data->flashStops.empty()) {
+                        weighted_bots.emplace(actor->name, 0);
+                    }
+                }
+                std::vector<std::string> route_names;
+                std::map<std::string, std::size_t> route_counts;
                 for (const auto& route : dispatcher["routes"]) {
                     const SceneActor* actor = actor_by_id(text(route, "templateId"));
-                    if (!editable_route(actor, route)) {
-                        continue;
+                    route_names.push_back(editable_route(actor, route) ? actor->name : "");
+                    if (route.contains("group")) {
+                        ++route_counts[route_names.back()];
                     }
-                    json bot = make_bot(*actor, route_at(route, *actor));
-                    add_bot(std::move(bot), {actor});
+                }
+                for (std::size_t i = 0; i < route_names.size(); ++i) {
+                    const auto& route = dispatcher["routes"][i];
+                    const auto& name = route_names[i];
+                    if (name.empty()) continue;
+                    const auto found = weighted_bots.find(name);
+                    if (found != weighted_bots.end() && route_counts[name] > 1) {
+                        auto& index = found->second;
+                        if (index == 0) {
+                            parts.emplace_back(json{{"name", name}, {"routes", json::array()}}, false);
+                            index = parts.size();
+                        }
+                        parts[index - 1].first["routes"].push_back(route);
+                    } else {
+                        parts.emplace_back(json{{"routes", json::array({route})}}, true);
+                    }
+                }
+                for (auto it = parts.rbegin(); it != parts.rend(); ++it) {
+                    pending.push_front(std::move(*it));
                 }
                 continue;
             }
@@ -1687,33 +1738,37 @@ StudioDrill import_drill_impl(const DrillFile& file)
             for (std::size_t i = 1; i < spots.size(); ++i) {
                 bot["spots"].push_back(spots[i].point);
             }
+            if (move == "peek" || move == "cross" || move == "patrol") {
+                const auto& first = spots.front();
+                const auto total = first.flashes + first.no_flashes;
+                for (const auto& spot : spots) {
+                    if (spot.flashes * total != first.flashes * (spot.flashes + spot.no_flashes)) {
+                        throw std::runtime_error("Creator import: flash chance differs by spot");
+                    }
+                }
+                if (first.flashes && first.no_flashes) {
+                    const auto weighted = 20 * first.flashes;
+                    if (weighted % total != 0) {
+                        throw std::runtime_error("Creator import: unsupported flash chance");
+                    }
+                    bot["flash"]["chance"] = 5 * (weighted / total);
+                }
+            }
             if (move == "peek") {
                 bool strafes = false;
                 bool holds = false;
                 for (const auto& spot : spots) {
                     const auto modes = (spot.strafes > 0 ? 1u : 0u) + (spot.holds > 0 ? 1u : 0u);
                     const auto variants = (spot.strafes + spot.holds) / modes;
-                    const auto& first = spots.front();
                     if ((spot.strafes && spot.strafes != variants)
                         || (spot.holds && spot.holds != variants)
-                        || (variants != 1 && variants != 2 && variants != 4)
-                        || (variants > 1 && (!spot.flashes || !spot.no_flashes))
-                        || spot.flashes * (first.flashes + first.no_flashes)
-                            != first.flashes * (spot.flashes + spot.no_flashes)) {
+                        || (variants > 1 && (!spot.flashes || !spot.no_flashes))) {
                         throw std::runtime_error(
                             "Creator import: a peeker repeats one mode at a spot, which the "
                             "Creator cannot represent");
                     }
                     strafes = strafes || spot.strafes > 0;
                     holds = holds || spot.holds > 0;
-                }
-                const auto& first = spots.front();
-                if (first.flashes && first.no_flashes) {
-                    const auto chance = 100 * first.flashes / (first.flashes + first.no_flashes);
-                    if (chance != 25 && chance != 50 && chance != 75) {
-                        throw std::runtime_error("Creator import: unsupported flash chance");
-                    }
-                    bot["flash"]["chance"] = chance;
                 }
                 if (strafes && holds) {
                     bool mixed = false;
@@ -1837,7 +1892,7 @@ StudioDrill import_drill_impl(const DrillFile& file)
         }
         round["order"] = "waves";
         round["waves"] = import_waves(file.doc.extras.at("waves"), wave_bots, drill);
-    } else if (shared != nullptr) {
+    } else if (shared) {
         round["order"] = text(*shared, "order") == "sequence" ? "inOrder" : "random";
         round["atOnce"] = std::max(1L, static_cast<long>(number(*shared, "maxAlive", 1.0)));
         if (shared->contains("interval") && (*shared)["interval"].is_array()

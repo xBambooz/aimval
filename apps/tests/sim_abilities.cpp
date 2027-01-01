@@ -1,5 +1,6 @@
 #include "av/core/json.hpp"
 #include "av/sim/abilities.hpp"
+#include "av/sim/neon_fuel.hpp"
 #include "av/sim/hitscan.hpp"
 #include "sim_drill_fixture.hpp"
 
@@ -113,6 +114,16 @@ TEST_CASE("Chamber gun swaps drop ADS")
     CHECK(round.weapon_state().adsAmount == doctest::Approx(0));
 }
 
+TEST_CASE("An older ruleset without Hush still loads, with Hush not available")
+{
+    auto ruleset = av::read_json(std::filesystem::path(AV_TEST_SOURCE_ROOT) / "data/rulesets/upstream.json");
+    CHECK(AbilityRules::load(ruleset).hush.available);
+    ruleset.at("abilities").erase("hush");
+    const auto rules = AbilityRules::load(ruleset);
+    CHECK_FALSE(rules.hush.available);
+    CHECK(rules.jett.tailwind.dashStateTicks > 0);
+}
+
 namespace {
 
 AbilityRules loaded_rules()
@@ -181,6 +192,8 @@ TEST_CASE("Cloudburst commits, bends while held, and expires its zone")
     CHECK(curved.zones[0].position.x < straight.zones[0].position.x);
     CHECK(cloudburst_scale(rules, 0) == doctest::Approx(0));
     CHECK(cloudburst_scale(rules, rules.expandTicks) == doctest::Approx(1));
+    // Cubic first segment of Curve_Wushu_4_SmokeExpand; linear keys would give 0.0811 at tick 4.
+    CHECK(cloudburst_scale(rules, 4) == doctest::Approx(0.09582).epsilon(.001));
     CHECK(cloudburst_scale(rules, rules.lifeTicks) == doctest::Approx(0));
     const auto born = curved.zones[0].bornTick;
     REQUIRE(born >= 0);
@@ -188,6 +201,17 @@ TEST_CASE("Cloudburst commits, bends while held, and expires its zone")
     CHECK(curved.zones[0].bornTick == born);
     step_cloudburst(curved, rules, true, born + rules.lifeTicks, false, false, {}, {}, 0, world);
     CHECK(curved.zones[0].bornTick == -1);
+}
+
+TEST_CASE("Cloudburst scene and ability use the same curves at matching phases")
+{
+    const auto rules = loaded_rules().jett.cloudburst;
+    const auto fade_begin = rules.lifeTicks - rules.telegraphTicks;
+    CHECK(cloudburst_curve_scale(rules, 4.0 / rules.expandTicks, 0)
+          == doctest::Approx(cloudburst_scale(rules, 4)));
+    CHECK(cloudburst_curve_scale(rules, 1, .74) == doctest::Approx(.5));
+    CHECK(cloudburst_curve_scale(rules, 1, 36.0 / rules.telegraphTicks)
+          == doctest::Approx(cloudburst_scale(rules, fade_begin + 36)));
 }
 
 TEST_CASE("Cloudburst forms a zone against collision")
@@ -227,6 +251,15 @@ TEST_CASE("Cloudburst cast starts through the drill input")
     CHECK(round.ability_state().cloudburst.phase == 1);
     CHECK(round.abilities().fireBlocked);
     CHECK(round.result().shots == 0);
+}
+
+TEST_CASE("Ability rules reject Iso recharge thresholds that cannot consume kills")
+{
+    auto ruleset = av::read_json(std::filesystem::path(AV_TEST_SOURCE_ROOT) / "data/rulesets/upstream.json");
+    for (int threshold : {0, -1}) {
+        ruleset.at("abilities").at("iso").at("killsToRecharge") = threshold;
+        CHECK_THROWS_AS(static_cast<void>(AbilityRules::load(ruleset)), std::invalid_argument);
+    }
 }
 
 TEST_CASE("Ability rules fail loudly when the abilities object is missing")
@@ -397,6 +430,7 @@ TEST_CASE("Neon High Gear waits for the equip delay then overrides the run speed
                                         5.4);
     CHECK(state.highGear);
     CHECK(step.runSpeedOverride == doctest::Approx(-1));
+    CHECK_FALSE(step.airborneRunSpeedOverride);
     CHECK(step.blockFire);
 
     const double expected = rules.neon.unarmedRunSpeed * rules.neon.sprintSpeed;
@@ -405,6 +439,13 @@ TEST_CASE("Neon High Gear waits for the equip delay then overrides the run speed
     CHECK(step.runSpeedOverride == doctest::Approx(-1));
     step = ability_before_movement(state, rules, 78, {}, {}, player, true, false, {}, 1e9, 5.4);
     CHECK(step.runSpeedOverride == doctest::Approx(expected));
+    REQUIRE(step.airborneRunSpeedOverride);
+    CHECK(*step.airborneRunSpeedOverride == doctest::Approx(rules.neon.unarmedRunSpeed));
+    player.grounded = false;
+    step = ability_before_movement(state, rules, 79, {}, {}, player, false, false, {}, 1e9, 5.4);
+    CHECK(step.runSpeedOverride == doctest::Approx(expected));
+    REQUIRE(step.airborneRunSpeedOverride);
+    CHECK(*step.airborneRunSpeedOverride == doctest::Approx(rules.neon.unarmedRunSpeed));
 }
 
 TEST_CASE("Neon slide needs sprint, ground contact and the minimum speed")
@@ -439,7 +480,7 @@ TEST_CASE("Neon slide needs sprint, ground contact and the minimum speed")
     CHECK(std::hypot(player.velocity.x, player.velocity.z) == doctest::Approx(12));
 }
 
-TEST_CASE("Neon firing puts High Gear away and blocks firing during the holster")
+TEST_CASE("Neon firing or selecting a weapon puts High Gear away")
 {
     const auto rules = loaded_rules();
     AbilityState state;
@@ -455,16 +496,110 @@ TEST_CASE("Neon firing puts High Gear away and blocks firing during the holster"
                                       5.4);
     }
     CHECK(state.highGear);
-    AbilityInput fire;
-    fire.fireHeld = true;
-    auto step = ability_before_movement(state, rules, 79, fire, {}, player, true, false, {}, 1e9,
+    AbilityInput cancel;
+    SUBCASE("Fire") { cancel.fireHeld = true; }
+    SUBCASE("Select a weapon") { cancel.weaponKeyPressed = true; }
+    auto step = ability_before_movement(state, rules, 79, cancel, {}, player, true, false, {}, 1e9,
                                         5.4);
     CHECK_FALSE(state.highGear);
+    CHECK_FALSE(step.airborneRunSpeedOverride);
     CHECK(step.blockFire);
     CHECK(state.highGearOff == 79 + 26);
     step = ability_before_movement(state, rules, 105, {}, {}, player, true, false, {}, 1e9, 5.4);
     CHECK(state.highGearOff == -1);
     CHECK_FALSE(step.blockFire);
+}
+
+TEST_CASE("Neon slide consumes weapon alternate and leaves primary fire ready")
+{
+    const char* weapon = "vandal";
+    SUBCASE("Rifle zoom") { weapon = "vandal"; }
+    SUBCASE("Classic burst") { weapon = "classic"; }
+    DrillFile file;
+    file.doc.rules.duration = 10;
+    file.doc.rules.weapon = weapon;
+    file.doc.rules.fireMode = "hold";
+    file.doc.rules.scoring = "clicking";
+    file.doc.rules.playerMovable = true;
+    SceneBlock floor;
+    floor.id = "floor";
+    floor.position = {0, -0.5, 0};
+    floor.size = {40, 1, 40};
+    floor.collidable = true;
+    file.doc.blocks.push_back(floor);
+    test::DrillResources resources;
+    auto world = test::drill_world(file.doc, resources.movement.capsule().walkableNormal);
+    DrillRound round(file, test::rules, resources.bodies, resources.movement,
+                     resources.weapons, world.collision, world.projectiles,
+                     {.agent = AgentId::neon});
+    DrillInput input;
+    input.zoom = 1;
+    round.step(input);
+    CHECK(round.weapon_state().zoomLevel == (std::string_view(weapon) == "vandal" ? 1 : 0));
+    input.zoom.reset();
+    input.movement.forward = 1;
+    input.ability3 = true;
+    round.step(input);
+    CHECK(round.weapon_state().zoomLevel == 0);
+    input.ability3 = false;
+    for (int tick = 0; tick < 100; ++tick) round.step(input);
+    REQUIRE(round.abilities().sprinting);
+    const auto ammo = round.weapon_state().magazine;
+    input.alternate = true;
+    input.zoom = 1;
+    round.step(input);
+    REQUIRE(round.abilities().sliding);
+    CHECK(round.weapon_state().zoomLevel == 0);
+    CHECK(round.weapon_state().magazine == ammo);
+    input.alternate = false;
+    input.zoom.reset();
+    input.fire = true;
+    round.step(input);
+    CHECK(round.result().shots == 1);
+    input.fire = false;
+    for (int tick = 0; tick < 85; ++tick) round.step(input);
+    REQUIRE_FALSE(round.abilities().sliding);
+    CHECK(round.weapon_state().zoomLevel == 0);
+}
+
+TEST_CASE("Hush: ids, rules and Displacement recharge")
+{
+    CHECK(agent_from_string("hush") == AgentId::hush);
+    CHECK(agent_name(AgentId::hush) == "hush");
+    CHECK(agent_from_string("paprika") == AgentId::none);
+
+    const auto rules = loaded_rules();
+    CHECK(rules.hush.flowTraceDistance == doctest::Approx(15));
+    CHECK(rules.hush.flowSpeed == doctest::Approx(22.5));
+    CHECK(rules.hush.flowWindupSeconds == doctest::Approx(0.7));
+    CHECK(rules.hush.ultRadius == doctest::Approx(7));
+
+    AbilityState state;
+    state.agent = AgentId::hush;
+    state.enabled = true;
+    hush_refill(state);
+    state.huDiceCharges[1] = 0;
+    std::vector<AbilityEvent> events;
+    ability_on_kill(state, rules, 1, 1, events);
+    CHECK(state.huDiceCharges[1] == 0);
+    ability_on_kill(state, rules, 2, 1, events);
+    CHECK(state.huDiceCharges[1] == 1);
+}
+
+TEST_CASE("Flashbulb: the weaker of the two angles counts, and distance only from 15 m on")
+{
+    const auto rules = loaded_rules().hush;
+    const auto seconds = [&](double yawDeg, double pitchDeg, double meters) {
+        constexpr double rad = std::numbers::pi / 180;
+        return flash_blind_hush(rules, {0, 0, 0}, yawDeg * rad, pitchDeg * rad, {0, 0, -meters});
+    };
+    CHECK(seconds(0, 0, 10) == doctest::Approx(1.5));
+    CHECK(seconds(45, 0, 15) == doctest::Approx(1.5));
+    CHECK(seconds(0, 0, 40) == doctest::Approx(0.75));
+    CHECK(seconds(60, 0, 15) == doctest::Approx(0.55).epsilon(0.01));
+    CHECK(seconds(60, 50, 15) == doctest::Approx(0.4155).epsilon(0.01)); // pitch alone, not both multiplied
+    CHECK(seconds(180, 0, 15) == doctest::Approx(0.03));
+    CHECK(seconds(180, 0, 40) == 0);
 }
 
 TEST_CASE("Chamber ability keys request the temporary weapons")
@@ -594,6 +729,7 @@ TEST_CASE("A fall respawn clears the movement jump and land state")
     const auto suffix = std::chrono::steady_clock::now().time_since_epoch().count();
     const auto path = std::filesystem::path(AV_TEST_SCRATCH)
         / ("ability-respawn-" + std::to_string(suffix) + ".json");
+    std::filesystem::create_directories(path.parent_path());
 
     const auto box = [](double x0, double y0, double z0, double x1, double y1, double z1) {
         const std::array<std::array<double, 3>, 8> vertices{{
@@ -683,6 +819,7 @@ TEST_CASE("Reyna spawns a soul orb on a kill and Devour heals from it")
 {
     const auto rules = loaded_rules();
     CHECK(rules.reyna.devourCharges == 2);
+    CHECK(rules.reyna.devourHeal == 50);
     AbilityState state;
     state.agent = AgentId::reyna;
     state.enabled = true;
@@ -735,9 +872,39 @@ TEST_CASE("Reyna Dismiss consumes a soul orb and grants its speed boost")
     auto step = ability_before_movement(state, rules, 21, input, {}, player, true, false,
                                         {}, 1e9, 5.4, {0, 1.6, 0});
     CHECK(state.reyna.orbs.empty());
+    CHECK(state.reyna.charges == rules.reyna.devourCharges - 1);
     CHECK(state.reyna.dismissUntil > 21);
     CHECK(step.runSpeedMultiplier == doctest::Approx(2.0));
     CHECK(step.blockFire);
+}
+
+TEST_CASE("Reyna Devour and Dismiss share the last available charge")
+{
+    const auto rules = loaded_rules();
+    AbilityState state;
+    state.agent = AgentId::reyna;
+    state.enabled = true;
+    state.reyna.charges = 1;
+    std::vector<AbilityEvent> events;
+    const AbilityKill first{1, {1, 0, 0}};
+    ability_on_kill(state, rules, 1, 1, events, {&first, 1});
+    REQUIRE(state.reyna.orbs.size() == 1);
+    AbilityInput input;
+    input.ePressed = true;
+    PlayerState player;
+    const auto step = ability_before_movement(state, rules, 2, input, {}, player, true, false,
+                                              {}, 1e9, 5.4, {0, 1.6, 0});
+    CHECK(step.blockFire);
+    CHECK(state.reyna.charges == 0);
+    const AbilityKill second{2, {1, 0, 0}};
+    ability_on_kill(state, rules, 500, 1, events, {&second, 1});
+    CHECK(state.reyna.orbs.empty());
+    input = {};
+    input.qPressed = true;
+    const auto denied = ability_before_movement(state, rules, 1000, input, {}, player, true, false,
+                                                {}, 1e9, 5.4, {0, 1.6, 0});
+    CHECK(denied.healthGain == 0);
+    CHECK(state.reyna.charges == 0);
 }
 
 TEST_CASE("Reyna soul orbs need line of sight and keep a 0.6 s Devour grace")
@@ -822,12 +989,14 @@ TEST_CASE("Iso Focus spawns an orb on a kill and a shot refreshes Focus and the 
     state.iso.focusUntil = 5000;
     state.iso.shield = false;
     std::vector<AbilityEvent> events;
-    const AbilityKill kill{42, {1.0, 2.0, 3.0}};
+    const AbilityKill kill{42, {1.0, 2.0, 3.0}, .78};
     const Vec3 eye{1.0, 3.6, 9.0};
     ability_on_kill(state, rules, 200, 1, events, {&kill, 1}, eye);
     REQUIRE(state.iso.orbs.size() == 1);
     CHECK(state.iso.orbs[0].id == 1);
     CHECK(state.iso.orbs[0].until == 200 + 384);
+    CHECK(state.iso.orbs[0].victim == kill.position);
+    CHECK(state.iso.orbs[0].victimHalfHeight == kill.capsuleHalfHeight);
     const Vec3 victim{1.0, 2.0 + rules.iso.victimHeight, 3.0};
     CHECK(glm::length(state.iso.orbs[0].position - victim)
           == doctest::Approx(rules.iso.orbMaxMeters - rules.iso.orbSize));
@@ -909,12 +1078,44 @@ TEST_CASE("Iso Double Tap casts Focus, a one hit shield and recharges on two kil
     ability_on_kill(state, rules, 121, 1, events);
     CHECK(state.iso.charges == 1);
 
-    // Focus ends and takes an unbroken shield with it.
-    step = ability_before_movement(state, rules, state.iso.focusUntil, {}, {}, player, true,
-                                   false, {}, 1e9, 5.4);
-    CHECK_FALSE(state.iso.shield);
-    REQUIRE_FALSE(step.events.empty());
-    CHECK(step.events.back().reason == "isoShieldTimeout");
+    SUBCASE("Focus and shield expire at the deadline or on the next simulated tick")
+    {
+        const auto deadline = state.iso.focusUntil;
+        state.iso.orbs.push_back({7, {}, deadline + 4});
+        CHECK(ability_view(state, rules, deadline - 1).isoShield);
+        CHECK_FALSE(ability_view(state, rules, deadline).isoShield);
+        const auto check_expiry = [&](std::int64_t tick) {
+            step = ability_before_movement(state, rules, tick, {}, {}, player, true,
+                                           false, {}, 1e9, 5.4);
+            CHECK_FALSE(state.iso.shield);
+            REQUIRE(step.events.size() == 2);
+            CHECK(step.events[0].reason == "isoFocusEnd");
+            CHECK(step.events[1].reason == "isoShieldTimeout");
+            step = ability_before_movement(state, rules, tick + 1, {}, {}, player, true,
+                                           false, {}, 1e9, 5.4);
+            CHECK(step.events.empty());
+            REQUIRE(state.iso.orbs.size() == 1);
+            step = ability_before_movement(state, rules, deadline + 4, {}, {}, player, true,
+                                           false, {}, 1e9, 5.4);
+            REQUIRE(step.events.size() == 1);
+            CHECK(step.events.front().reason == "isoOrbTimeout");
+            CHECK(state.iso.orbs.empty());
+        };
+        SUBCASE("on time") { check_expiry(deadline); }
+        SUBCASE("after a skipped tick") { check_expiry(deadline + 1); }
+    }
+    SUBCASE("death clears active state and keeps charge progress")
+    {
+        state.iso.orbs.push_back({7, {}, state.iso.focusUntil});
+        ability_on_kill(state, rules, 229, 1, events);
+        state.iso.clear_active();
+        CHECK_FALSE(state.iso.shield);
+        CHECK(state.iso.focusUntil == -1);
+        CHECK(state.iso.castUntil == -1);
+        CHECK(state.iso.orbs.empty());
+        CHECK(state.iso.charges == 1);
+        CHECK(state.iso.kills == 1);
+    }
 }
 TEST_CASE("Raze Blast Pack launches Raze and Showstopper equips then fires a rocket")
 {
@@ -980,11 +1181,19 @@ TEST_CASE("Raze Blast Pack launches Raze and Showstopper equips then fires a roc
     CHECK(view.razeLauncher);
     CHECK(view.razeUltUsed);
     CHECK(view.fireBlocked);
+    CHECK(view.razeEquipAt == 115);
+    CHECK_FALSE(view.razeQuickEquip);
+    CHECK(view.razeRocketFireTick == 115 + 179);
+    REQUIRE(view.razeLatestLaunch);
+    CHECK(view.razeLatestLaunch->at == view.razeRocketFireTick);
+    CHECK(view.razeLatestLaunch->ult);
 
     // With no world the rocket flies its full life, then bursts with Showstopper damage.
     bool burst = false;
     for (std::int64_t t = 115 + 180; t < 115 + 180 + 1400 && !burst; ++t) {
         step = tick_with(t, {});
+        if (state.raze.rocket)
+            CHECK(ability_view(state, rules, t).razeRocketFireTick == 115 + 179);
         burst = !step.blasts.empty();
     }
     REQUIRE(burst);
@@ -1050,4 +1259,117 @@ TEST_CASE("DrillRound Raze Showstopper rocket kills a bot with splash damage")
     CHECK_FALSE(round.ability_state().raze.rocket.has_value());
     CHECK(round.ability_state().raze.rocketBoom.has_value());
     CHECK(round.result().kills == 1);
+}
+
+TEST_CASE("Staged finite Neon fuel obeys published High Gear durations at 128 Hz")
+{
+    static_assert(NeonFuel::ticksPerSecond == tick_rate);
+    NeonFuel finite(NeonFuel::Mode::finite);
+    for (unsigned i = 0; i < NeonFuel::drainTicks - 1; ++i)
+        finite.advance_non_ultimate_tick(true);
+    CHECK_FALSE(finite.empty());
+    CHECK(finite.units() == NeonFuel::drainPerTick);
+    finite.advance_non_ultimate_tick(true);
+    CHECK(finite.empty());
+    finite.advance_non_ultimate_tick(true);
+    CHECK(finite.empty());
+    finite.confirmed_kill(false);
+    CHECK(finite.empty());
+    for (unsigned i = 0; i < NeonFuel::rechargeTicks - 1; ++i)
+        finite.advance_non_ultimate_tick(false);
+    CHECK(finite.units() == NeonFuel::full - NeonFuel::rechargePerTick);
+    finite.advance_non_ultimate_tick(false);
+    CHECK(finite.units() == NeonFuel::full);
+    finite.advance_non_ultimate_tick(false);
+    CHECK(finite.units() == NeonFuel::full);
+    finite.advance_non_ultimate_tick(true);
+    finite.confirmed_kill(true);
+    CHECK(finite.units() == NeonFuel::full);
+    finite.confirmed_kill(true);
+    CHECK(finite.units() == NeonFuel::full);
+}
+
+TEST_CASE("Staged Neon fuel copies exact replay state and leaves unlimited practice unchanged")
+{
+    NeonFuel practice;
+    NeonFuel finite(NeonFuel::Mode::finite);
+    for (unsigned i = 0; i < 100; ++i) {
+        practice.advance_non_ultimate_tick(true);
+        finite.advance_non_ultimate_tick(true);
+    }
+    auto replay = finite;
+    for (unsigned i = 0; i < 300; ++i) {
+        const bool consuming = i % 3 == 0;
+        finite.advance_non_ultimate_tick(consuming);
+        replay.advance_non_ultimate_tick(consuming);
+        practice.advance_non_ultimate_tick(consuming);
+    }
+    CHECK(finite == replay);
+    CHECK(practice.mode() == NeonFuel::Mode::unlimitedPractice);
+    CHECK(practice.units() == NeonFuel::full);
+    practice.confirmed_kill(false);
+    practice.confirmed_kill(true);
+    CHECK(practice.units() == NeonFuel::full);
+}
+
+TEST_CASE("Finite Neon runtime drains only equipped sprint ticks, exhausts and passively refills")
+{
+    const auto rules = loaded_rules();
+    AbilityState state;
+    state.agent = AgentId::neon;
+    state.enabled = true;
+    state.neonFuel = NeonFuel(NeonFuel::Mode::finite);
+    PlayerState player;
+    player.grounded = true;
+    AbilityInput press;
+    press.ePressed = true;
+    (void)ability_before_movement(state, rules, 1, press, {}, player, true, false, {}, 1e9, 5.4);
+    for (std::int64_t tick = 2; tick < 78; ++tick)
+        (void)ability_before_movement(state, rules, tick, {}, {}, player, true, false, {}, 1e9, 5.4);
+    CHECK(state.neonFuel.units() == NeonFuel::full);
+    for (std::int64_t tick = 78; tick < 78 + static_cast<std::int64_t>(NeonFuel::drainTicks); ++tick) {
+        auto step = ability_before_movement(state, rules, tick, {}, {}, player, true, false, {}, 1e9, 5.4);
+        CHECK(step.runSpeedOverride > 0);
+    }
+    CHECK(state.neonFuel.empty());
+    CHECK_FALSE(state.highGear);
+    auto tick = static_cast<std::int64_t>(78 + NeonFuel::drainTicks);
+    std::vector<AbilityEvent> events;
+    ability_on_kill(state, rules, tick, 1, events);
+    CHECK(state.neonFuel.empty()); // No Overdrive active.
+    (void)ability_before_movement(state, rules, tick++, press, {}, player, true, false, {}, 1e9, 5.4);
+    CHECK_FALSE(state.highGear);
+    CHECK(state.neonFuel.units() == NeonFuel::rechargePerTick);
+    for (unsigned i = 1; i < NeonFuel::rechargeTicks; ++i)
+        (void)ability_before_movement(state, rules, tick++, {}, {}, player, true, false, {}, 1e9, 5.4);
+    CHECK(state.neonFuel.units() == NeonFuel::full);
+}
+
+TEST_CASE("Hush Displacement concuss uses a swept wall capsule and body contact")
+{
+    HushRules rules{};
+    rules.pullSlamDistance = 0.30;
+    rules.pullBumpGap = 0.25;
+    rules.pullCenterDistance = 0.20;
+    const Vec3 center{0, .98, 0}, forward{1, .98, 0};
+    const auto wall = [&](float x) {
+        // A thin offset wall that misses a center ray but touches the trace capsule.
+        const std::array<Triangle, 2> tris{{
+            {{glm::vec3{x, .20f, .21f}, glm::vec3{x, 1.8f, .21f}, glm::vec3{x, 1.8f, .4f}}},
+            {{glm::vec3{x, .20f, .21f}, glm::vec3{x, 1.8f, .4f}, glm::vec3{x, .20f, .4f}}}
+        }};
+        return CollisionWorld(tris);
+    };
+    const std::array<Triangle, 2> floor{{
+        {{glm::vec3{-2, 0, -2}, glm::vec3{2, 0, -2}, glm::vec3{2, 0, 2}}},
+        {{glm::vec3{-2, 0, -2}, glm::vec3{2, 0, 2}, glm::vec3{-2, 0, 2}}}
+    }};
+    CHECK(hush_slammed(rules, center, forward, .42, .98, .70, wall(.45f)));
+    CHECK_FALSE(hush_slammed(rules, center, forward, .42, .98, .70, wall(.75f)));
+    CHECK_FALSE(hush_slammed(rules, center, forward, .42, .98, .70, CollisionWorld(floor)));
+    CHECK_FALSE(hush_slammed(rules, center, center, .42, .98, .70, CollisionWorld{}));
+    CHECK(hush_body_slam(rules, center, forward, .42, .98, {.99, .98, 0}, .42, .98));
+    CHECK_FALSE(hush_body_slam(rules, center, forward, .42, .98, {-.99, .98, 0}, .42, .98));
+    CHECK_FALSE(hush_body_slam(rules, center, forward, .42, .98, {1.11, .98, 0}, .42, .98));
+    CHECK_FALSE(hush_body_slam(rules, center, forward, .42, .98, {.99, 3.2, 0}, .42, .98));
 }

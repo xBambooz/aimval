@@ -13,7 +13,6 @@
 #include "av/sim/studio.hpp"
 #include <windows.h>
 #include <fstream>
-#include <condition_variable>
 #include <cstdlib>
 #include <thread>
 #include <limits>
@@ -42,6 +41,32 @@ TEST_CASE("Workshop replay codec roundtrip and invalid input")
     CHECK_THROWS(av::workshop::decode_run("YQ=="));
 }
 
+TEST_CASE("Workshop replay uploads preserve JSON bytes and reject invalid or oversized runs")
+{
+    using av::client::DrillRecording;
+    using av::workshop::expanded_limit;
+    for (auto run : {DrillRecording(0), DrillRecording(UINT32_MAX, "raze", "upstream")}) {
+        av::sim::DrillInput input;
+        REQUIRE(run.append(0, input));
+        input.shotView = av::sim::ViewAngles{-0.0, 1e-14};
+        input.movement.view = {0.12345678901234567, -89.5};
+        input.zoom = std::numeric_limits<int>::min();
+        input.fire = input.ability1Held = input.movement.walk = true;
+        input.meleeSwingCount = UINT32_MAX;
+        REQUIRE(run.append(1, input));
+        const auto json = run.to_json();
+        REQUIRE(json);
+        const auto bytes = json->dump();
+        CHECK(run.dump(bytes.size()) == bytes);
+        CHECK_FALSE(run.dump(bytes.size() - 1));
+        CHECK_FALSE(run.dump(1));
+        input.shotView->yaw = std::numeric_limits<double>::infinity();
+        REQUIRE(run.append(2, input));
+        CHECK_FALSE(run.dump(expanded_limit));
+    }
+    CHECK_FALSE(DrillRecording(0, "invalid", "upstream").dump(expanded_limit));
+}
+
 TEST_CASE("Workshop carried purchases filter the original loadout")
 {
     using nlohmann::json;
@@ -65,9 +90,12 @@ TEST_CASE("Workshop score payload validates completed results")
     av::sim::DrillResult result;
     CHECK_FALSE(av::workshop::score_payload(result));
     result.complete = true;
-    CHECK_FALSE(av::workshop::score_payload(result));
-    result.targetsTotal = 4;
     result.kills = 3;
+    const auto endless = av::workshop::score_payload(result);
+    REQUIRE(endless);
+    CHECK((*endless)["killed"] == 3);
+    CHECK((*endless)["total"] == 3);
+    result.targetsTotal = 4;
     result.shots = 4;
     result.hits = 3;
     result.score = 42;
@@ -199,6 +227,19 @@ TEST_CASE("Workshop origin follows the played scene")
     config.workshop = *origin;
     CHECK_FALSE(config.take_workshop_origin("other.json"));
     CHECK_FALSE(config.workshop);
+    config.restart_workshop();
+    CHECK_FALSE(config.workshop);
+    config.workshop = *origin;
+    for (int round = 0; round < 3; ++round) {
+        CHECK(config.take_workshop_origin("workshop-0123456789abcdef.json"));
+        config.restart_workshop();
+    }
+    CHECK_FALSE(config.take_workshop_origin("other.json"));
+    config.workshop = *origin;
+    config.workshop->replay = std::make_shared<av::client::DrillRecording>(1u);
+    CHECK(config.take_workshop_origin("workshop-0123456789abcdef.json"));
+    config.restart_workshop();
+    CHECK_FALSE(config.workshop);
     aimval::DrillLaunchOptions launch;
     launch.workshop = std::move(origin);
     auto run = [&](av::sim::DrillFile played, aimval::DrillLaunchOptions options) {
@@ -213,6 +254,25 @@ TEST_CASE("Workshop origin follows the played scene")
     changed.workshop->published.doc.rules.weapon = "different";
     auto rejected = run(scene, changed);
     CHECK_FALSE(rejected.workshop_origin());
+    // Any starting weapon counts. The enemy rank has to stay the one the drill was made for.
+    auto armed = launch;
+    armed.start_weapon = "guardian";
+    auto armed_scene = scene;
+    armed_scene.doc.rules.weapon = "guardian";
+    CHECK(run(armed_scene, armed).workshop_origin());
+    CHECK_FALSE(run(armed_scene, launch).workshop_origin());
+    const auto made = av::sim::drill_rank_info(scene.doc, av::sim::to_string(scene.item.type), scene.item.name, {}).made;
+    auto ranked_up = launch;
+    ranked_up.rank_id = made;
+    CHECK(run(scene, ranked_up).workshop_origin());
+    ranked_up.rank_id = made == "iron" ? "radiant" : "iron";
+    CHECK_FALSE(run(scene, ranked_up).workshop_origin());
+    auto shipped = launch;
+    shipped.workshop->builtin = true;
+    config.workshop = shipped.workshop;
+    CHECK(config.take_workshop_origin("arena.json"));
+    config.restart_workshop();
+    CHECK(config.take_workshop_origin("arena.json"));
     auto offline = run(scene, {});
     CHECK_FALSE(offline.workshop_origin());
     accepted.begin_ranked_recording(true);
@@ -221,12 +281,47 @@ TEST_CASE("Workshop origin follows the played scene")
     CHECK_FALSE(rejected.recording());
     offline.begin_ranked_recording(true);
     CHECK_FALSE(offline.recording());
+    CHECK(offline.round().neon_slide_accuracy_enabled());
+    offline.begin_recording();
+    REQUIRE(offline.recording());
+    CHECK(offline.recording()->neon_slide_accuracy());
+    offline.advance(.05, nullptr);
+    const auto local = offline.recording()->to_json();
+    REQUIRE(local);
+    CHECK(local->at("version") == 8);
+    const auto local_restored = av::client::DrillRecording::from_json(*local);
+    REQUIRE(local_restored);
+    CHECK(local_restored->neon_slide_accuracy());
+    REQUIRE_FALSE(local_restored->inputs().empty());
+    CHECK_FALSE(local_restored->inputs().front().legacyClickCadence);
+    CHECK_FALSE(local_restored->inputs().front().legacyPrimaryRefire);
+    for (const int version : {5, 6, 7}) {
+        auto old_local = *local;
+        old_local["version"] = version;
+        const auto old_restored = av::client::DrillRecording::from_json(old_local);
+        REQUIRE(old_restored);
+        CHECK(old_restored->neon_slide_accuracy() == (version >= 6));
+        REQUIRE_FALSE(old_restored->inputs().empty());
+        CHECK(old_restored->inputs().front().legacyClickCadence == (version < 7));
+        CHECK(old_restored->inputs().front().legacyPrimaryRefire);
+    }
     aimval::DrillLaunchOptions ranked_launch;
     ranked_launch.workshop = std::move(ranked_origin);
     auto ineligible = run(scene, ranked_launch);
     ineligible.begin_ranked_recording(false);
     CHECK_FALSE(ineligible.recording());
+    // Old, missing or unreachable health defaults to the original ranked simulation and recording.
+    auto legacy_ranked = run(scene, ranked_launch);
+    CHECK_FALSE(legacy_ranked.round().dash_dodge_enabled());
+    CHECK_FALSE(legacy_ranked.round().neon_slide_accuracy_enabled());
+    legacy_ranked.begin_ranked_recording(true);
+    REQUIRE(legacy_ranked.recording());
+    CHECK_FALSE(legacy_ranked.recording()->dash_dodge());
+    CHECK(legacy_ranked.recording()->nominal_cadence());
+    ranked_launch.ranked_dash_dodge = true;
     auto ranked = run(scene, ranked_launch);
+    CHECK(ranked.round().dash_dodge_enabled());
+    CHECK_FALSE(ranked.round().neon_slide_accuracy_enabled());
     ranked.begin_ranked_recording(true);
     auto locked_scene = scene;
     locked_scene.doc.rules.extras["lockAgent"] = "raze";
@@ -251,7 +346,7 @@ TEST_CASE("Workshop origin follows the played scene")
     CHECK_FALSE(ranked.recording()->inputs().empty());
     const auto json = ranked.recording()->to_json();
     REQUIRE(json);
-    CHECK(json->at("version") == 2);
+    CHECK(json->at("version") == 5);
     CHECK(json->at("agent") == "jett");
     CHECK(json->at("movementRuleset") == "valorant");
     const auto restored = av::client::DrillRecording::from_json(*json);
@@ -259,6 +354,28 @@ TEST_CASE("Workshop origin follows the played scene")
     CHECK(restored->agent() == "jett");
     CHECK(restored->movement_ruleset() == "valorant");
     CHECK(restored->to_json() == json);
+    CHECK_FALSE(restored->legacy_ads_movement());
+    CHECK(restored->nominal_cadence());
+    CHECK(restored->dash_dodge());
+    CHECK_FALSE(restored->neon_slide_accuracy());
+    auto v4 = *json;
+    v4["version"] = 4;
+    const auto legacy_dash = av::client::DrillRecording::from_json(v4);
+    REQUIRE(legacy_dash);
+    CHECK(legacy_dash->nominal_cadence());
+    CHECK_FALSE(legacy_dash->dash_dodge());
+    CHECK_FALSE(legacy_dash->neon_slide_accuracy());
+    CHECK(restored->inputs().front().nominalCadence);
+    auto previous_version = *json;
+    previous_version["version"] = 2;
+    const auto previous_recording = av::client::DrillRecording::from_json(previous_version);
+    REQUIRE(previous_recording);
+    CHECK(previous_recording->legacy_ads_movement());
+    CHECK_FALSE(previous_recording->nominal_cadence());
+    CHECK_FALSE(previous_recording->dash_dodge());
+    CHECK_FALSE(previous_recording->neon_slide_accuracy());
+    CHECK_FALSE(previous_recording->inputs().front().nominalCadence);
+    CHECK(previous_recording->to_json() == previous_version);
     CHECK(restored->inputs().front().movement.forward != 0);
     auto viewer_launch = ranked_launch;
     viewer_launch.workshop->account_id.clear();
@@ -269,6 +386,7 @@ TEST_CASE("Workshop origin follows the played scene")
                                 *replay->agent(), *replay->movement_ruleset(), viewer_launch);
     CHECK_FALSE(viewer.workshop_origin());
     av::client::DrillRecording wrong(replay->seed() + 1, *replay->agent(), *replay->movement_ruleset());
+    REQUIRE(wrong.enable_nominal_cadence());
     REQUIRE(wrong.append(0, replay->inputs().front()));
     CHECK_FALSE(viewer.begin_playback(wrong));
     REQUIRE(viewer.begin_playback(*replay));
@@ -360,83 +478,9 @@ TEST_CASE("workshop session persists encrypted and isolated from account")
     std::filesystem::remove_all(root, ignored);
 }
 
-TEST_CASE("workshop loopback authorization callback")
-{
-    if (std::getenv("AIMVAL_TEST_WORKSHOP_LOOPBACK") == nullptr ||
-        std::string_view(std::getenv("AIMVAL_TEST_WORKSHOP_LOOPBACK")) != "1") return;
-    using namespace av::workshop;
-    using namespace std::chrono_literals;
-    std::stop_source stop;
-    std::mutex mutex;
-    std::condition_variable_any wake;
-    std::jthread watchdog([&](std::stop_token token) {
-        std::unique_lock lock(mutex);
-        wake.wait_for(lock, token, 3s, [] { return false; });
-        if (!token.stop_requested()) stop.request_stop();
-    });
-    bool ready = false;
-    bool sent = false;
-    const std::string verifier(43, 'v');
-    auto result = receive_auth_callback({"state", verifier}, stop.get_token(), [&] {
-        ready = true;
-        SOCKET client = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
-        if (client == INVALID_SOCKET) return;
-        u_long nonblocking = 1;
-        if (ioctlsocket(client, FIONBIO, &nonblocking)) { closesocket(client); return; }
-        sockaddr_in address{};
-        address.sin_family = AF_INET;
-        address.sin_port = htons(7420);
-        address.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
-        constexpr char request[] = "GET /api/local/workshop/oauth/callback?state=state&code=abcd HTTP/1.1\r\nHost: 127.0.0.1:7420\r\n\r\n";
-        const int connected = connect(client, reinterpret_cast<sockaddr*>(&address), sizeof(address));
-        fd_set writable;
-        FD_ZERO(&writable);
-        FD_SET(client, &writable);
-        timeval timeout{1, 0};
-        if (connected == 0 || (WSAGetLastError() == WSAEWOULDBLOCK && select(0, nullptr, &writable, nullptr, &timeout) > 0))
-            sent = send(client, request, sizeof(request) - 1, 0) == sizeof(request) - 1;
-        closesocket(client);
-    });
-    watchdog.request_stop();
-    CHECK(ready);
-    CHECK(sent);
-    CHECK(result.status == CallbackStatus::success);
-    CHECK(result.code == "abcd");
-    CHECK(result.verifier == verifier);
-
-    std::stop_source cancelled;
-    bool cancel_ready = false;
-    auto cancelled_result = receive_auth_callback({"state", verifier}, cancelled.get_token(), [&] {
-        cancel_ready = true;
-        cancelled.request_stop();
-    });
-    CHECK(cancel_ready);
-    CHECK(cancelled_result.status == CallbackStatus::cancelled);
-}
-
-TEST_CASE("cancelled workshop callback does not open authorization")
-{
-    std::stop_source stop;
-    stop.request_stop();
-    bool opened = false;
-    auto result = av::workshop::receive_auth_callback({}, stop.get_token(), [&] { opened = true; });
-    CHECK(result.status == av::workshop::CallbackStatus::cancelled);
-    CHECK_FALSE(opened);
-}
-
-TEST_CASE("cancelled workshop sign in does not open authorization")
-{
-    std::stop_source stop;
-    stop.request_stop();
-    bool opened = false;
-    CHECK_FALSE(av::workshop::sign_in(stop.get_token(), [&](const std::string&) { opened = true; }));
-    CHECK_FALSE(opened);
-}
-
 TEST_CASE("workshop session exchange validates offline inputs")
 {
     using namespace av::workshop;
-    CHECK_THROWS(exchange({CallbackStatus::invalid, "", ""}));
     nlohmann::json reply = {{"token", std::string(64, 'a')}, {"user", {{"name", "Player"}}},
         {"expiresUtc", "2026-12-18T12:00:00.000Z"}};
     const auto now = std::chrono::sys_days{std::chrono::year{2026}/12/18};
@@ -554,115 +598,28 @@ TEST_CASE("Workshop buddy preferences are account scoped and require awards")
     CHECK(preferences.dump().find("token") == std::string::npos);
 }
 
-TEST_CASE("workshop authorization URL validates offline")
-{
-    using namespace av::workshop;
-    PendingAuth pending{"state", std::string(43, 'v')};
-    std::string url = "https://discord.com/oauth2/authorize?client_id=123&redirect_uri=http%3A%2F%2F127.0.0.1%3A7420%2Fapi%2Flocal%2Fworkshop%2Foauth%2Fcallback&response_type=code&scope=identify&state=state&code_challenge=" + pkce_challenge(pending.verifier) + "&code_challenge_method=S256";
-    CHECK(validate_authorization_url({{"url", url}}, pending) == url);
-    for (const auto& invalid : {url + "&scope=identify", url + "&extra=x", url + "#fragment", url + "%zz", std::string("https://discord.com.evil/") + url})
-        CHECK_THROWS(validate_authorization_url({{"url", invalid}}, pending));
-    pending.state = "different";
-    CHECK_THROWS(validate_authorization_url({{"url", url}}, pending));
-}
-
-TEST_CASE("workshop offline authorization callback")
-{
-    using namespace av::workshop;
-    const auto now = std::chrono::steady_clock::now();
-    const std::string verifier(43, 'v');
-    std::optional<PendingAuth> pending = PendingAuth{"state", verifier, now};
-    const std::string path = "/api/local/workshop/oauth/callback?";
-    auto call = [&](std::string_view host, std::string_view target, auto time) {
-        return handle_auth_callback(pending, host, target, time);
-    };
-    const auto host = "127.0.0.1:7420";
-    CHECK(call("localhost:7420", path + "state=state&code=abc", now).status == CallbackStatus::unrelated);
-    CHECK(call(host, "/wrong?state=state&code=abc", now).status == CallbackStatus::unrelated);
-    CHECK(call(host, path + "state=wrong&code=abc", now).status == CallbackStatus::unrelated);
-    CHECK(call(host, path + "state=state&state=state", now).status == CallbackStatus::invalid);
-    CHECK(call(host, path + "state=state&code=abcd&code=efgh", now).status == CallbackStatus::invalid);
-    CHECK(call(host, path + "state=state&code=%zz", now).status == CallbackStatus::invalid);
-    REQUIRE(pending.has_value());
-    auto result = call(host, path + "state=st%61te&code=+a%2Bbc%20", now);
-    CHECK(result.status == CallbackStatus::success);
-    CHECK(result.code == "a+bc");
-    CHECK(result.verifier == verifier);
-    CHECK(call(host, path + "state=state&code=abc", now).status == CallbackStatus::unrelated);
-    pending = PendingAuth{"state", verifier, now};
-    CHECK(call(host, path + "state=state&error=access_denied", now).status == CallbackStatus::cancelled);
-    CHECK_FALSE(pending.has_value());
-    pending = PendingAuth{"state", verifier, now};
-    CHECK(call(host, path + "state=state&code=abc", now + std::chrono::minutes(5) + std::chrono::seconds(1)).status == CallbackStatus::expired);
-    CHECK_FALSE(pending.has_value());
-    for (auto length : {3, 4, 512, 513}) {
-        pending = PendingAuth{"state", verifier, now};
-        CHECK(call(host, path + "state=state&code=" + std::string(length, 'a'), now).status ==
-            (length >= 4 && length <= 512 ? CallbackStatus::success : CallbackStatus::invalid));
-        CHECK_FALSE(pending.has_value());
-    }
-    pending = PendingAuth{"state", verifier, now};
-    CHECK(call(host, path + "state=state&code=abcd", now + std::chrono::minutes(5)).status == CallbackStatus::success);
-    pending = PendingAuth{"state", verifier, now};
-    CHECK(call(host, path + "state=state&code=%FFabc", now).status == CallbackStatus::invalid);
-    for (const auto* code : {"%C2%A0abc", "%C2%A0%EF%BB%BF", "%C3abcd", "ab%00cd"}) {
-        pending = PendingAuth{"state", verifier, now};
-        CHECK(call(host, path + "state=state&code=" + code, now).status == CallbackStatus::invalid);
-    }
-    pending = PendingAuth{"state", verifier, now};
-    result = call(host, path + "state=state&code=%C2%A0%EF%BB%BFabcd%EF%BB%BF%C2%A0", now);
-    CHECK(result.status == CallbackStatus::success);
-    CHECK(result.code == "abcd");
-    pending = PendingAuth{"state", verifier, now};
-    result = call(host, path + "state=state&code=ab%C2%A0cd", now);
-    CHECK(result.status == CallbackStatus::success);
-    CHECK(result.code == "ab\xC2\xA0" "cd");
-    for (auto length : {42, 43, 128, 129}) {
-        pending = PendingAuth{"state", std::string(length, 'v'), now};
-        CHECK(call(host, path + "state=state&code=abcd", now).status ==
-            (length >= 43 && length <= 128 ? CallbackStatus::success : CallbackStatus::invalid));
-    }
-}
-
-TEST_CASE("workshop offline HTTP callback request")
-{
-    using namespace av::workshop;
-    const std::string start = "GET /api/local/workshop/oauth/callback?state=state&code=abcd HTTP/1.1\r\n";
-    const std::string host = "Host: 127.0.0.1:7420\r\n";
-    std::optional<PendingAuth> pending = PendingAuth{"state", std::string(43, 'v')};
-    for (const auto& request : {start + host + host + "\r\n", start + "\r\n", start + host + " Folded: x\r\n\r\n",
-             start + host + "Transfer-Encoding: chunked\r\n\r\n", start + host + "Content-Length: 1\r\n\r\n",
-             start + host + "Content-Length: 0\r\nContent-Length: 0\r\n\r\n", start + host + "\r\nbody",
-             start + host + "Bad Header: x\r\n\r\n", start + host + "\n\n", std::string(8193, 'x')}) {
-        CHECK(handle_auth_request(pending, request).status == CallbackStatus::invalid);
-        CHECK(pending.has_value());
-    }
-    const auto result = handle_auth_request(pending, start + "hOsT: 127.0.0.1:7420\r\nContent-Length: 0\r\n\r\n");
-    CHECK(result.status == CallbackStatus::success);
-    CHECK(result.code == "abcd");
-    CHECK_FALSE(pending.has_value());
-}
-
-TEST_CASE("workshop PKCE generates independent URL-safe tokens")
+TEST_CASE("workshop PKCE hashes the verifier")
 {
     using namespace av::workshop;
     CHECK(pkce_challenge("dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk") ==
         "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM");
-    const auto first = make_pending_auth();
-    const auto second = make_pending_auth();
-    for (const auto* token : {&first.state, &first.verifier, &second.state, &second.verifier}) {
-        CHECK(token->size() == 43);
-        CHECK(token->find_first_not_of("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_") == std::string::npos);
-    }
-    CHECK(first.state != first.verifier);
-    CHECK(first.state != second.state);
-    CHECK(first.verifier != second.verifier);
 }
 TEST_CASE("workshop rolling boards validate responses")
 {
     using namespace av::workshop;
-    CHECK(scores_path("0123456789abcdef") == L"/aimval/workshop/v1/workshop/0123456789abcdef/scores?period=rolling&limit=100");
-    CHECK(scores_path("0123456789AbCdEf") == L"/aimval/workshop/v1/workshop/0123456789abcdef/scores?period=rolling&limit=100");
+    CHECK(scores_path("0123456789abcdef") == L"/aimval/workshop/v1/workshop/0123456789abcdef/scores?period=rolling&limit=100&replay=2");
+    CHECK(scores_path("0123456789abcdef", 3) == L"/aimval/workshop/v1/workshop/0123456789abcdef/scores?period=rolling&limit=100&replay=3");
+    const nlohmann::json health = {{"ok", true}, {"service", "aimval-workshop"}};
+    CHECK_FALSE(supports_dash_dodge_replay(health));
+    CHECK_FALSE(supports_dash_dodge_replay(nullptr));
+    auto current = health;
+    current["replayRules"] = "3";
+    CHECK_FALSE(supports_dash_dodge_replay(current));
+    current["replayRules"] = 2;
+    CHECK_FALSE(supports_dash_dodge_replay(current));
+    current["replayRules"] = 3;
+    CHECK(supports_dash_dodge_replay(current));
+    CHECK(scores_path("0123456789AbCdEf") == L"/aimval/workshop/v1/workshop/0123456789abcdef/scores?period=rolling&limit=100&replay=2");
     CHECK_THROWS(scores_path("invalid"));
     auto empty = nlohmann::json::parse(R"({"top":[],"playerCount":0,"best":null})");
     CHECK_NOTHROW(validate_scores(empty));
@@ -804,8 +761,11 @@ TEST_CASE("Workshop play copy preserves edited files")
     source["items"].push_back(av::sim::new_bot("still", {0, 0, -2}));
     auto published = av::sim::export_scenario(source);
     published["item"]["shareCode"] = "0123456789ABCDEF";
+    published["item"]["updateTime"] = "2026-12-20T00:00:00.000Z";
     CHECK_THROWS(av::workshop::prepare_play_copy("fedcba9876543210", folder, published));
     CHECK_NOTHROW(av::workshop::prepare_play_copy("0123456789abcdef", folder, published));
+    CHECK_NOTHROW(av::workshop::prepare_play_copy("0123456789ABCDEF", folder, published));
+    published["item"]["updateTime"] = "2026-12-21T00:00:00.000Z";
     CHECK_NOTHROW(av::workshop::prepare_play_copy("0123456789ABCDEF", folder, published));
     const auto path = folder / "workshop-0123456789abcdef.json";
     { std::ofstream out(path, std::ios::binary | std::ios::trunc); out << "edited"; }
@@ -815,9 +775,10 @@ TEST_CASE("Workshop play copy preserves edited files")
     CHECK(bytes == "edited");
     in.close();
     auto altered = published;
-    altered["item"]["shareCode"] = "fedcba9876543210";
+    altered["item"]["name"] = "Local edit";
     const auto altered_bytes = altered.dump();
     { std::ofstream out(path, std::ios::binary | std::ios::trunc); out << altered_bytes; }
+    published["item"]["updateTime"] = "2026-12-22T00:00:00.000Z";
     CHECK_THROWS(av::workshop::prepare_play_copy("0123456789abcdef", folder, published));
     std::ifstream altered_in(path, std::ios::binary);
     const std::string actual((std::istreambuf_iterator<char>(altered_in)), {});

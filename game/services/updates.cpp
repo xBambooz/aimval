@@ -140,34 +140,44 @@ void UpdateWatcher::run()
 #endif
         lock.unlock();
         try {
-            const auto config = av::read_json(root_ / L"launcher.json");
-            const auto channel = config.at("channel").get<std::string>();
-            const auto key_text = config.at("key").get<std::string>();
-            const auto count = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, key_text.data(),
-                                                   static_cast<int>(key_text.size()), nullptr, 0);
-            if (!key_text.empty() && !count) throw std::runtime_error("Invalid access key");
-            std::wstring key(count, L'\0');
-            if (count) MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, key_text.data(),
-                                           static_cast<int>(key_text.size()), key.data(), count);
+            using namespace av::installer;
+            const auto current = av::read_json(root_ / L"current.json");
+            const auto channel = current.value("channel", std::string("live"));
+            if (channel != "live" && channel != "dev") throw std::runtime_error("Invalid update channel");
+            std::wstring key;
+            std::string bearer;
+            std::wstring url = std::wstring(live_feed_url) + L"channels.json";
+#ifdef AIMVAL_DISTRIBUTION_TEST
+            if (local_test) {
+                url = std::wstring(test_server) + L"/channels.json";
+                const auto config = av::read_json(root_ / L"launcher.json");
+                key = widen(config.value("key", std::string{}));
+            } else
+#endif
+            if (channel == "dev") {
+                bearer = verified_dev_session();
+                if (bearer.empty()) throw HttpAccessDenied(403, "Dev access is unavailable.");
+                url = std::wstring(dev_feed_url) + L"channels.json";
+            }
             const auto temp = fs::temp_directory_path() /
                 (L"aimval-channels-" + std::to_wstring(GetCurrentProcessId()) + L".json");
             std::error_code ignored;
             fs::remove(temp, ignored);
-            std::wstring url = L"https://bambooz.dev/aimval/channels.json";
-#ifdef AIMVAL_DISTRIBUTION_TEST
-            if (local_test) url = std::wstring(test_server) + L"/channels.json";
-#endif
-            av::installer::download(url, key, temp);
+            DownloadSession().download(url, key, temp, {}, nullptr, {}, bearer);
             std::ifstream input(temp, std::ios::binary);
             const std::string bytes{std::istreambuf_iterator<char>(input), {}};
+            input.close();
             fs::remove(temp, ignored);
-            const auto channels = av::installer::read_channels(bytes);
+            const auto channels = read_channels(bytes);
             const auto found = channels.find(channel);
             if (found != channels.end() && version_token(found->second)) {
                 const auto version = needs_update(running_, found->second) ? found->second : std::string{};
                 std::lock_guard guard(mutex_);
                 pending_ = version.empty() ? std::nullopt : std::optional<std::string>(version);
             }
+        } catch (const av::installer::HttpAccessDenied&) {
+            std::lock_guard guard(mutex_);
+            pending_.reset();
         } catch (const std::exception&) {
             // Retry silently on the next scheduled check.
         }

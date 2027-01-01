@@ -1,5 +1,9 @@
 #include "creator_map.hpp"
+#include "map_turns.hpp"
+#include "ui_map_palette.hpp"
+#include "av/assets/image.hpp"
 #include "creator_detailed.hpp"
+#include "creator_draft_backup.hpp"
 #include "player_settings.hpp"
 #include "av/core/json.hpp"
 #include "av/sim/collision.hpp"
@@ -174,6 +178,46 @@ TEST_CASE("Creator minimap fits its world aspect at different stage sizes")
     CHECK(aimval::creator_map_fit(0, 1, 1, 1)[2] == 0);
 }
 
+TEST_CASE("Menu and editor maps put the attacker spawn at the bottom")
+{
+    // Spawn callouts from each <map>.minimap.json, as 0..1 points on the unturned picture.
+    struct Spawns { const char* map; double attack_u, attack_v, defend_u, defend_v; };
+    for (const auto& s : {Spawns{"ascent", .82, .57, .13, .43}, Spawns{"bonsai", .85, .55, .14, .53},
+             Spawns{"duality", .58, .96, .52, .10}, Spawns{"infinity", .90, .42, .07, .42},
+             Spawns{"jam", .51, .82, .58, .22}, Spawns{"juliett", .47, .99, .34, .22},
+             Spawns{"plummet", .04, .90, .51, .07}, Spawns{"port", .14, .59, .97, .57},
+             Spawns{"rook", .92, .50, .12, .50}, Spawns{"triad", .90, .51, .14, .42}}) {
+        CAPTURE(s.map);
+        const int turns = aimval::menu_map_quarter_turns(s.map);
+        CHECK(aimval::turn_map_point(s.attack_u, s.attack_v, turns)[1] > .8);
+        CHECK(aimval::turn_map_point(s.defend_u, s.defend_v, turns)[1] < .25);
+        // A click on the turned picture lands on the same world point.
+        const auto shown = aimval::turn_map_point(.2, .7, turns);
+        const auto back = aimval::turn_map_point(shown[0], shown[1], 4 - turns);
+        CHECK(back[0] == doctest::Approx(.2));
+        CHECK(back[1] == doctest::Approx(.7));
+    }
+}
+
+TEST_CASE("A turned map picture keeps every pixel under its marker")
+{
+    av::assets::TextureMip mip;
+    mip.width = 3;
+    mip.height = 2;
+    mip.bytes.resize(24);
+    for (std::size_t i = 0; i < mip.bytes.size(); ++i) mip.bytes[i] = std::uint8_t(i);
+    for (int turns = 0; turns < 4; ++turns) {
+        auto turned = mip;
+        aimval::turn_map_picture(turned, turns);
+        CHECK(turned.width == (turns % 2 ? 2 : 3));
+        for (unsigned y = 0; y < 2; ++y) for (unsigned x = 0; x < 3; ++x) {
+            const auto at = aimval::turn_map_point((x + .5) / 3, (y + .5) / 2, turns);
+            const auto px = std::size_t(at[0] * turned.width), py = std::size_t(at[1] * turned.height);
+            CHECK(turned.bytes[(py * turned.width + px) * 4] == mip.bytes[(y * 3 + x) * 4]);
+        }
+    }
+}
+
 TEST_CASE("Creator map pack rejects paths outside the maps folder")
 {
     const auto root = std::filesystem::path(AV_TEST_SCRATCH) / "creator-map-path";
@@ -181,6 +225,68 @@ TEST_CASE("Creator map pack rejects paths outside the maps folder")
     std::ofstream(root / "content/escape.pack").put('x');
     CHECK(aimval::creator_map_pack(root / "data", "../escape").empty());
     std::filesystem::remove_all(root);
+}
+
+TEST_CASE("UI minimap palette preserves native HUD source and keys themed output")
+{
+    const auto& red = aimval::themes.front();
+    const auto& emerald = aimval::resolve_theme("Emerald", true);
+    const aimval::UiMapPalette p{aimval::ui_map_rgb(red.raised), aimval::ui_map_rgb(red.text),
+        aimval::ui_map_rgb(red.accent)};
+    const aimval::UiMapPalette q{aimval::ui_map_rgb(emerald.raised), aimval::ui_map_rgb(emerald.text),
+        aimval::ui_map_rgb(emerald.accent)};
+    const aimval::UiMapRgba yellow{255, 255, 0, 255};
+    const aimval::UiMapRgba green{0, 255, 0, 255};
+    const aimval::UiMapRgba clear{255, 255, 0, 0};
+    const aimval::UiMapRgba gray{255, 255, 255, 255};
+    const auto site = aimval::ui_map_pixel(yellow, p);
+    CHECK((site == aimval::UiMapRgba{155, 51, 63, 255}));
+    CHECK((aimval::ui_map_pixel(green, p) == aimval::UiMapRgba{255, 70, 85, 255}));
+    CHECK((aimval::ui_map_pixel(clear, p) == aimval::UiMapRgba{0, 0, 0, 0}));
+    CHECK((aimval::ui_map_pixel(gray, p) == aimval::UiMapRgba{185, 181, 184, 255}));
+    CHECK(aimval::ui_map_pixel(yellow, q) != site);
+    CHECK((aimval::ui_map_over_paper(clear, p, aimval::ui_map_rgb(red.ink)) ==
+        aimval::UiMapRgba{14, 13, 17, 255}));
+
+    av::assets::Texture texture;
+    texture.format = av::assets::TextureFormat::rgba8;
+    av::assets::TextureMip mip;
+    mip.width = 2;
+    mip.height = 2;
+    mip.bytes = {255, 255, 0, 255, 0, 255, 0, 255, 255, 255, 0, 0, 255, 255, 255, 255};
+    texture.mips.push_back(mip);
+    av::assets::Pack pack;
+    pack.images.push_back({"aim-maps/ascent.minimap.png", texture});
+    const auto key = aimval::ui_map_cache_hash(mip.bytes, 2, 2, p, aimval::ui_map_rgb(red.ink));
+    CHECK(key != aimval::ui_map_cache_hash(mip.bytes, 2, 2, q, aimval::ui_map_rgb(emerald.ink)));
+    auto bytes = mip.bytes;
+    bytes[0] = 254;
+    CHECK(key != aimval::ui_map_cache_hash(bytes, 2, 2, p, aimval::ui_map_rgb(red.ink)));
+    CHECK(key != aimval::ui_map_cache_hash(mip.bytes, 1, 4, p, aimval::ui_map_rgb(red.ink)));
+
+    const auto com = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
+    const auto folder = std::filesystem::path(AV_TEST_SCRATCH) / "creator-map-theme";
+    std::error_code error;
+    std::filesystem::remove_all(folder, error);
+    const auto png = folder / "themed.png";
+    REQUIRE(aimval::write_creator_map_png(png, pack.images.front().texture, red));
+    const auto decoded = av::assets::decode_image(av::assets::read_asset_bytes(png),
+        "themed.png", av::assets::ImageUsage::color);
+    REQUIRE_FALSE(decoded.mips.empty());
+    const auto& actual = decoded.mips.front();
+    CHECK(actual.width == 2);
+    CHECK(actual.height == 2);
+    REQUIRE(actual.bytes.size() == mip.bytes.size());
+    for (std::size_t i = 0; i < mip.bytes.size(); i += 4) {
+        const auto color = aimval::ui_map_over_paper(
+            {mip.bytes[i], mip.bytes[i + 1], mip.bytes[i + 2], mip.bytes[i + 3]}, p,
+            aimval::ui_map_rgb(red.ink));
+        CHECK(std::equal(color.begin(), color.end(), actual.bytes.begin() + i));
+    }
+    // HUD uses map_minimap from the original packed texture, not the UI image.
+    CHECK(av::assets::map_minimap(pack, "ascent").picture.bytes == mip.bytes);
+    std::filesystem::remove_all(folder, error);
+    if (SUCCEEDED(com)) CoUninitialize();
 }
 
 TEST_CASE("Creator map backdrop is a PNG and refreshes when stale")
@@ -244,9 +350,9 @@ TEST_CASE("Creator play and export pack a collision-backed Hunter grid")
     const auto root = fs::path(AV_TEST_SCRATCH) / "creator-hunter";
     const auto folder = root / "aim-maps";
     const auto collision = folder / "pitt.collision.json";
-    const av::FileLayers layers({root});
     fs::create_directories(folder);
     fs::remove(collision);
+    const av::FileLayers layers({root});
 
     auto drill = new_drill("pitt");
     drill["start"] = {{"x", -4}, {"y", 0}, {"z", 3}, {"facing", 0}};
@@ -304,4 +410,34 @@ TEST_CASE("Creator play and export pack a collision-backed Hunter grid")
     CHECK_FALSE(walk_floor(grid, 1, 0));
     CHECK_FALSE(walk_floor(grid, -9, 0));
     fs::remove(collision);
+}
+
+TEST_CASE("Creator backup keeps the current saved edit and never overwrites earlier recovery files")
+{
+    namespace fs = std::filesystem;
+    const auto folder = fs::path(AV_TEST_SCRATCH) /
+        ("creator-recovery-" + std::to_string(GetCurrentProcessId()));
+    fs::remove_all(folder);
+    auto first = av::sim::new_drill();
+    first["name"] = "First unsaved edit";
+    auto document = av::sim::export_creator_draft(first);
+    document["workshop"] = {{"code", "ABC"}, {"own", true}};
+    aimval::save_player_json(folder / "draft.json", document);
+    const auto one = aimval::copy_creator_draft_backup(folder, 123);
+    CHECK(av::read_json(one) == document);
+    CHECK(av::read_json(folder / "draft.json") == document);
+    auto next = document;
+    next["drill"]["name"] = "Second unsaved edit";
+    aimval::save_player_json(folder / "draft.json", next);
+    const auto two = aimval::copy_creator_draft_backup(folder, 123);
+    CHECK(two != one);
+    CHECK(av::read_json(one) == document);
+    CHECK(av::read_json(two) == next);
+
+    // If backup cannot be made, it must fail rather than silently permit mutation.
+    fs::rename(folder / "drafts", folder / "kept-drafts");
+    { std::ofstream blocked(folder / "drafts"); blocked << "not a directory"; }
+    CHECK_THROWS(aimval::copy_creator_draft_backup(folder, 124));
+    CHECK(av::read_json(folder / "draft.json") == next);
+    fs::remove_all(folder);
 }

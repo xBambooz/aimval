@@ -1,12 +1,15 @@
 #include "../../apps/client/drill_recording.hpp"
 #include "player_screens.hpp"
 #include "creator_detailed.hpp"
+#include "creator_draft_backup.hpp"
+#include "map_turns.hpp"
 #include "player_data.hpp"
 #include "player_settings.hpp"
 #include "../services/workshop.hpp"
 #include "../../apps/client/workshop_session.hpp"
 
 #include "av/core/json.hpp"
+#include "av/core/log.hpp"
 #include "av/core/file_layers.hpp"
 #include "av/sim/collision.hpp"
 #include "av/sim/studio.hpp"
@@ -325,6 +328,8 @@ double PlayerScreens::creator_z() const
 void PlayerScreens::creator_new()
 {
     creator_ = av::sim::new_drill("range");
+    creator_workshop_ = json::object();
+    workshop_edit_stale_ = true;
     creator_selected_ = -1;
     creator_cursor_x_ = 0;
     creator_cursor_y_ = 0;
@@ -346,6 +351,8 @@ void PlayerScreens::creator_load()
                 ? av::sim::import_creator_draft(saved)
                 : saved;
             av::sim::normalize(creator_);
+            if (saved.contains("workshop") && saved.at("workshop").is_object())
+                creator_workshop_ = saved.at("workshop");
         } catch (const std::exception&) {
             creator_new();
             creator_status_ = "The draft could not be read; started a new drill.";
@@ -362,11 +369,29 @@ void PlayerScreens::creator_load()
 bool PlayerScreens::creator_save_draft()
 {
     try {
-        save_player_json(creator_folder() / "draft.json", av::sim::export_creator_draft(creator_));
+        auto draft = av::sim::export_creator_draft(creator_);
+        if (!creator_workshop_.empty()) draft["workshop"] = creator_workshop_;
+        save_player_json(creator_folder() / "draft.json", draft);
         creator_status_.clear();
         return true;
     } catch (const std::exception& error) {
         creator_status_ = std::string("Could not save the draft: ") + error.what();
+        return false;
+    }
+}
+
+bool PlayerScreens::creator_backup_before_replace()
+{
+    if (!creator_loaded_) return true;
+    // Save the edit that is actually on screen, not just an older draft on disk.
+    // If either step fails, do not mutate the current editor state.
+    if (!creator_save_draft()) return false;
+    try {
+        const auto stamp = std::chrono::system_clock::now().time_since_epoch().count();
+        (void)copy_creator_draft_backup(creator_folder(), static_cast<std::int64_t>(stamp));
+        return true;
+    } catch (const std::exception& error) {
+        creator_status_ = std::string("Could not back up the current draft: ") + error.what();
         return false;
     }
 }
@@ -403,12 +428,17 @@ void PlayerScreens::creator_import()
             : av::sim::import_drill(av::sim::parse_drill(contents, utf8_path(file.filename())));
         av::sim::normalize(imported);
         const bool empty = imported.at("items").empty();
+        const bool had_draft = creator_loaded_;
+        if (!creator_backup_before_replace()) return;
         creator_ = std::move(imported);
+        creator_workshop_ = contents.contains("workshop") && contents.at("workshop").is_object()
+            ? contents.at("workshop") : json::object();
+        workshop_edit_stale_ = true;
         creator_selected_ = empty ? -1 : 0;
         creator_export_ok_ = false;
         creator_place_loaded_.clear();
         creator_cursor_top_ = false;
-        creator_status_.clear();
+        creator_status_ = had_draft ? "Previous draft backed up in Import drill." : "";
     } catch (const std::exception& error) {
         creator_status_ = std::string("Import failed: ") + error.what();
     }
@@ -551,15 +581,16 @@ void PlayerScreens::creator_project(double x, double z, double& left, double& to
     const double u = (x - bounds[0]) / width;
     const double v = (z - bounds[2]) / depth;
     // Markers and the image share the fitted world-space rectangle.
-    left = u * 100.0;
-    top = v * 100.0;
+    const auto at = turn_map_point(u, v, creator_map_.image ? creator_map_.turns : 0);
+    left = at[0] * 100.0;
+    top = at[1] * 100.0;
 }
 
 void PlayerScreens::creator_unproject(double left, double top, double& x, double& z) const
 {
     const auto bounds = creator_world_bounds();
-    const double u = std::clamp(left / 100.0, 0.0, 1.0);
-    const double v = std::clamp(top / 100.0, 0.0, 1.0);
+    const auto [u, v] = turn_map_point(std::clamp(left / 100.0, 0.0, 1.0),
+        std::clamp(top / 100.0, 0.0, 1.0), 4 - (creator_map_.image ? creator_map_.turns : 0));
     x = bounds[0] + u * (bounds[1] - bounds[0]);
     z = bounds[2] + v * (bounds[3] - bounds[2]);
 }
@@ -888,6 +919,28 @@ std::string PlayerScreens::creator_props_markup()
                 "</div>";
         } else {
             markup += field("HP", "hp", item.value("hp", 150.0));
+            if (item.contains("route") && item["route"].is_array() && item["route"].size() >= 2
+                && item.contains("flash") && item["flash"].is_object()) {
+                const auto& flash = item["flash"];
+                const bool enabled = flash.value("on", false);
+                markup += std::format(
+                    "<div class='creator-prop-actions'><button action='creator-flash-toggle' "
+                    "class='es-control {}'>Flash {}</button></div>",
+                    enabled ? "es-red-wash" : "", enabled ? "on" : "off");
+                if (enabled) {
+                    const double chance = flash.contains("chance") && flash["chance"].is_number()
+                        ? flash["chance"].get<double>() : 100.0;
+                    const double percent = chance > 0 && chance < 100
+                        ? std::clamp(std::round(chance / 5), 1.0, 19.0) * 5 : 100.0;
+                    markup += std::format(
+                        "<div class='creator-field'><label for='creator-flash-chance' "
+                        "style='flex-shrink: 0;'>Flash chance</label>"
+                        "<input id='creator-flash-chance' type='range' field='creator:flash-chance' "
+                        "style='flex-grow: 1; min-width: 0;' min='5' max='100' step='5' value='{:.0f}'/>"
+                        "<span id='creator-flash-value' style='width: 34px; font-size: 12px; "
+                        "text-align: right;'>{:.0f}%</span></div>", percent, percent);
+                }
+            }
             if (av::sim::takes_turn(drill, item)) {
                 markup += "<p class='es-muted'>This bot uses the round pause between turns.</p>";
             } else {
@@ -1070,11 +1123,7 @@ std::string PlayerScreens::creator_props_markup()
     return markup;
 }
 
-PlayerScreens::~PlayerScreens()
-{
-    workshop_sign_in_stop_.request_stop();
-    if (workshop_sign_in_.valid()) workshop_sign_in_.wait();
-}
+PlayerScreens::~PlayerScreens() = default;
 
 void PlayerScreens::request_workshop_identity()
 {
@@ -1088,59 +1137,182 @@ void PlayerScreens::request_workshop_identity()
     } catch (...) {}
 }
 
-void PlayerScreens::update_creator()
+void PlayerScreens::load_workshop_account()
 {
-    if (workshop_publish_.valid() && workshop_publish_.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
-        try {
-            const auto code = workshop_publish_.get();
-            if (!workshop_publish_stale_ && workshop_open_ && workshop_session_ && workshop_session_->token == workshop_publish_token_ && workshop_session_->account_id.value_or("") == workshop_publish_account_)
-                workshop_publish_status_ = "Pending review: " + code;
-        } catch (...) {
-            if (!workshop_publish_stale_ && workshop_open_ && workshop_session_ && workshop_session_->token == workshop_publish_token_ && workshop_session_->account_id.value_or("") == workshop_publish_account_)
-                workshop_publish_status_ = "Publish failed.";
-        }
+    auto session = load_workshop_session(menus_.account_directory());
+    if (session && workshop_session_ && session->token == workshop_session_->token) {
+        session->account_id = workshop_session_->account_id;
+        session->buddies = workshop_session_->buddies;
+    } else {
         clear_workshop_publish();
+        workshop_publish_status_.clear();
+        workshop_score_cache_.reset();
+        ++workshop_score_generation_;
+        workshop_identity_stale_ = true;
     }
-    set_text(document_, "workshop-publish-confirmation", workshop_publish_confirm_ ? "Submit " + markup(workshop_publish_draft_.at("item").at("name").get<std::string>()) + " for public review? <button action='workshop-publish-confirm' class='es-control'>Submit for review</button> <button action='workshop-publish-cancel' class='es-control'>Cancel</button>" : "");
-    set_text(document_, "workshop-publish-status", markup(workshop_publish_status_));
+    workshop_session_ = std::move(session);
+    workshop_account_status_.clear();
+    request_workshop_identity();
+}
+
+// The AimVal account is the only sign in. The Workshop session follows it in and out.
+void PlayerScreens::ensure_workshop_account()
+{
+    if (!Menus::lobby_capture_view().empty()) return;
+    if (const auto dir = menus_.account_directory(); workshop_account_dir_ != dir) {
+        workshop_account_dir_ = dir;
+        workshop_account_tried_ = false;
+        load_workshop_account();
+    }
+    if (!menus_.account_signed_in()) {
+        workshop_account_tried_ = false;
+        workshop_sign_in_stale_ = true;
+        workshop_account_status_.clear();
+        if (workshop_session_) drop_workshop_session();
+        return;
+    }
+    if (workshop_session_ || workshop_account_tried_ || workshop_sign_in_.valid()) return;
+    const auto token = Menus::official_account_token();
+    if (token.empty()) return;
+    workshop_account_tried_ = true;
+    workshop_sign_in_stale_ = false;
+    try {
+        workshop_sign_in_ = std::async(std::launch::async, [token] { return av::workshop::sign_in_with_account(token); });
+    } catch (...) { workshop_account_status_ = "Sign in failed."; }
+}
+
+void PlayerScreens::drop_workshop_session()
+{
+    remove_workshop_session(menus_.account_directory());
+    clear_workshop_publish();
+    workshop_publish_status_.clear();
+    workshop_play_stale_ = true;
+    workshop_like_stale_ = true;
+    workshop_identity_stale_ = true;
+    workshop_score_cache_.reset();
+    ++workshop_score_generation_;
+    if (!workshop_logout_.valid()) {
+        try {
+            workshop_logout_ = std::async(std::launch::async, [token = workshop_session_->token] {
+                try { av::workshop::logout(token); } catch (...) {}
+            });
+        } catch (...) {}
+    }
+    workshop_session_.reset();
+    if (screen_ == Screen::creator && workshop_open_) {
+        set_text(document_, "workshop-results", "");
+        request_workshop();
+    }
+}
+
+void PlayerScreens::poll_workshop_account()
+{
+    const bool catalog = screen_ == Screen::creator && workshop_open_;
+    const bool open = catalog || screen_ == Screen::drills;
+    if (workshop_logout_.valid() && workshop_logout_.wait_for(std::chrono::seconds(0)) == std::future_status::ready)
+        workshop_logout_.get();
     if (workshop_sign_in_.valid() && workshop_sign_in_.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
         try {
             auto session = workshop_sign_in_.get();
-            if (session && !workshop_sign_in_stop_.stop_requested() && workshop_open_) {
-                if (save_workshop_session(menus_.account_directory(), *session)) {
-                    workshop_score_cache_.reset();
-                    ++workshop_score_generation_;
-                    workshop_session_ = std::move(session);
-                    workshop_identity_stale_ = true;
-                    request_workshop_identity();
-                    workshop_account_status_.clear();
+            if (!workshop_sign_in_stale_) {
+                if (!save_workshop_session(menus_.account_directory(), session))
+                    av::log(av::LogLevel::warning, "Workshop session could not be saved");
+                workshop_score_cache_.reset();
+                ++workshop_score_generation_;
+                workshop_session_ = std::move(session);
+                workshop_identity_stale_ = true;
+                request_workshop_identity();
+                workshop_account_status_.clear();
+                if (catalog) {
                     set_text(document_, "workshop-results", "");
                     request_workshop();
-                } else workshop_account_status_ = "Sign in failed.";
+                }
             }
-        } catch (...) { if (!workshop_sign_in_stop_.stop_requested()) workshop_account_status_ = "Sign in failed."; }
+        } catch (...) { if (!workshop_sign_in_stale_) workshop_account_status_ = "Sign in failed."; }
     }
     if (workshop_identity_.valid() && workshop_identity_.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
         bool succeeded = false;
         try {
             auto [token, response] = workshop_identity_.get();
             succeeded = true;
-            if (av::workshop::identity_completion(workshop_identity_stale_, workshop_open_, workshop_session_ && !workshop_session_->token.empty(), true) == av::workshop::IdentityCompletion::apply) {
+            if (av::workshop::identity_completion(workshop_identity_stale_, open, workshop_session_ && !workshop_session_->token.empty(), true) == av::workshop::IdentityCompletion::apply) {
                 const auto previous_account = workshop_session_->account_id;
                 if (av::workshop::apply_identity(*workshop_session_, token, response)) {
                     if (previous_account != workshop_session_->account_id) {
                         clear_workshop_publish();
                         workshop_score_cache_.reset();
                         ++workshop_score_generation_;
-                        if (document_) request_workshop();
+                        if (document_ && catalog) request_workshop();
                     }
                 }
             }
         } catch (...) {}
-        if (av::workshop::identity_completion(workshop_identity_stale_, workshop_open_, workshop_session_ && !workshop_session_->token.empty(), succeeded) == av::workshop::IdentityCompletion::refresh) request_workshop_identity();
+        // A saved session the service no longer accepts is replaced by one fresh sign in.
+        if (!succeeded && !workshop_identity_stale_ && !workshop_account_tried_ && workshop_session_ && !workshop_session_->account_id)
+            workshop_session_.reset();
+        if (av::workshop::identity_completion(workshop_identity_stale_, open, workshop_session_ && !workshop_session_->token.empty(), succeeded) == av::workshop::IdentityCompletion::refresh) request_workshop_identity();
     }
-    if (workshop_logout_.valid() && workshop_logout_.wait_for(std::chrono::seconds(0)) == std::future_status::ready)
-        workshop_logout_.get();
+}
+
+void PlayerScreens::watch_workshop_run(const std::string& code, int place, std::string name, double score)
+{
+    if (place < 1 || place > 10) throw std::runtime_error("Invalid replay place");
+    menus_.replay_return = screen_;
+    workshop_play_token_ = workshop_session_ ? workshop_session_->token : std::string{};
+    workshop_play_stale_ = false;
+    workshop_play_code_ = code;
+    workshop_play_ = std::async(std::launch::async, [code, place, name = std::move(name), score] {
+        const auto run = av::workshop::download_run(code, place);
+        std::string reason;
+        auto recording = av::client::DrillRecording::from_json(run.at("recording"), &reason);
+        if (!recording && !reason.empty()) throw std::runtime_error(reason);
+        if (!recording || !recording->agent() || !recording->movement_ruleset() || recording->inputs().empty())
+            throw std::runtime_error("Invalid replay");
+        auto drill = av::sim::parse_drill(run.contains("drill") ? run.at("drill") : av::workshop::download(code), "workshop.json");
+        if (drill.item.shareCode != code) throw std::runtime_error("Replay drill code does not match");
+        if (recording->seed() != static_cast<std::uint32_t>(drill.doc.meta.seed)) throw std::runtime_error("Replay seed does not match drill");
+        return WorkshopOrigin{std::move(drill), code, {}, true, false, std::make_shared<av::client::DrillRecording>(std::move(*recording)), false, name, score};
+    });
+}
+
+void PlayerScreens::update_creator()
+{
+    if (workshop_publish_.valid() && workshop_publish_.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
+        try {
+            const auto code = workshop_publish_.get();
+            if (!workshop_publish_stale_ && workshop_open_ && workshop_session_ && workshop_session_->token == workshop_publish_token_ && workshop_session_->account_id.value_or("") == workshop_publish_account_) {
+                if (workshop_updating_.empty()) {
+                    workshop_publish_status_ = "Pending review: " + code;
+                } else {
+                    if (creator_workshop_.value("code", std::string{}) == workshop_updating_) {
+                        creator_workshop_["revision"] = code;
+                        creator_save_draft();
+                    }
+                    workshop_publish_status_ = "Drill updated.";
+                    request_workshop();
+                }
+            }
+        } catch (const std::exception& error) {
+            if (!workshop_publish_stale_ && workshop_open_ && workshop_session_ && workshop_session_->token == workshop_publish_token_ && workshop_session_->account_id.value_or("") == workshop_publish_account_)
+                workshop_publish_status_ = std::string("Publish failed: ") + error.what();
+        }
+        workshop_updating_.clear();
+        clear_workshop_publish();
+    }
+    if (auto* button = document_ ? document_->GetElementById("workshop-publish") : nullptr)
+        set_text_if_changed(*button, markup(tr(creator_workshop_.value("own", false) ? "Update published drill" : "Publish draft")));
+    const bool update = workshop_publish_confirm_ &&
+        workshop_publish_draft_.value("edit", json::object()).value("own", false);
+    set_text(document_, "workshop-publish-confirmation", workshop_publish_confirm_
+        ? markup(tr(update ? "Update" : "Submit for review")) + " " +
+            markup(workshop_publish_draft_.at("item").at("name").get<std::string>()) +
+            "? <button action='workshop-publish-confirm' class='es-control'>" +
+            markup(tr(update ? "Update drill" : "Submit for review")) +
+            "</button> <button action='workshop-publish-cancel' class='es-control'>" + markup(tr("Cancel")) + "</button>"
+        : "");
+    set_text(document_, "workshop-publish-status", markup(workshop_publish_status_));
+    poll_workshop_account();
+    if (workshop_open_) ensure_workshop_account();
     if (workshop_like_.valid() && workshop_like_.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
         auto [token, success] = workshop_like_.get();
         if (!workshop_like_stale_ && workshop_open_ && workshop_session_ && workshop_session_->token == token) {
@@ -1148,8 +1320,43 @@ void PlayerScreens::update_creator()
             else creator_status_ = "Could not update like.";
         }
     }
-    set_text(document_, "workshop-sign-in", workshop_sign_in_.valid() ? (workshop_sign_in_stop_.stop_requested() ? tr("Cancelling") : tr("Cancel")) : (workshop_session_ ? tr("Sign out") : (workshop_logout_.valid() ? tr("Signing out") : tr("Sign in with Discord"))));
-    set_text(document_, "workshop-account-status", markup(workshop_account_status_.empty() && workshop_session_ ? workshop_session_->name : workshop_account_status_));
+    if (workshop_edit_.valid() && workshop_edit_.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
+        try {
+            const auto source = workshop_edit_.get();
+            if (!workshop_edit_stale_ && workshop_open_ &&
+                workshop_edit_token_ == (workshop_session_ ? workshop_session_->token : std::string{})) {
+                const auto drill = av::sim::parse_drill(source, "workshop.json");
+                const auto revision = source.at("item").at("updateTime").get<std::string>();
+                const bool own = source.at("edit").value("own", false);
+                const auto same = creator_workshop_.value("code", std::string{}) == drill.item.shareCode &&
+                    creator_workshop_.value("revision", std::string{}) == revision &&
+                    creator_workshop_.value("own", false) == own;
+                if (!same) {
+                    auto imported = av::sim::import_drill(drill);
+                    av::sim::normalize(imported);
+                    if (!creator_save_draft()) throw std::runtime_error(creator_status_);
+                    const auto backup = creator_folder() / "drafts";
+                    std::filesystem::create_directories(backup);
+                    const auto stamp = std::chrono::system_clock::now().time_since_epoch().count();
+                    std::filesystem::copy_file(creator_folder() / "draft.json", backup / ("draft-" + std::to_string(stamp) + ".json"));
+                    creator_ = std::move(imported);
+                    creator_workshop_ = {{"code", drill.item.shareCode}, {"revision", revision}, {"own", own}};
+                    creator_selected_ = creator_.at("items").empty() ? -1 : 0;
+                    creator_export_ok_ = false;
+                    creator_place_loaded_.clear();
+                    creator_cursor_top_ = false;
+                    creator_save_draft();
+                }
+                workshop_open_ = false;
+                workshop_scores_open_ = false;
+                workshop_play_stale_ = true;
+            }
+        } catch (const std::exception& error) {
+            if (!workshop_edit_stale_ && workshop_open_)
+                workshop_publish_status_ = std::string("Could not open drill: ") + error.what();
+        }
+    }
+    set_text(document_, "workshop-account-status", markup(tr(workshop_account_status_)));
     if (!creator_loaded_) {
         creator_load();
     }
@@ -1159,6 +1366,7 @@ void PlayerScreens::update_creator()
     if (workshop_catalog_.valid() && workshop_catalog_.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
         try {
             auto catalog = workshop_catalog_.get();
+            if (catalog.value("downloadsRefreshed", false)) menus_.refresh_creator_drills();
             if (workshop_open_ && !workshop_stale_) {
                 workshop_page_ = std::max(1, catalog.value("page", 1));
                 workshop_page_size_ = std::max(1, catalog.value("pageSize", 1));
@@ -1184,21 +1392,35 @@ void PlayerScreens::update_creator()
                     if (featured && item.contains("playersWeek") && item.at("playersWeek").is_number_integer() && item.at("playersWeek").get<long long>() >= 0)
                         standing = tr("Weekly players") == "Weekly players" ? std::to_string(item.at("playersWeek").get<long long>()) + (item.at("playersWeek").get<long long>() == 1 ? " player this week" : " players this week") : markup(tr("Weekly players")) + " " + std::to_string(item.at("playersWeek").get<long long>());
                     const auto likes = item.value("likes", 0);
-                    std::string details = markup(av::workshop::catalog_map_id(item));
+                    const auto map = av::workshop::catalog_map_id(item);
+                    std::string details = markup(menus_.map_name(map));
+                    auto photo = "ui/menu/maps/" + map + "-large.jpg";
+                    if (!has_asset(photo)) photo = "ui/menu/maps/range-large.jpg";
+                    const auto art = has_asset(photo) ? std::format("style='decorator:image(/{} cover)'", markup(photo)) : "";
                     auto append_detail = [&](const std::string& value) { if (!value.empty()) { if (!details.empty()) details += " | "; details += value; } };
                     const bool coach = item.contains("coach") && item.at("coach").is_boolean() && item.at("coach").get<bool>();
                     if (featured && coach && item.contains("authorName") && item.at("authorName").is_string()) append_detail(markup(item.at("authorName").get<std::string>()));
                     if (coach) append_detail(markup(tr("Verified coach")));
-                    results += std::string("<div class='workshop-result'><div class='workshop-result-title'>") + (featured ? markup(tr("Drill of the week")) + ": " : "") + markup(item.value("title", std::string{})) + "</div><div class='workshop-result-map'>" +
-                        details + "</div><div class='workshop-result-likes'>" +
+                    if (const auto source = item.find("basedOn"); source != item.end() && source->is_object())
+                        append_detail(markup(tr("Based on")) + " " + markup(source->value("title", std::string{})) +
+                            " " + markup(tr("by")) + " " + markup(source->value("author", std::string{})));
+                    const bool ranked = item.value("ranked", false);
+                    if (ranked) append_detail(markup(tr("Ranked")));
+                    append_detail(standing);
+                    results += "<div class='workshop-result'><div class='workshop-photo es-soft' " + art +
+                        "></div><div class='workshop-result-info'><strong>" +
+                        (featured ? markup(tr("Drill of the week")) + ": " : "") +
+                        markup(item.value("title", std::string{})) +
+                        "</strong><div class='es-muted'>" + details +
+                        "</div></div><div class='workshop-result-actions'>" +
                         (workshop_session_ && item.contains("liked") && item.at("liked").is_boolean()
                             ? "<button action='workshop-like' code='" + markup(code) + "' liked='" + (item.at("liked").get<bool>() ? "1" : "0") + "' class='es-control'>" + markup(tr(item.at("liked").get<bool>() ? "Unlike" : "Like")) + " (" + std::to_string(likes) + ")</button>"
-                            : (tr("Likes") == "Likes" ? std::to_string(likes) + (likes == 1 ? " like" : " likes") : markup(tr("Likes")) + " " + std::to_string(likes))) + "</div><div class='workshop-result-standing'>" +
-                        (item.value("ranked", false) ? markup(tr("Ranked")) + " " : "") + standing + "</div><div class='workshop-result-actions'><button action=\"workshop-play\" code=\"" + markup(code) + "\" ranked=\"" + (item.value("ranked", false) ? "1" : "0") + "\" class=\"es-control\">" + markup(tr("Play")) + "</button> " +
-                        (item.value("ranked", false) && workshop_session_ && !workshop_session_->token.empty() && workshop_session_->account_id && !workshop_session_->account_id->empty()
-                            ? "<button action=\"workshop-play\" code=\"" + markup(code) + "\" ranked=\"1\" share=\"1\" class=\"es-control\">" + markup(tr("Play & post replay publicly")) + "</button> " : "") +
+                            : "<span class='es-muted'>" + (tr("Likes") == "Likes" ? std::to_string(likes) + (likes == 1 ? " like" : " likes") : markup(tr("Likes")) + " " + std::to_string(likes)) + "</span>") +
+                        "<button action=\"workshop-play\" code=\"" + markup(code) + "\" ranked=\"" +
+                        (ranked ? "1" : "0") + "\" class=\"es-control\">" + markup(tr("Play")) + "</button> " +
                         "<button action=\"creator-download\" code=\"" +
-                        markup(code) + "\" class=\"es-control\">" + markup(tr("Download")) + "</button> <button action=\"workshop-scores\" code=\"" +
+                        markup(code) + "\" class=\"es-control\">" + markup(tr("Download")) + "</button> <button action=\"workshop-edit\" code=\"" +
+                        markup(code) + "\" class=\"es-control\">" + markup(tr("Edit")) + "</button> <button action=\"workshop-scores\" code=\"" +
                         markup(code) + "\" class=\"es-control\">" + markup(tr("Scores")) + "</button></div></div>";
                 };
                 std::string featured_code;
@@ -1238,7 +1460,10 @@ void PlayerScreens::update_creator()
                     for (const auto* item : items) { if (!codes.empty()) codes += ","; codes += item->at("shareCode").get<std::string>(); }
                     auto coach_attr = markup(name);
                     for (std::size_t pos = 0; (pos = coach_attr.find('\'', pos)) != std::string::npos; pos += 5) coach_attr.replace(pos, 1, "&#39;");
-                    results += "<div class='workshop-result-title'>" + markup(tr("Coach picks")) + ": " + markup(name) + "</div><button action='workshop-coach-playlist' coach='" + coach_attr + "' codes='" + markup(codes) + "' class='es-control'>" + markup(tr("Add to playlists")) + "</button>";
+                    results += "<div class='workshop-row workshop-coach'><h2>" + markup(tr("Coach picks")) +
+                        ": " + markup(name) + "</h2><button action='workshop-coach-playlist' coach='" +
+                        coach_attr + "' codes='" + markup(codes) + "' class='es-control'>" +
+                        markup(tr("Add to playlists")) + "</button></div>";
                     for (const auto* item : items) {
                         auto code = item->at("shareCode").get<std::string>();
                         std::transform(code.begin(), code.end(), code.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
@@ -1297,7 +1522,8 @@ void PlayerScreens::update_creator()
                     rows += std::format("<div class='workshop-score-row'><span>{}</span><span>{}</span><span>{:.0f}</span><span>{:.2f}s</span><span>{:.1f}%</span><span>{}</span></div>",
                         row.at("rank").get<int>(), markup(row.at("name").get<std::string>()), row.at("score").get<double>(),
                         row.at("seconds").get<double>(), row.at("accuracy").get<double>() * 100.0,
-                        available ? std::format("<button action=\"workshop-watch\" place=\"{}\" class=\"es-control\">{}</button>", rank, markup(tr("Watch"))) : std::string{});
+                        available ? std::format("<button action=\"workshop-watch\" place=\"{}\" player=\"{}\" score=\"{}\" class=\"es-control\">{}</button>", rank,
+                            markup(row.at("name").get<std::string>()), row.at("score").get<double>(), markup(tr("Watch"))) : std::string{});
                 }
                 const auto best = [this](const nlohmann::json& board) {
                     if (!workshop_session_ || workshop_session_->token.empty() || !workshop_session_->account_id || workshop_session_->account_id->empty() || workshop_identity_.valid() || workshop_identity_stale_ || !board.contains("best") || board.at("best").is_null()) return std::string{};
@@ -1338,7 +1564,6 @@ void PlayerScreens::update_creator()
     set_text(document_, "workshop-search-label", tr("Search"));
     set_text(document_, "workshop-map-label", tr("Map"));
     set_text(document_, "workshop-search", tr("Search"));
-    set_text(document_, "workshop-publish", tr("Publish draft"));
     set_text(document_, "workshop-share-label", tr("Share code"));
     set_text(document_, "workshop-download", tr("Download"));
     set_text(document_, "workshop-prev", tr("Previous"));
@@ -1349,12 +1574,14 @@ void PlayerScreens::update_creator()
     set_text(document_, "workshop-ranked", tr(workshop_ranked_ ? "Ranked" : "All"));
     const auto place = creator_.value("place", std::string("range"));
     if (place != creator_place_loaded_) {
-        creator_map_ = load_creator_map(data_, place);
+        creator_map_ = load_creator_map(data_, place, theme_ ? *theme_ : themes.front());
         creator_place_loaded_ = place;
     }
     if (auto* image = document_->GetElementById("creator-map-img")) {
         if (creator_map_.image) {
-            image->SetAttribute("src", creator_map_.source);
+            if (image->GetAttribute<Rml::String>("src", {}) != creator_map_.source) {
+                image->SetAttribute("src", creator_map_.source);
+            }
             image->SetClass("is-hidden", false);
         } else {
             image->SetClass("is-hidden", true);
@@ -1375,24 +1602,32 @@ void PlayerScreens::update_creator()
             note->SetAttribute("value", creator_.value("note", std::string()));
         }
     }
-    std::string maps;
     const auto place_now = creator_.value("place", std::string("range"));
     const bool boxyard_on =
         place_now == "range" && creator_.value("floorSurface", std::string()) == "crates";
-    maps += std::format("<button action='creator-place' map-id='range' class='es-control {}'>Range</button>",
-        place_now == "range" && !boxyard_on ? "es-red-wash" : "");
-    for (const auto map_id : av::sim::upstream_map_ids()) {
-        maps += std::format(
-            "<button action='creator-place' map-id='{}' class='es-control {}'>{}</button>",
-            map_id, place_now == map_id ? "es-red-wash" : "",
-            PlayerScreens::markup(menus_.map_name(std::string(map_id))));
-        if (map_id == "aimrush2") {
-            maps += std::format(
-                "<button action='creator-place' map-id='boxyard' class='es-control {}'>Boxyard</button>",
-                boxyard_on ? "es-red-wash" : "");
-        }
+    auto* place_choice = document_->GetElementById("creator-place-choice");
+    auto* place_options = document_->GetElementById("creator-place-options");
+    std::string maps;
+    const auto choice_art = [&](std::string_view id) {
+        const auto photo = std::format("ui/menu/maps/{}-large.jpg", id == "boxyard" ? "range" : id);
+        if (!has_asset(photo)) return std::string{};
+        return std::format("<menu-clip class='creator-place-art' still='/{}' aria-hidden='true'/><span class='creator-place-fade'></span>", photo);
+    };
+    const auto add_place = [&](std::string_view id, const std::string& label) {
+        const bool selected = id == (boxyard_on ? "boxyard" : place_now);
+        maps += std::format("<button action='creator-place' map-id='{}' class='es-control {}'>"
+                            "{}<span class='creator-place-name'>{}</span></button>",
+                            id, selected ? "es-red-wash" : "", choice_art(id), markup(label));
+    };
+    add_place("range", tr("Range"));
+    for (const auto id : av::sim::upstream_map_ids()) {
+        add_place(id, menus_.map_name(std::string(id)));
+        if (id == "aimrush2") add_place("boxyard", tr("Boxyard"));
     }
-    set_text(document_, "creator-maps", maps);
+    set_text_if_changed(*place_options, maps);
+    set_text_if_changed(*place_choice, choice_art(place_now) + "<span class='creator-place-name'>" +
+        markup(boxyard_on ? tr("Boxyard") : place_now == "range" ? tr("Range") : menus_.map_name(place_now)) +
+        "</span><span class='creator-place-arrow'></span>");
 
     std::string adds;
     for (const auto& [action, label] : std::vector<std::pair<const char*, const char*>>{
@@ -1413,9 +1648,9 @@ void PlayerScreens::update_creator()
             "<button action='creator-add-block' shape='{}' class='es-control'>{}</button>", shape,
             label);
     }
-    set_text(document_, "creator-adds", adds);
-    set_text(document_, "creator-items", creator_items_markup());
-    set_text(document_, "creator-props", creator_props_markup());
+    set_text_if_changed(*document_->GetElementById("creator-adds"), adds);
+    set_text_if_changed(*document_->GetElementById("creator-items"), creator_items_markup());
+    set_text_if_changed(*document_->GetElementById("creator-props"), creator_props_markup());
     set_text(document_, "creator-markers", creator_view_markup());
 
     std::string runs;
@@ -1451,8 +1686,9 @@ void PlayerScreens::layout_creator_map()
     auto* stage = document_->GetElementById("creator-map");
     if (!stage) return;
     const auto bounds = creator_world_bounds();
-    const auto rect = creator_map_fit(stage->GetClientWidth(), stage->GetClientHeight(),
-        bounds[1] - bounds[0], bounds[3] - bounds[2]);
+    double across = bounds[1] - bounds[0], down = bounds[3] - bounds[2];
+    if (creator_map_.image && creator_map_.turns % 2) std::swap(across, down);
+    const auto rect = creator_map_fit(stage->GetClientWidth(), stage->GetClientHeight(), across, down);
     for (const auto* id : {"creator-map-img", "creator-markers"}) {
         if (auto* element = document_->GetElementById(id)) {
             element->SetProperty("left", std::format("{:.3f}px", rect[0]));
@@ -1667,7 +1903,20 @@ bool PlayerScreens::handle_creator_field(const std::string& field, const std::st
         return false;
     }
     auto& item = creator_["items"][creator_selected_];
-    if (key == "hp" || key == "dotHp") {
+    if (key == "flash-chance") {
+        auto& flash = item["flash"];
+        const auto percent = std::clamp(std::round(value / 5), 1.0, 20.0) * 5;
+        if (percent == 100) {
+            flash.erase("chance");
+        } else {
+            flash["chance"] = percent;
+        }
+        if (auto* label = document_->GetElementById("creator-flash-value")) {
+            label->SetInnerRML(std::format("{:.0f}%", percent));
+        }
+        // Keep the active range input in place while dragging.
+        return false;
+    } else if (key == "hp" || key == "dotHp") {
         item[key] = std::clamp(std::round(value), 1.0, 1000.0);
     } else if (key == "leaveAfter") {
         item[key] = std::clamp(value, 0.0, 30.0);
@@ -1706,8 +1955,9 @@ void PlayerScreens::request_workshop()
     const bool ranked = workshop_ranked_;
     const std::string token = workshop_session_ ? workshop_session_->token : std::string{};
     try {
-        workshop_catalog_ = std::async(std::launch::async, [query, map, page, sort, ranked, token] {
+        workshop_catalog_ = std::async(std::launch::async, [query, map, page, sort, ranked, token, folder = creator_folder()] {
             auto result = av::workshop::catalog(query, map, page, sort, ranked, token);
+            result["downloadsRefreshed"] = av::workshop::refresh_downloads(folder, result.at("items"));
             if (ranked) {
                 try { result["boards"] = av::workshop::boards().at("boards"); } catch (...) {}
             }
@@ -1730,51 +1980,24 @@ bool PlayerScreens::handle_creator_action(const std::string& action, Rml::Elemen
     if (action == "creator-play" || action == "creator-download" || action == "creator-back")
         workshop_play_stale_ = true;
     if (action == "workshop-close") {
+        workshop_edit_stale_ = true;
         clear_workshop_publish();
         workshop_publish_status_.clear();
         workshop_play_stale_ = true;
-        workshop_sign_in_stop_.request_stop();
         workshop_scores_pending_.clear();
         workshop_open_ = false;
         workshop_stale_ = true;
         workshop_scores_open_ = false;
         ++workshop_scores_generation_;
-    } else if (action == "workshop-sign-in") {
-        clear_workshop_publish();
-        workshop_publish_status_.clear();
-        if (workshop_sign_in_.valid()) {
-            workshop_sign_in_stop_.request_stop();
-        } else if (workshop_session_) {
-            if (!remove_workshop_session(menus_.account_directory())) {
-                workshop_account_status_ = "Sign out failed.";
-            } else {
-                auto token = std::move(workshop_session_->token);
-                workshop_play_stale_ = true;
-                workshop_like_stale_ = true;
-                workshop_identity_stale_ = true;
-                workshop_score_cache_.reset();
-                ++workshop_score_generation_;
-                workshop_session_.reset();
-                workshop_account_status_.clear();
-                if (workshop_open_) {
-                    set_text(document_, "workshop-results", "");
-                    request_workshop();
-                }
-                if (!workshop_logout_.valid())
-                    workshop_logout_ = std::async(std::launch::async, [token = std::move(token)] {
-                        try { av::workshop::logout(token); } catch (...) {}
-                    });
-            }
-        } else if (!workshop_logout_.valid()) {
-            workshop_sign_in_stop_ = std::stop_source{};
-            workshop_account_status_.clear();
-            const auto stop = workshop_sign_in_stop_.get_token();
-            workshop_sign_in_ = std::async(std::launch::async, [stop] {
-                return av::workshop::sign_in(stop, [](const std::string& url) {
-                    const std::wstring wide(url.begin(), url.end());
-                    if (reinterpret_cast<INT_PTR>(ShellExecuteW(nullptr, L"open", wide.c_str(), nullptr, nullptr, SW_SHOWNORMAL)) <= 32)
-                        throw std::runtime_error("Could not open browser");
-                });
+    } else if (action == "workshop-edit") {
+        if (workshop_open_ && !workshop_edit_.valid() && !workshop_publish_.valid()) {
+            const auto code = element->GetAttribute<Rml::String>("code", "");
+            workshop_edit_token_ = workshop_session_ ? workshop_session_->token : std::string{};
+            workshop_edit_stale_ = false;
+            workshop_play_stale_ = true;
+            workshop_publish_status_ = tr("Opening drill...");
+            workshop_edit_ = std::async(std::launch::async, [code, token = workshop_edit_token_] {
+                return av::workshop::download_for_edit(code, token);
             });
         }
     } else if (action == "workshop-publish-cancel") {
@@ -1782,12 +2005,14 @@ bool PlayerScreens::handle_creator_action(const std::string& action, Rml::Elemen
     } else if (action == "workshop-publish") {
         if (Menus::lobby_capture_view().empty() && workshop_open_ && !workshop_publish_.valid()) {
             if (!workshop_session_ || workshop_session_->token.empty() || !workshop_session_->account_id || workshop_session_->account_id->empty() || workshop_identity_.valid() || workshop_identity_stale_) {
-                workshop_publish_status_ = "Sign in and confirm your Workshop account first.";
+                workshop_publish_status_ = menus_.account_signed_in()
+                    ? "Checking your account. Try again in a moment." : "Sign in with Discord at the top right first.";
             } else try {
                 workshop_publish_draft_ = export_creator_scenario(av::FileLayers::upward(data_.parent_path()), creator_);
                 workshop_publish_draft_.at("item").at("name").get<std::string>();
                 workshop_publish_draft_.at("item").at("description").get<std::string>();
                 workshop_publish_draft_.at("scene").at("doc");
+                workshop_publish_draft_["edit"] = creator_workshop_;
                 workshop_publish_token_ = workshop_session_->token;
                 workshop_publish_account_ = *workshop_session_->account_id;
                 workshop_publish_confirm_ = true;
@@ -1802,9 +2027,17 @@ bool PlayerScreens::handle_creator_action(const std::string& action, Rml::Elemen
                 const auto title = item.at("name").get<std::string>();
                 const auto description = item.at("description").get<std::string>();
                 const auto doc = workshop_publish_draft_.at("scene").at("doc");
+                const auto& edit = workshop_publish_draft_.at("edit");
+                const auto code = edit.value("code", std::string{});
+                const auto revision = edit.value("revision", std::string{});
+                const bool update = edit.value("own", false) && !code.empty();
                 workshop_publish_stale_ = false;
-                workshop_publish_ = std::async(std::launch::async, [session, title, description, doc] { return av::workshop::publish_drill(session, title, description, doc); });
-                workshop_publish_status_ = "Submitting for review...";
+                workshop_updating_ = update ? code : std::string{};
+                workshop_publish_ = std::async(std::launch::async, [session, title, description, doc, code, revision, update] {
+                    return update ? av::workshop::update_drill(session, code, revision, title, description, doc)
+                                  : av::workshop::publish_drill(session, title, description, doc, code);
+                });
+                workshop_publish_status_ = update ? tr("Updating drill...") : tr("Submitting for review...");
             } catch (...) { workshop_publish_status_ = "Publish failed."; }
         }
         workshop_publish_confirm_ = false;
@@ -1860,20 +2093,8 @@ bool PlayerScreens::handle_creator_action(const std::string& action, Rml::Elemen
         creator_status_ = "Loading scores...";
     } else if (action == "creator-workshop" || action == "workshop-search" || action == "workshop-sort" || action == "workshop-ranked" || action == "workshop-prev" || action == "workshop-next") {
         if (action == "creator-workshop") {
-            auto session = load_workshop_session(menus_.account_directory());
-            if (session && workshop_session_ && session->token == workshop_session_->token) {
-                session->account_id = workshop_session_->account_id;
-                session->buddies = workshop_session_->buddies;
-            } else {
-                clear_workshop_publish();
-                workshop_publish_status_.clear();
-                workshop_score_cache_.reset();
-                ++workshop_score_generation_;
-                workshop_identity_stale_ = true;
-            }
-            workshop_session_ = std::move(session);
-            workshop_account_status_.clear();
-            request_workshop_identity();
+            workshop_account_dir_.reset();
+            ensure_workshop_account();
         }
         workshop_open_ = true;
         if (action == "creator-workshop" || action == "workshop-search") workshop_page_ = 1;
@@ -1883,7 +2104,10 @@ bool PlayerScreens::handle_creator_action(const std::string& action, Rml::Elemen
         if (action == "workshop-next" && static_cast<long long>(workshop_page_) * workshop_page_size_ < workshop_total_) ++workshop_page_;
         request_workshop();
     } else if (action == "creator-new") {
+        const bool had_draft = creator_loaded_;
+        if (!creator_backup_before_replace()) return true;
         creator_new();
+        if (had_draft) creator_status_ = "Previous draft backed up in Import drill.";
     } else if (action == "creator-save") {
         creator_save_draft();
     } else if (action == "creator-export") {
@@ -1893,27 +2117,13 @@ bool PlayerScreens::handle_creator_action(const std::string& action, Rml::Elemen
     } else if (action == "workshop-watch") {
         if (workshop_open_ && workshop_scores_open_ && !workshop_scores_code_.empty() && !workshop_play_.valid()) {
             try {
-                const auto code = workshop_scores_code_;
-                const auto place = element->GetAttribute<int>("place", 0);
-                if (place < 1 || place > 10) throw std::runtime_error("Invalid replay place");
-                const auto folder = creator_folder();
-                workshop_play_token_ = workshop_session_ ? workshop_session_->token : std::string{};
-                workshop_play_stale_ = false;
-                workshop_play_code_ = code;
-                workshop_play_ = std::async(std::launch::async, [code, place, folder] {
-                    auto recording = av::client::DrillRecording::from_json(nlohmann::json::parse(av::workshop::download_run(code, place)));
-                    if (!recording || !recording->agent() || !recording->movement_ruleset() || recording->inputs().empty())
-                        throw std::runtime_error("Invalid replay");
-                    auto published = av::workshop::download(code);
-                    auto drill = av::sim::parse_drill(published, "workshop.json");
-                    if (recording->seed() != static_cast<std::uint32_t>(drill.doc.meta.seed)) throw std::runtime_error("Replay seed does not match drill");
-                    return WorkshopOrigin{av::workshop::prepare_play_copy(code, folder, published), code, {}, true, false, std::make_shared<av::client::DrillRecording>(std::move(*recording))};
-                });
+                watch_workshop_run(workshop_scores_code_, element->GetAttribute<int>("place", 0),
+                    element->GetAttribute<Rml::String>("player", ""), element->GetAttribute<double>("score", 0));
                 creator_status_ = "Preparing replay...";
             } catch (const std::exception& error) { creator_status_ = std::string("Watch failed: ") + error.what(); }
         }
     } else if (action == "workshop-play") {
-        if (workshop_open_) {
+        if (workshop_open_ || (screen_ == Screen::drills && home_active_)) {
             const auto code = element->GetAttribute<Rml::String>("code", "");
             const bool ranked = element->GetAttribute<Rml::String>("ranked", "0") == "1";
             if (workshop_play_.valid()) {
@@ -1925,7 +2135,7 @@ bool PlayerScreens::handle_creator_action(const std::string& action, Rml::Elemen
                 try {
                     const auto folder = creator_folder();
                     const auto account_id = workshop_session_ ? workshop_session_->account_id.value_or("") : std::string{};
-                    const bool share_replay = element->GetAttribute<Rml::String>("share", "0") == "1" && ranked &&
+                    const bool share_replay = menus_.settings_.share_ranked_replays && ranked &&
                         workshop_session_ && !workshop_session_->token.empty() && !account_id.empty();
                     workshop_play_token_ = workshop_session_ ? workshop_session_->token : std::string{};
                     workshop_play_stale_ = false;
@@ -1946,7 +2156,7 @@ bool PlayerScreens::handle_creator_action(const std::string& action, Rml::Elemen
             try {
                 const auto folder = creator_folder();
                 creator_download_ = std::async(std::launch::async, [code, folder] {
-                    av::workshop::save_drill(code, folder, av::workshop::download(code));
+                    (void)av::workshop::prepare_play_copy(code, folder, av::workshop::download(code));
                 });
                 creator_status_ = "Downloading drill...";
             } catch (const std::exception& error) {
@@ -2009,7 +2219,12 @@ bool PlayerScreens::handle_creator_action(const std::string& action, Rml::Elemen
                 creator_status_ = std::string("Could not start the drill: ") + error.what();
             }
         }
-    } else if (action == "creator-place") {
+    } else if (action == "creator-place-toggle" || action == "creator-place") {
+        auto* options = document_->GetElementById("creator-place-options");
+        const bool open = action == "creator-place-toggle" && options->IsClassSet("is-hidden");
+        options->SetClass("is-hidden", !open);
+        document_->GetElementById("creator-place-choice")->SetAttribute("aria-expanded", open ? "true" : "false");
+        if (action == "creator-place-toggle") return true;
         const auto picked = element->GetAttribute<Rml::String>("map-id", "range");
         creator_cursor_top_ = false;
         if (picked == "boxyard") {
@@ -2074,6 +2289,12 @@ bool PlayerScreens::handle_creator_action(const std::string& action, Rml::Elemen
                     point["z"] = point.value("z", 0.0) + dz;
                 }
             }
+        }
+    } else if (action == "creator-flash-toggle") {
+        if (creator_selected_ >= 0
+            && static_cast<std::size_t>(creator_selected_) < creator_["items"].size()) {
+            auto& flash = creator_["items"][creator_selected_]["flash"];
+            flash["on"] = !flash.value("on", false);
         }
     } else if (action == "creator-trigger") {
         if (creator_selected_ >= 0

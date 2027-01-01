@@ -16,6 +16,12 @@ struct SkinItem {
     std::string image_asset;
     bool has_pack{};
     bool local_vfx{};
+    std::string legacy_id;
+
+    [[nodiscard]] bool matches(std::string_view selection) const noexcept
+    {
+        return id == selection || (!legacy_id.empty() && legacy_id == selection);
+    }
 };
 
 struct WeaponCollection {

@@ -1,0 +1,100 @@
+diff --git a/Source/Core/FontEngineDefault/FontFaceHandleDefault.cpp b/Source/Core/FontEngineDefault/FontFaceHandleDefault.cpp
+index 7792e7f..f2ae7a8 100644
+--- a/Source/Core/FontEngineDefault/FontFaceHandleDefault.cpp
++++ b/Source/Core/FontEngineDefault/FontFaceHandleDefault.cpp
+@@ -256,7 +256,17 @@ int FontFaceHandleDefault::GenerateString(RenderManager& render_manager, Texture
+ 			if (layer == base_layer && glyph->color_format == ColorFormat::RGBA8)
+ 				glyph_color = ColourbPremultiplied(layer_colour.alpha, layer_colour.alpha);
+ 
+-			layer->GenerateGeometry(&mesh_list[geometry_index], character, Vector2f(position.x + line_width, position.y), glyph_color);
++			// Pick the copy of the glyph rendered at the nearest quarter pixel, so letters stay evenly spaced and sharp.
++			Vector2f glyph_position(position.x + line_width, position.y);
++			Character glyph_key = character;
++			const int quarters = Math::RoundToInteger(glyph_position.x * 4.f);
++			const Character phase_key = Character(char32_t(character) | char32_t(quarters & 3) << 24);
++			if ((quarters & 3) != 0 && glyphs.find(phase_key) != glyphs.end())
++			{
++				glyph_key = phase_key;
++				glyph_position.x = float(quarters >> 2);
++			}
++			layer->GenerateGeometry(&mesh_list[geometry_index], glyph_key, glyph_position, glyph_color);
+ 
+ 			line_width += glyph->advance;
+ 			line_width += letter_spacing;
+@@ -393,6 +403,13 @@ const FontGlyph* FontFaceHandleDefault::GetOrAppendGlyph(Character& character, b
+ 				if (glyph)
+ 				{
+ 					// Insert the new glyph into our own set of glyphs
++					for (char32_t phase = 1; phase < 4; ++phase)
++					{
++						const Character key = Character(char32_t(character) | phase << 24);
++						const auto it_phase = fallback_face->glyphs.find(key);
++						if (it_phase != fallback_face->glyphs.end())
++							glyphs.emplace(key, it_phase->second.WeakCopy());
++					}
+ 					auto pair = glyphs.emplace(character, glyph->WeakCopy());
+ 					it_glyph = pair.first;
+ 					if (pair.second)
+diff --git a/Source/Core/FontEngineDefault/FreeTypeInterface.cpp b/Source/Core/FontEngineDefault/FreeTypeInterface.cpp
+index f4fc9d6..5e8c663 100644
+--- a/Source/Core/FontEngineDefault/FreeTypeInterface.cpp
++++ b/Source/Core/FontEngineDefault/FreeTypeInterface.cpp
+@@ -36,13 +36,14 @@
+ #include <string.h>
+ #include FT_FREETYPE_H
+ #include FT_MULTIPLE_MASTERS_H
++#include FT_OUTLINE_H
+ #include FT_TRUETYPE_TABLES_H
+ 
+ namespace Rml {
+ 
+ static FT_Library ft_library = nullptr;
+ 
+-static bool BuildGlyph(FT_Face ft_face, Character character, FontGlyphMap& glyphs, float bitmap_scaling_factor);
++static bool BuildGlyph(FT_Face ft_face, Character character, FontGlyphMap& glyphs, float bitmap_scaling_factor, int phase = 0);
+ static void BuildGlyphMap(FT_Face ft_face, int size, FontGlyphMap& glyphs, float bitmap_scaling_factor, bool load_default_glyphs);
+ static void GenerateMetrics(FT_Face ft_face, FontMetrics& metrics, float bitmap_scaling_factor);
+ static bool SetFontSize(FT_Face ft_face, int font_size, float& out_bitmap_scaling_factor);
+@@ -302,7 +303,8 @@ static void BuildGlyphMap(FT_Face ft_face, int size, FontGlyphMap& glyphs, const
+ 	}
+ }
+ 
+-static bool BuildGlyph(FT_Face ft_face, const Character character, FontGlyphMap& glyphs, const float bitmap_scaling_factor)
++// Phases 1 to 3 hold the same glyph moved right by quarter pixels, stored under 'character | phase << 24'.
++static bool BuildGlyph(FT_Face ft_face, const Character character, FontGlyphMap& glyphs, const float bitmap_scaling_factor, const int phase)
+ {
+ 	FT_UInt index = FT_Get_Char_Index(ft_face, (FT_ULong)character);
+ 	if (index == 0)
+@@ -316,6 +318,10 @@ static bool BuildGlyph(FT_Face ft_face, const Character character, FontGlyphMap&
+ 		return false;
+ 	}
+ 
++	const bool is_outline = (ft_face->glyph->format == FT_GLYPH_FORMAT_OUTLINE);
++	if (is_outline && phase > 0)
++		FT_Outline_Translate(&ft_face->glyph->outline, phase * 16, 0);
++
+ 	error = FT_Render_Glyph(ft_face->glyph, FT_RENDER_MODE_NORMAL);
+ 	if (error != 0)
+ 	{
+@@ -324,7 +330,7 @@ static bool BuildGlyph(FT_Face ft_face, const Character character, FontGlyphMap&
+ 		return false;
+ 	}
+ 
+-	auto result = glyphs.emplace(character, FontGlyph{});
++	auto result = glyphs.emplace(Character(char32_t(character) | char32_t(phase) << 24), FontGlyph{});
+ 	if (!result.second)
+ 	{
+ 		Log::Message(Log::LT_WARNING, "Glyph character '%u' is already loaded in the font face '%s %s'.", (unsigned int)character,
+@@ -450,6 +456,12 @@ static bool BuildGlyph(FT_Face ft_face, const Character character, FontGlyphMap&
+ 		}
+ 	}
+ 
++	if (is_outline && phase == 0)
++	{
++		for (int next_phase = 1; next_phase < 4; ++next_phase)
++			BuildGlyph(ft_face, character, glyphs, bitmap_scaling_factor, next_phase);
++	}
++
+ 	return true;
+ }
+ 

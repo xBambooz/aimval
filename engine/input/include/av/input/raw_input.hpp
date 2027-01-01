@@ -1,6 +1,7 @@
 #pragma once
 
 #include "av/input/mouse_retimer.hpp"
+#include "av/input/input_sample.hpp"
 #include "av/platform/window.hpp"
 
 #include <array>
@@ -8,49 +9,17 @@
 #include <cstddef>
 #include <cstdint>
 #include <span>
+#include <utility>
 #include <vector>
 
 namespace av {
 
-struct KeyEdge {
-    unsigned key;
-    bool down;
-    std::int64_t qpc;
-};
-
-// One step of the ordered input stream. Windows hands reports over in the order it queued
-// them, so `sequence` (acquisition order) and not `qpc` decides which came first. `qpc` is the
-// time the report was read from Windows, not a hardware sample time, and every report of one
-// GetRawInputBuffer batch shares it. Within one RAWMOUSE report the motion comes before its
-// button transitions (the device reports counts gathered up to the poll, then the button
-// state at the poll), buttons in index order with a press before its release.
-struct InputEvent {
-    enum class Kind : std::uint8_t { motion, key };
-    Kind kind{Kind::motion};
-    bool down{};
-    unsigned key{};
-    std::int64_t dx{};
-    std::int64_t dy{};
-    std::int64_t qpc{};
-    std::uint64_t sequence{};
-};
-
-struct InputSample {
-    // Frame totals, kept for consumers that only need the aggregate (HUD, free camera, render
-    // snapshot). Orientation and shot aim use `events` instead.
-    std::int64_t dx{};
-    std::int64_t dy{};
-    std::vector<KeyEdge> edges;
-    // Mouse wheel notches this sample, positive for wheel up. Wheel order does not affect aim.
-    int wheel{};
-    // The same motion and key edges in acquisition order. Contiguous motion is merged unless
-    // the vertical direction changes (a pitch clamp makes that merge inexact). A sample built
-    // by hand with only dx, dy and edges has no events and is read as motion after the edges.
-    std::vector<InputEvent> events;
-
-    // Add a late sample in front of this one, keeping aggregates and ordered events in step.
-    void prepend(const InputSample& earlier);
-};
+// Typing bindings use the virtual key belonging to the US position, independent of layout.
+[[nodiscard]] unsigned physical_key(unsigned scan, bool extended, unsigned fallback) noexcept;
+[[nodiscard]] unsigned window_physical_key(unsigned key, LPARAM data) noexcept;
+[[nodiscard]] unsigned physical_key_from_layout(unsigned key) noexcept;
+[[nodiscard]] bool physical_key_down(unsigned key) noexcept;
+[[nodiscard]] unsigned physical_key_scan(unsigned key) noexcept;
 
 // Counters for one RawInput. Plain integers, always on; the optional timing arrays are filled
 // only after set_diagnostics(true).
@@ -82,9 +51,16 @@ struct InputAgeSummary {
 };
 
 namespace detail {
+[[nodiscard]] inline constexpr unsigned window_side_button(UINT message, WPARAM state) noexcept
+{
+    if (message != WM_XBUTTONDOWN && message != WM_XBUTTONDBLCLK && message != WM_XBUTTONUP) return 0;
+    const auto button = HIWORD(state);
+    return button == XBUTTON1 ? VK_XBUTTON1 : button == XBUTTON2 ? VK_XBUTTON2 : 0;
+}
+
 class MouseClip {
 public:
-    // True when a focus loss invalidates the current input sample.
+    // True when a window transition invalidates the current input sample.
     bool on_window_message(UINT message, WPARAM state,
                            decltype(&ClipCursor) apply = ClipCursor,
                            decltype(&GetClipCursor) query = GetClipCursor) noexcept;
@@ -109,13 +85,14 @@ public:
     RawInput& operator=(const RawInput&) = delete;
 
     const InputSample& drain(bool capture);
+    // Samples for presentation. Gameplay can replay the pending sample if capture survives.
+    const InputSample* drain_late();
+    [[nodiscard]] InputSample& late_sample() noexcept { return late_sample_; }
 
     // Gameplay always reads with GetRawInputBuffer (VALORANT removed its setting in patch 11.06
     // because buffered reading became the only path). Standard retrieval, one WM_INPUT message
-    // at a time through GetRawInputData, stays as a developer diagnostic. A drain uses exactly
-    // one of the two, so a report is never read twice. If GetRawInputBuffer fails with
-    // anything but a too-small buffer, that drain falls back to WM_INPUT, which still holds
-    // every report the failed call did not return, and stats().api_errors counts it.
+    // at a time through GetRawInputData, stays as a developer diagnostic. On a buffered
+    // failure it also reads the remaining WM_INPUT messages, after any successful batches.
     void set_standard_retrieval(bool standard) noexcept { standard_ = standard; }
     [[nodiscard]] bool standard_retrieval() const noexcept { return standard_; }
 
@@ -129,18 +106,37 @@ public:
     void sync_movement(const InputSample& movement)
     {
         for (const auto& event : movement.edges) {
-            if (event.key < held_.size()) held_.set(event.key, event.down);
+            if (event.key < held_.size()) {
+                blocked_until_release_.reset(event.key);
+                held_.set(event.key, event.down);
+            }
         }
     }
 
+    void block_held_keys(const std::bitset<256>& keys) noexcept
+    {
+        blocked_until_release_ = keys & ~held_;
+    }
+    void discard_wheel() noexcept
+    {
+        sample_.clear_wheel();
+        wheel_rest_ = hwheel_rest_ = 0;
+    }
     void begin_sample();
     void consume(std::span<const std::byte> bytes, unsigned count, std::int64_t qpc);
     // Test seam: end a drain the way drain() does, without a window.
     void finish_sample();
+    void finish_late_sample() { std::swap(late_sample_, sample_); }
     // Cancel the in-progress sample, keeping one release per previously held key.
     void release_state(std::int64_t qpc);
+    // A driver can deliver an X-button window message even during raw capture.
+    void finish_side_buttons(std::span<const KeyEdge> window_edges);
 
     [[nodiscard]] const InputSample& sample() const noexcept { return sample_; }
+    [[nodiscard]] bool captured_key_down(unsigned key) const noexcept
+    {
+        return key < held_.size() && held_[key];
+    }
 
     // openVaim 1.5.0 Smooth aim (mouse-retime-v1). Off by default; when on, the
     // drained mouse counts are spread over the frame span with a short delay.
@@ -151,8 +147,8 @@ private:
     static LRESULT CALLBACK window_message(HWND window, UINT message, WPARAM state,
                                            LPARAM data, UINT_PTR id, DWORD_PTR self);
     void set_capture(bool capture);
-    // Both return false when the API failed before delivering anything, so the caller may
-    // serve the drain another way without a double read.
+    void read_queued_reports();
+    // On failure, previously returned batches have already been removed from the queue.
     bool drain_buffered();
     void drain_messages();
     void edge(unsigned key, bool down, std::int64_t qpc);
@@ -161,8 +157,11 @@ private:
 
     const Window* window_;
     std::bitset<256> held_;
+    std::bitset<256> blocked_until_release_;
     InputSample sample_;
+    InputSample late_sample_;
     int wheel_rest_{};
+    int hwheel_rest_{};
     // 8-byte words keep every RAWINPUT block aligned. Grows on ERROR_INSUFFICIENT_BUFFER.
     std::vector<std::uint64_t> buffer_ = std::vector<std::uint64_t>(8 * 1024);
     std::uint64_t next_sequence_{};
@@ -175,6 +174,7 @@ private:
     MouseRetimer retimer_;
     unsigned hidden_{};
     bool captured_{};
+    std::vector<KeyEdge> window_side_edges_;
     bool capture_interrupted_{};
     bool standard_{false};
 };

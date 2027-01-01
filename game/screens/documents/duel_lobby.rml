@@ -5,33 +5,54 @@
     <link type="text/rcss" href="player.rcss"/>
     <link type="text/rcss" href="duel_lobby.rcss"/>
 </head>
-<body class="center es-bg es-text es-head">
+<body class="lab-duel-lobby es-bg es-text es-head">
     <div class="round-panel duel-panel es-panel es-line es-red-top">
         <div class="panel-head">
             <h1>Duel lobby</h1>
             <div class="duel-actions">
-                <span id="match-code" class="duel-code es-stage"></span>
+                <span id="match-code" class="duel-code"></span>
                 <button action="copy-code" class="es-control">Copy code</button>
                 <button action="copy-invite" class="es-control">Copy invite</button>
             </div>
         </div>
         <div class="duel-grid">
             <div class="duel-setup">
-                <div id="duel-map" class="duel-map es-raised"></div>
+                <div id="duel-map" class="duel-map es-raised">
+                    <menu-clip id="duel-map-photo" class="duel-map-photo" aria-hidden="true"/>
+                    <div id="duel-map-label" class="duel-map-label"></div>
+                </div>
                 <div id="duel-settings"></div>
             </div>
             <div class="duel-players">
                 <div id="duel-roster"></div>
-                <label>KAY/O color</label>
-                <div id="duel-colors" class="duel-colors"></div>
-            </div>
-        </div>
-        <div id="duel-chat" class="duel-chat">
-            <label>Chat</label>
-            <div id="duel-chat-log" class="duel-chat-log es-raised"></div>
-            <div class="duel-actions duel-chat-send">
-                <input id="duel-chat-input" class="es-input" type="text" maxlength="120" placeholder="Message"/>
-                <button action="send-chat" class="es-control">Send</button>
+                <div class="duel-agent-head">
+                    <div class="duel-agent-title">
+                        <label>Agent</label>
+                        <span id="duel-agent-name" class="duel-agent-name es-soft"></span>
+                    </div>
+                    <div id="duel-vulcan-wrap" class="duel-vulcan-wrap">
+                        <span id="duel-vulcan-swatch" class="duel-vulcan-swatch"></span>
+                        <select id="duel-vulcan-color" class="es-control duel-vulcan-select">
+                            <option value="0" selected="selected">Purple</option>
+                            <option value="1">Blue</option>
+                            <option value="2">Cyan</option>
+                            <option value="3">Green</option>
+                            <option value="4">Yellow</option>
+                            <option value="5">Orange</option>
+                            <option value="6">Pink</option>
+                            <option value="7">Red</option>
+                        </select>
+                    </div>
+                </div>
+                <div id="duel-agents" class="duel-agents"></div>
+                <div id="duel-chat" class="duel-chat">
+                    <label for="duel-chat-input">Chat</label>
+                    <div id="duel-chat-log" class="duel-chat-log"></div>
+                    <div class="duel-actions duel-chat-send">
+                        <input id="duel-chat-input" class="es-input" type="text" maxlength="120" placeholder="Message"/>
+                        <button action="send-chat" class="es-control">Send</button>
+                    </div>
+                </div>
             </div>
         </div>
         <div class="duel-footer">

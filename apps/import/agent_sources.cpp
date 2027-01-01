@@ -140,8 +140,6 @@ std::uint16_t pack_u16(float value)
     return static_cast<std::uint16_t>(std::clamp<long>(std::lround(value), 0L, 65535L));
 }
 
-// Upstream 91eb5be base/aim-weapons/ghost.json and aim-viewmodel/ghost.json place the
-// Trigger at the shared attachment offset; use that convention for missing 3P meshes.
 std::set<std::string> build_weapon_from_viewmodel(
     const std::string& weapon_id, const json& vm, std::span<const std::byte> vm_bytes,
     json& mesh_json, std::vector<std::byte>& mesh_bin)
@@ -149,19 +147,6 @@ std::set<std::string> build_weapon_from_viewmodel(
     constexpr float pos_scale = 10.f;
     constexpr float uv_max = 2.f;
     std::array<double, 3> attach_t{0.0, 0.0, 0.0};
-    if (vm.contains("gun") && vm.at("gun").contains("skeleton")) {
-        const auto& skel = vm.at("gun").at("skeleton");
-        const auto& names = skel.at("names");
-        const auto& t = skel.at("t");
-        for (std::size_t i = 0; i < names.size(); ++i) {
-            if (names.at(i) == "Trigger" && i * 3 + 2 < t.size()) {
-                attach_t = {-t.at(i * 3).get<double>(),
-                            t.at(i * 3 + 1).get<double>() - 4.376,
-                            8.862 - t.at(i * 3 + 2).get<double>()};
-                break;
-            }
-        }
-    }
     const auto gun_texture = vm.at("gun").contains("texture") && vm.at("gun").at("texture").is_string()
         ? vm.at("gun").at("texture").get<std::string>()
         : std::string{};
@@ -303,7 +288,7 @@ Inputs Sources::agent(const std::string& id) const
     const auto bytes = assets::read_asset_bytes(script.path);
     const auto source = as_text(bytes);
     Inputs inputs;
-    script.name.insert(0, "agents-v1/");
+    script.name.insert(0, id == "rig" ? "agents-rig-v2/" : "agents-v1/");
     inputs.dependencies.push_back(std::move(script));
     if (id == "rig") {
         json rig = {{"animated", table(source, ",PD=")}, {"tracks", tracks(source)},
@@ -337,38 +322,64 @@ Inputs Sources::agent(const std::string& id) const
                     clips[name.substr(0, name.size() - suffix.size()) + ":" + hold] = std::move(copy);
                 }
             }
-            const auto add_actions = [&](const json& animations, const char* section,
-                                         const char* prefix) {
-                if (!animations.contains(section) || !animations.at(section).is_object()) {
-                    return;
-                }
-                auto& tracks = rig.at("tracks");
-                for (const auto& [name, entry] : animations.at(section).items()) {
-                    const std::string key = std::string(prefix) + ":" + name;
-                    bases[key] = entry.at("base");
-                    tracks[key] = {{"moving", entry.at("moving")},
-                                   {"t", entry.at("t")},
-                                   {"q", entry.at("q")}};
-                    clips[key] = {{"frames", entry.at("frames")},
-                                  {"duration", entry.at("duration")},
-                                  {"ground", entry.value("ground", -0.02)},
-                                  {"base", key},
-                                  {"track", key},
-                                  {"once", true}};
-                }
-            };
-            if (auto reload = resolve("agents/reload.json")) {
-                const auto animations = read_json(reload->path);
-                add_actions(animations, "reload", "reload");
-                inputs.dependencies.push_back(std::move(*reload));
-            }
-            if (auto equip = resolve("agents/equip.json")) {
-                const auto animations = read_json(equip->path);
-                add_actions(animations, "equip", "equip");
-                add_actions(animations, "equipfast", "equipfast");
-                inputs.dependencies.push_back(std::move(*equip));
-            }
             inputs.dependencies.push_back(std::move(*holds));
+        }
+        if (auto idles = resolve("agents/hold-idles.json")) {
+            const auto data = read_json(idles->path);
+            for (const auto& [name, idle] : data.at("clips").items()) {
+                auto& clip = rig.at("clips").at(name);
+                rig.at("tracks")[name] = {{"moving", idle.at("moving")},
+                                          {"t", idle.at("t")}, {"q", idle.at("q")}};
+                clip["frames"] = idle.at("frames");
+                clip["duration"] = idle.at("duration");
+                clip["track"] = name;
+                clip["once"] = false;
+            }
+            inputs.dependencies.push_back(std::move(*idles));
+        }
+        const auto add_actions = [&](const json& animations, const char* section, const char* prefix) {
+            if (!animations.contains(section) || !animations.at(section).is_object()) {
+                return;
+            }
+            for (const auto& [name, entry] : animations.at(section).items()) {
+                const std::string key = std::string(prefix) + ":" + name;
+                rig.at("bases")[key] = entry.at("base");
+                rig.at("tracks")[key] = {{"moving", entry.at("moving")},
+                                        {"t", entry.at("t")},
+                                        {"q", entry.at("q")}};
+                rig.at("clips")[key] = {{"frames", entry.at("frames")},
+                                       {"duration", entry.at("duration")},
+                                       {"ground", entry.value("ground", -0.02)},
+                                       {"base", key},
+                                       {"track", key},
+                                       {"once", entry.value("once", true)}};
+                if (entry.contains("montage")) rig.at("clips")[key]["montage"] = entry.at("montage");
+                if (entry.contains("positionScale")) {
+                    rig.at("tracks")[key]["positionScale"] = entry.at("positionScale");
+                }
+            }
+        };
+        if (auto reload = resolve("agents/reload.json")) {
+            add_actions(read_json(reload->path), "reload", "reload");
+            inputs.dependencies.push_back(std::move(*reload));
+        }
+        if (auto equip = resolve("agents/equip.json")) {
+            const auto animations = read_json(equip->path);
+            add_actions(animations, "equip", "equip");
+            add_actions(animations, "equipfast", "equipfast");
+            add_actions(animations, "attack", "attack");
+            add_actions(animations, "fire", "fire");
+            add_actions(animations, "firezoomed", "firezoomed");
+            add_actions(animations, "locomotion", "upper");
+            if (animations.contains("navigation")) {
+                rig["navigation"] = animations.at("navigation");
+            }
+            inputs.dependencies.push_back(std::move(*equip));
+        }
+        // Additive recoil has its own file because clients without montage support would play it as full poses.
+        if (auto fire = resolve("agents/fire.json")) {
+            add_actions(read_json(fire->path), "fire", "fire");
+            inputs.dependencies.push_back(std::move(*fire));
         }
         inputs.files.push_back({require(models), "models.bin"});
         inputs.generated.push_back(packed_json("rig.json", rig));
@@ -377,7 +388,7 @@ Inputs Sources::agent(const std::string& id) const
     // port: app/site/next/js/CnrSARj_.js (beautified 5251-5381, 5406-5416) @f74986c
     if (id == "weapon-vandal") {
         inputs.generated.push_back(packed_json("mesh.json", table(source, ",Uo=").at("vandal")));
-        inputs.files.push_back({require("img/vandal.DijYaig_.jpg"), "albedo", ImageUsage::color});
+        inputs.files.push_back({require("img/vandal.DijYaig_.jpg"), "albedo", ImageUsage::color, 0, 0, compress_color_});
         return inputs;
     }
     if (id.starts_with("weapon-")) {
@@ -410,7 +421,7 @@ Inputs Sources::agent(const std::string& id) const
         for (const auto& name : textures) {
             if (auto texture = resolve("aim-viewmodel/" + name)) {
                 if (std::filesystem::file_size(texture->path)) {
-                    inputs.files.push_back({std::move(*texture), name, ImageUsage::color});
+                    inputs.files.push_back({std::move(*texture), name, ImageUsage::color, 0, 0, compress_color_});
                 } else {
                     inputs.dependencies.push_back(std::move(*texture));
                 }
@@ -419,13 +430,13 @@ Inputs Sources::agent(const std::string& id) const
         return inputs;
     }
 
-    const auto agent = catalog(source).at(id);
+    auto agent = catalog(source).at(id);
     const auto external = agent.contains("bin");
     const std::string folder = external ? "aim-agents/" : "";
-    inputs.generated.push_back(packed_json("mesh.json", agent));
     if (external) {
         inputs.files.push_back({require(folder + agent.at("bin").get<std::string>()), "mesh.bin"});
     }
+    inputs.generated.push_back(packed_json("mesh.json", agent));
     for (const auto& [name, usage] : {std::pair{"albedo", ImageUsage::color},
                                      std::pair{"orm", ImageUsage::linear}}) {
         if (agent.contains(name)) {
@@ -434,7 +445,7 @@ Inputs Sources::agent(const std::string& id) const
             if (std::filesystem::file_size(image.path) == 0 && agent.contains("mean")) {
                 inputs.dependencies.push_back(std::move(image));
             } else {
-                inputs.files.push_back({std::move(image), name, usage});
+                inputs.files.push_back({std::move(image), name, usage, 0, 0, compress_color_ && usage == ImageUsage::color});
             }
         }
     }

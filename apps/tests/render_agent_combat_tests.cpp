@@ -149,6 +149,19 @@ TEST_CASE("Third-person reload overlays upper-body pose and tracks start, finish
     CHECK(rig.has_clip("equip:basepistol"));
     CHECK(rig.has_clip("equipfast:basepistol"));
     CHECK(rig.has_clip("equip:melee"));
+    CHECK(rig.has_clip("equipfast:melee"));
+    CHECK(rig.has_clip("attack:melee1"));
+    CHECK(rig.has_clip("attack:melee2"));
+    CHECK(rig.has_clip("attack:melee3"));
+    CHECK(rig.has_clip("attack:melee4"));
+    CHECK(rig.has_clip("attack:melee_alt"));
+    CHECK(rig.has_clip("fire:boltsniper"));
+    CHECK(rig.has_clip("firezoomed:boltsniper"));
+    CHECK(rig.has_clip("fire:doublesniper"));
+    CHECK(rig.has_clip("firezoomed:doublesniper"));
+    CHECK(rig.has_clip("fire:leversniper"));
+    CHECK(rig.has_clip("firezoomed:leversniper"));
+    CHECK(rig.has_clip("fire:pumpshotgun"));
     CHECK(av::agents::weapon_action_class("prelude-chaos-vandal-blue") == "ak");
     CHECK(av::agents::weapon_action_class("classic") == "basepistol");
     CHECK(av::agents::weapon_action_class("phantom") == "carbine");
@@ -159,7 +172,23 @@ TEST_CASE("Third-person reload overlays upper-body pose and tracks start, finish
     CHECK(av::agents::select_equip_clip(rig, "classic", false) == "equip:basepistol");
     CHECK(av::agents::select_equip_clip(rig, "classic", true) == "equipfast:basepistol");
     CHECK(av::agents::select_equip_clip(rig, "phantom", true) == "equipfast:carbine");
-    CHECK(av::agents::select_equip_clip(rig, "melee", true) == "equip:melee");
+    CHECK(av::agents::select_equip_clip(rig, "melee", false) == "equip:melee");
+    CHECK(av::agents::select_equip_clip(rig, "melee", true) == "equipfast:melee");
+    CHECK(av::agents::select_melee_attack_clip(rig, 0, false) == "attack:melee1");
+    CHECK(av::agents::select_melee_attack_clip(rig, 1, false) == "attack:melee2");
+    CHECK(av::agents::select_melee_attack_clip(rig, 2, false) == "attack:melee3");
+    CHECK(av::agents::select_melee_attack_clip(rig, 3, false) == "attack:melee4");
+    CHECK(av::agents::select_melee_attack_clip(rig, 4, false) == "attack:melee1");
+    CHECK(av::agents::select_melee_attack_clip(rig, 3, false, "suit-of-aeris-red") == "attack:melee1");
+    CHECK(av::agents::select_melee_attack_clip(rig, 0, true) == "attack:melee_alt");
+    CHECK(av::agents::select_fire_clip(rig, "operator", false) == "fire:boltsniper");
+    CHECK(av::agents::select_fire_clip(rig, "operator", true) == "firezoomed:boltsniper");
+    CHECK(av::agents::select_fire_clip(rig, "outlaw", false) == "fire:doublesniper");
+    CHECK(av::agents::select_fire_clip(rig, "outlaw", true) == "firezoomed:doublesniper");
+    CHECK(av::agents::select_fire_clip(rig, "marshal", false) == "fire:leversniper");
+    CHECK(av::agents::select_fire_clip(rig, "marshal", true) == "firezoomed:leversniper");
+    CHECK(av::agents::select_fire_clip(rig, "bucky", false) == "fire:pumpshotgun");
+    CHECK(av::agents::select_fire_clip(rig, "melee", false).empty());
     CHECK(av::agents::action_overlay_weight(0.0, 2.0) == 0.f);
     CHECK(av::agents::action_overlay_weight(.08, 2.0) == 1.f);
     CHECK(av::agents::action_overlay_weight(1.0, 2.0) == 1.f);
@@ -187,6 +216,19 @@ TEST_CASE("Third-person reload overlays upper-body pose and tracks start, finish
         .01f);
     CHECK(half_delta < weapon_delta * .9f);
 
+    // Melee left-click and right-click overlays move the weapon bone relative to the stock knife hold.
+    const auto melee_stand = rig.pose("stand:melee_tactical", 0.0, 0.f);
+    const auto melee_light = rig.overlay_upper(melee_stand, "attack:melee1", 0.25);
+    const auto melee_heavy = rig.overlay_upper(melee_stand, "attack:melee_alt", 0.35);
+    std::array<glm::mat4, av::agents::max_bones> ms_m{}, ml_m{}, mh_m{};
+    rig.matrices(melee_stand, ms_m);
+    rig.matrices(melee_light, ml_m);
+    rig.matrices(melee_heavy, mh_m);
+    CHECK(glm::length(glm::vec3(ml_m[rig.weapon_bone()][3]) - glm::vec3(ms_m[rig.weapon_bone()][3])) > .05f);
+    CHECK(glm::length(glm::vec3(mh_m[rig.weapon_bone()][3]) - glm::vec3(ms_m[rig.weapon_bone()][3])) > .05f);
+    CHECK(ml_m[0][3].y == doctest::Approx(ms_m[0][3].y));
+    CHECK(mh_m[0][3].y == doctest::Approx(ms_m[0][3].y));
+
     const auto& weapons = rules();
     const auto loadout_rules = av::net::PlayerLoadoutRules::load(
         root / "data/rulesets/player-loadout.json");
@@ -194,6 +236,45 @@ TEST_CASE("Third-person reload overlays upper-body pose and tracks start, finish
     loadout.reset("vandal");
     av::sim::PlayerState player;
     av::sim::ShotRandom rng(1);
+
+    // Melee light and heavy swings replicate age, heavy flag and combo in WeaponSnapshot.
+    {
+        av::net::CombatLoadout melee_loadout(weapons, loadout_rules);
+        melee_loadout.reset("melee");
+        CHECK(melee_loadout.snapshot().fireAge == 65535);
+        av::sim::PlayerInput light_in;
+        light_in.shotCount = 1;
+        (void)melee_loadout.advance(light_in, player, {0, 1.6, 0}, rng, false);
+        const auto light_snap = melee_loadout.snapshot();
+        CHECK(light_snap.fireAge == av::net::fireAgeBias);
+        CHECK((light_snap.burst & 0x80u) == 0u);
+        CHECK((light_snap.burst & 0x7fu) == 0u);
+
+        for (int i = 0; i < 130; ++i) {
+            (void)melee_loadout.advance({}, player, {0, 1.6, 0}, rng, false);
+        }
+        av::sim::PlayerInput heavy_in;
+        heavy_in.buttons = av::net::alternateButton;
+        (void)melee_loadout.advance(heavy_in, player, {0, 1.6, 0}, rng, false);
+        const auto heavy_snap = melee_loadout.snapshot();
+        CHECK(heavy_snap.fireAge == av::net::fireAgeBias);
+        CHECK((heavy_snap.burst & 0x80u) != 0u);
+
+        av::net::CombatLoadout restored(weapons, loadout_rules);
+        restored.reset("melee");
+        restored.restore(heavy_snap);
+        const auto restored_snap = restored.snapshot();
+        CHECK(restored_snap.fireAge == av::net::fireAgeBias);
+        CHECK((restored_snap.burst & 0x80u) != 0u);
+
+        // Restoring an authoritative idle snapshot (fireAge 65535) clears a rejected swing.
+        av::net::WeaponSnapshot idle_snap = heavy_snap;
+        idle_snap.fireAge = 65535;
+        idle_snap.burst = 0;
+        restored.restore(idle_snap);
+        CHECK(restored.snapshot().fireAge == 65535);
+        CHECK((restored.snapshot().burst & 0x80u) == 0u);
+    }
     av::sim::PlayerInput fire_input;
     fire_input.shotCount = 1;
     (void)loadout.advance(fire_input, player, {0, 1.6, 0}, rng, false);

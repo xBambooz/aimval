@@ -7,7 +7,7 @@
     "kuronami-vandal-standard": "Lv2 and up override Tracer_1P with Tracer_Ninja_1P",
     "kuronami-vandal-white": "Chroma v2 overrides Tracer_1P with Tracer_Ninja_1P_V2",
     "prelude-chaos-vandal-blue": "Variant 3 blue is chroma v3 with Tracer_1P_DemonStone_v3",
-    "prelude-chaos-vandal-green": "Variant 1 green ships no tracer override in the export index",
+    "prelude-chaos-vandal-green": "AK_DemonStone_v4_Chroma overrides Tracer_1P with Tracer_1P_DemonStone",
     "prelude-chaos-vandal-standard": "Lv3 skin has no tracer override, so the weapon default applies",
     "prelude-chaos-vandal-white": "Variant 2 white is chroma v2 with Tracer_1P_DemonStone_V2"
   },
@@ -17,7 +17,7 @@
     "kuronami-vandal-standard": "kuronami-1p",
     "kuronami-vandal-white": "kuronami-v2-1p",
     "prelude-chaos-vandal-blue": "prelude-v3-1p",
-    "prelude-chaos-vandal-green": "tracer-1p",
+    "prelude-chaos-vandal-green": "prelude-v4-1p",
     "prelude-chaos-vandal-standard": "tracer-1p",
     "prelude-chaos-vandal-white": "prelude-v2-1p"
   },
@@ -64,7 +64,8 @@
         0.05,
         0.05
       ],
-      "lifetime": 0.6,
+      "lifetime": 0.1,
+      "particle_lifetime": 0.6,
       "lut": "Ninja_AK_LUT_06_Tex",
       "mi": {
         "exp": 2.5,
@@ -132,7 +133,8 @@
         0.05,
         0.05
       ],
-      "lifetime": 0.6,
+      "lifetime": 0.1,
+      "particle_lifetime": 0.6,
       "lut": "Ninja_AK_LUT_06_Tex",
       "mi": {
         "exp": 2.5,
@@ -200,7 +202,8 @@
         0.05,
         0.05
       ],
-      "lifetime": 0.6,
+      "lifetime": 0.1,
+      "particle_lifetime": 0.6,
       "lut": "Ninja_AK_TEX_LUT_Tex",
       "mi": {
         "exp": 1.0,
@@ -268,7 +271,8 @@
         0.05,
         0.05
       ],
-      "lifetime": 0.6,
+      "lifetime": 0.1,
+      "particle_lifetime": 0.6,
       "lut": "Ninja_AK_LUT_TEX_Ninja_TracerJA",
       "mi": {
         "exp": 2.5,
@@ -360,7 +364,8 @@
         0.1,
         0.05
       ],
-      "lifetime": 0.6,
+      "lifetime": 0.1,
+      "particle_lifetime": 0.6,
       "lut": "LUT_DStonev2_GreenYellow_TEX",
       "mi": {
         "exp": 1.0,
@@ -452,7 +457,8 @@
         0.1,
         0.05
       ],
-      "lifetime": 0.6,
+      "lifetime": 0.1,
+      "particle_lifetime": 0.6,
       "lut": "LUT_DStonev2_BlueSpectrum_TEX_04",
       "mi": {
         "exp": 1.0,
@@ -544,7 +550,8 @@
         0.02,
         0.02
       ],
-      "lifetime": 0.6,
+      "lifetime": 0.1,
+      "particle_lifetime": 0.6,
       "lut": "DStone_Tracer_LUT",
       "mi": {
         "exp": 1.0,
@@ -742,7 +749,8 @@
         0.02,
         0.02
       ],
-      "lifetime": 0.6,
+      "lifetime": 0.1,
+      "particle_lifetime": 0.6,
       "lut": "0_LUT_Variant_TEMPLATE_TEX",
       "mi": {
         "exp": 1.0,
@@ -774,17 +782,17 @@
         [
           [
             0.0,
-            0.5
+            1.0
           ],
           [
             1.0,
-            0.5
+            1.0
           ]
         ]
       ],
       "approximate": false,
       "beam_speed": 0.0,
-      "class": null,
+      "class": "Equippables/Guns/_Core/Tracers/Tracer_3P.json",
       "color_scale_over_life": [
         [
           [
@@ -805,10 +813,13 @@
       "evidence": "Tracer_3P_VFX system and Tracer3P_MI exports (depth fade enabled, parent has no depth-disable override)",
       "id": "tracer-3p",
       "intensity_cycle": [
-        1.0
+        1.0,
+        0.1,
+        0.6,
+        0.1
       ],
       "lifetime": 0.05,
-      "lut": "LUT_FireSmokeRainbow_TEX",
+      "lut": null,
       "mi": {
         "exp": 1.0,
         "mult": 1.0,
@@ -872,7 +883,8 @@
       "intensity_cycle": [
         1.0
       ],
-      "lifetime": 0.6,
+      "lifetime": 0.1,
+      "particle_lifetime": 0.6,
       "lut": "0_LUT_Variant_TEMPLATE_TEX",
       "mi": {
         "exp": 1.0,
@@ -970,7 +982,7 @@
   },
   "units": {
     "lifetime": "seconds",
-    "width_m": "meters"
+    "width_m": "meters, center to edge"
   },
   "weapon_evidence": {
     "ares": "LMG level assets -> Tracer_1P",

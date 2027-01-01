@@ -18,7 +18,7 @@ constexpr float kSpringSnapV = 0.01f;
 constexpr float kLandShakeIn = 0.05f;
 constexpr float kLandShakeOut = 0.125f;
 constexpr float kLandShakeTotal = kLandShakeIn + kLandShakeOut;
-constexpr float kLandShakeZm = -0.02f; // The impact scale tops out at 2, capping the dip at 4 cm.
+constexpr float kLandShakeZm = -0.02f;
 constexpr float kLandShakeRollDeg = 0.5f;
 
 constexpr float kMeleeAirTau = 0.045f;
@@ -33,17 +33,17 @@ constexpr std::array<HitRollParams, 6> kHitRolls{{
     {0.4f, 0.025f, 0.375f, -3.0f, 0.5f, 12.0f},
 }};
 
-float landing_curve_scale(float speed_mps)
+float landing_curve_scale(float distance_m)
 {
-    const float cm_s = std::max(0.0f, speed_mps) * 100.0f;
-    if (cm_s <= 25.0f) {
+    const float cm = distance_m * 100.0f;
+    if (cm <= 25.0f) {
         return 0.0f;
     }
-    if (cm_s < 200.0f) {
-        return (cm_s - 25.0f) / 175.0f;
+    if (cm < 200.0f) {
+        return (cm - 25.0f) / 175.0f;
     }
-    if (cm_s < 400.0f) {
-        return 1.0f + (cm_s - 200.0f) / 200.0f;
+    if (cm < 400.0f) {
+        return 1.0f + (cm - 200.0f) / 200.0f;
     }
     return 2.0f;
 }
@@ -315,7 +315,7 @@ void AimLagSpring::step(float dt)
     }
 }
 
-GunMotionTuning gun_motion_tuning(std::string_view weapon)
+GunMotionTuning gun_motion_tuning(std::string_view weapon, [[maybe_unused]] bool legacy)
 {
     struct Entry {
         std::string_view name;
@@ -323,8 +323,9 @@ GunMotionTuning gun_motion_tuning(std::string_view weapon)
     };
     // port: app/site/aim-ads/graph-runtime.mjs (gn primarySpring, secondarySpring,
     // fire.armsMontage blendIn/blendOut, kickDistance, adsPop, adsKickBackDistance with
-    // fireZoomed taking over when present) @f74986c
-    static constexpr std::array<Entry, 11> table{{
+    // fireZoomed taking over when present) @f74986c, plus VALORANT 13.09 pistol/shotgun
+    // PrimaryAimSpring1P / SecondaryAimSpring1P values from Gun + weapon Blueprints.
+    static constexpr std::array<Entry, 19> table{{
         {"viewmodel", {600, 0.75f, 220, 0.68f, 0, 0.25f, 1, 0.8f, 0.8f, -5.0f}},
         {"phantom", {600, 0.75f, 220, 0.68f, 0, 0.1f, 0.5f, 0.8f, 0.8f, -2.5f}},
         {"guardian", {600, 0.7f, 775, 0.6f, 0, 0.1f, 3, 0.8f, 0.8f, -7.5f}},
@@ -336,16 +337,27 @@ GunMotionTuning gun_motion_tuning(std::string_view weapon)
         {"marshal", {700, 0.65f, 600, 0.45f, 0, 0.1f, 0, 0.5f, 0.5f, 0.0f}},
         {"outlaw", {700, 0.65f, 600, 0.45f, 0, 0, 0, 0.3f, 0.5f, 0.0f}},
         {"operator", {270, 0.65f, 450, 0.5f, 0, 0.2f, 0, 0.5f, 0.5f, 0.0f}},
+        {"classic", {400, 0.75f, 1000, 0.55f}},
+        {"ghost", {300, 0.75f, 1050, 0.65f}},
+        {"sheriff", {400, 0.7f, 900, 0.65f}},
+        {"frenzy", {450, 0.75f, 1100, 0.65f}},
+        {"shorty", {300, 0.75f, 975, 0.55f}},
+        {"bucky", {500, 0.7f, 700, 0.45f}},
+        {"judge", {290, 0.72f, 500, 0.5f}},
+        // Ability_Melee_Base Primary/SecondaryAimSpring1P stiffness and dampening.
+        {"melee", {500, 0.55f, 250, 0.8f}},
     }};
     if (weapon.find("vandal") != std::string_view::npos) {
-        return table[0].tuning;
+        weapon = "viewmodel";
     }
+    GunMotionTuning tuning;
     for (const auto& entry : table) {
         if (weapon.find(entry.name) != std::string_view::npos) {
-            return entry.tuning;
+            tuning = entry.tuning;
+            break;
         }
     }
-    return {};
+    return tuning;
 }
 
 float ads_recovery_curve(float fraction)
@@ -433,26 +445,59 @@ void AimSway::configure(std::string_view weapon)
     }
     weapon_ = std::string(weapon);
     const auto tuning = gun_motion_tuning(weapon);
-    primary_ = AimLagSpring{tuning.primary_stiffness, tuning.primary_damping};
-    secondary_ = AimLagSpring{tuning.secondary_stiffness, tuning.secondary_damping};
+    reference_[0] = AimLagSpring{tuning.primary_stiffness, tuning.primary_damping};
+    reference_[1] = AimLagSpring{tuning.secondary_stiffness, tuning.secondary_damping};
+    reset();
 }
 
 void AimSway::reset()
 {
-    primary_.reset();
-    secondary_.reset();
+    for (auto& spring : reference_) spring.reset();
+    sample_ = reference_;
+    frame_delta_ = {};
+    step_delta_ = {};
+    step_elapsed_ = 0;
 }
 
 void AimSway::add_delta(float d_yaw_deg, float d_pitch_deg)
 {
-    primary_.add_delta(d_yaw_deg, d_pitch_deg);
-    secondary_.add_delta(d_yaw_deg, d_pitch_deg);
+    frame_delta_[0] += d_yaw_deg;
+    frame_delta_[1] += d_pitch_deg;
 }
 
-void AimSway::step(float dt)
+void AimSway::step(double dt, InputTiming timing)
 {
-    primary_.step(dt);
-    secondary_.step(dt);
+    constexpr double reference_step = 1.0 / 240.0;
+    const auto integrate = [&](auto& springs, double elapsed) {
+        for (auto& spring : springs) {
+            if (timing == InputTiming::after_step) spring.step(static_cast<float>(elapsed));
+            spring.add_delta(static_cast<float>(step_delta_[0]), static_cast<float>(step_delta_[1]));
+            if (timing == InputTiming::before_step) spring.step(static_cast<float>(elapsed));
+        }
+    };
+
+    // Resample each mouse interval at the original 240 Hz tuning. Preview the
+    // unfinished interval from a copy so rendering it cannot change the spring.
+    const double elapsed = std::clamp(dt, 0.0, double(kSpringMaxAccum));
+    if (elapsed == 0) step_delta_ = {step_delta_[0] + frame_delta_[0], step_delta_[1] + frame_delta_[1]};
+    for (double remaining = elapsed; remaining > 1e-12;) {
+        const double until_step = reference_step - step_elapsed_;
+        const double slice = std::min(remaining, until_step);
+        for (std::size_t axis = 0; axis < step_delta_.size(); ++axis) {
+            step_delta_[axis] += frame_delta_[axis] * (slice / elapsed);
+        }
+        remaining -= slice;
+        step_elapsed_ += slice;
+        if (reference_step - step_elapsed_ > 1e-12) break;
+        integrate(reference_, reference_step);
+        step_elapsed_ = 0;
+        step_delta_ = {};
+    }
+    frame_delta_ = {};
+    sample_ = reference_;
+    if (step_elapsed_ > 0 || step_delta_[0] != 0 || step_delta_[1] != 0) {
+        integrate(sample_, step_elapsed_);
+    }
 }
 
 float AimLagSpring::aim_yaw() const
@@ -469,12 +514,25 @@ void LandingCameraShake::reset()
 {
     elapsed_ = 0.0f;
     scale_ = 0.0f;
+    airborne_peak_y_.reset();
     active_ = false;
 }
 
-void LandingCameraShake::trigger(float land_speed_mps)
+float LandingCameraShake::fall_distance(float previous_y, bool was_grounded,
+                                        float current_y, bool grounded)
 {
-    const float s = landing_curve_scale(land_speed_mps);
+    const float peak = std::max(airborne_peak_y_.value_or(previous_y), previous_y);
+    if (!grounded) {
+        airborne_peak_y_ = std::max(peak, current_y);
+        return 0.0f;
+    }
+    airborne_peak_y_.reset();
+    return was_grounded ? 0.0f : std::max(0.0f, peak - current_y);
+}
+
+void LandingCameraShake::trigger(float fall_distance_m)
+{
+    const float s = landing_curve_scale(fall_distance_m);
     if (s > 0.0f) {
         elapsed_ = 0.0f;
         scale_ = s;
@@ -561,12 +619,12 @@ bool HitRollShake::on_hit(std::string_view weapon, bool headshot, float phase)
     return true;
 }
 
-bool HitRollShake::on_land_tagged(float land_speed_mps, float phase)
+bool HitRollShake::on_land_tagged(float fall_distance_m, float phase)
 {
     if (land_tagged_consumed_) {
         return false;
     }
-    const float s = landing_curve_scale(land_speed_mps);
+    const float s = landing_curve_scale(fall_distance_m);
     if (!(s > 0.0f)) {
         return false;
     }
@@ -855,22 +913,39 @@ ArmIkRig find_arm_ik_rig(const Rig& rig)
     return ik;
 }
 
+WristGrip sample_wrist_grip(const Pose& pose, const Rig& rig, const ArmIkRig& ik, int weapon_bone)
+{
+    std::vector<CsBone> cs;
+    compute_cs(pose, rig, cs);
+    WristGrip grip{weapon_bone, {}};
+    const auto& weapon = cs[static_cast<std::size_t>(weapon_bone)];
+    const auto inverse_rotation = glm::conjugate(weapon.q);
+    for (std::size_t i = 0; i < ik.arms.size(); ++i) {
+        const auto& wrist = cs[static_cast<std::size_t>(ik.arms[i].hand)];
+        grip.wrists[i] = {inverse_rotation * (wrist.t - weapon.t), inverse_rotation * wrist.q};
+    }
+    return grip;
+}
+
 void apply_wgo_procedural(Pose& pose, const Rig& rig, const ArmIkRig& ik,
                           const ProceduralOffset& lean, const ProceduralOffset& lower,
-                          const RecoilKickResult& recoil, float ads)
+                          const RecoilKickResult& recoil, float ads, const WristGrip* grip)
 {
-    if (!ik.valid() || ads >= 1.0f - 1e-5f) {
+    // At full ADS, solve the wrists without moving the weapon.
+    const float wgo_blend = ads >= 1.0f - 1e-5f ? 0.f : 1.f - std::clamp(ads, 0.f, 1.f);
+    if (!ik.valid() || (!grip && wgo_blend == 0.f)) {
         return;
     }
-    const float wgo_blend = 1.0f - std::clamp(ads, 0.0f, 1.0f);
     std::vector<CsBone> cs;
     compute_cs(pose, rig, cs);
 
     std::array<CsBone, 2> before_hand;
     std::array<CsBone, 2> before_target;
-    for (std::size_t i = 0; i < 2; ++i) {
-        before_hand[i] = cs[static_cast<std::size_t>(ik.arms[i].hand)];
-        before_target[i] = cs[static_cast<std::size_t>(ik.arms[i].target)];
+    if (!grip) {
+        for (std::size_t i = 0; i < ik.arms.size(); ++i) {
+            before_hand[i] = cs[static_cast<std::size_t>(ik.arms[i].hand)];
+            before_target[i] = cs[static_cast<std::size_t>(ik.arms[i].target)];
+        }
     }
 
     if (recoil.kick_alpha > 1e-5f) {
@@ -897,10 +972,18 @@ void apply_wgo_procedural(Pose& pose, const Rig& rig, const ArmIkRig& ik,
 
     for (std::size_t i = 0; i < 2; ++i) {
         const auto& arm = ik.arms[i];
-        const CsBone& cur_target = cs[static_cast<std::size_t>(arm.target)];
-        const glm::quat dq = glm::normalize(cur_target.q * glm::conjugate(before_target[i].q));
-        const glm::vec3 target_pos = cur_target.t + dq * (before_hand[i].t - before_target[i].t);
-        const glm::quat target_rot = glm::normalize(dq * before_hand[i].q);
+        glm::vec3 target_pos;
+        glm::quat target_rot;
+        if (grip) {
+            const auto& socket = cs[static_cast<std::size_t>(grip->weapon_bone)];
+            target_pos = socket.t + socket.q * grip->wrists[i].position;
+            target_rot = glm::normalize(socket.q * grip->wrists[i].rotation);
+        } else {
+            const auto& target = cs[static_cast<std::size_t>(arm.target)];
+            const auto dq = glm::normalize(target.q * glm::conjugate(before_target[i].q));
+            target_pos = target.t + dq * (before_hand[i].t - before_target[i].t);
+            target_rot = glm::normalize(dq * before_hand[i].q);
+        }
         const CsBone& cur_hand = cs[static_cast<std::size_t>(arm.hand)];
         if (glm::length(target_pos - cur_hand.t) > 1e-6f ||
             std::abs(std::abs(glm::dot(target_rot, cur_hand.q)) - 1.0f) > 1e-7f) {

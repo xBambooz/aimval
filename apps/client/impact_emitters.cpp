@@ -6,6 +6,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <limits>
 #include <numbers>
 
 namespace aimval {
@@ -352,32 +353,139 @@ double ImpactEmitters::rnd()
     return dist_(rng_);
 }
 
-BloodAnchorPose blood_anchor_pose(std::uint32_t actor, double yaw,
-                                  std::span<const av::sim::HitShape> shapes)
+ActorHitPose actor_hit_pose(ConfirmedHitAttachment identity,
+                            std::span<const av::sim::HitShape> shapes)
 {
-    BloodAnchorPose pose;
-    pose.actor = actor;
-    pose.yaw = yaw;
-    std::array<int, 3> count{};
-    for (const auto& shape : shapes) {
-        const auto zone = static_cast<std::size_t>(shape.zone);
-        if (zone < pose.zone.size()) {
-            pose.zone[zone] += shape.center;
-            ++count[zone];
-        }
-    }
-    for (std::size_t i = 0; i < pose.zone.size(); ++i) {
-        if (count[i]) pose.zone[i] /= count[i];
-    }
+    ActorHitPose pose;
+    pose.identity = identity;
+    pose.count = std::min(shapes.size(), pose.shapes.size());
+    std::copy_n(shapes.begin(), pose.count, pose.shapes.begin());
     return pose;
 }
 
-void ImpactEmitters::follow(std::uint64_t anchor, Vec3 from, Vec3 to, double yaw_change)
+namespace {
+
+// Distance outside the shape, 0 inside it.
+double outside(const av::sim::HitShape& shape, Vec3 point)
+{
+    auto local = glm::conjugate(shape.orientation) * (point - shape.center);
+    if (shape.kind == av::sim::HitShapeKind::box) {
+        return glm::length(glm::max(glm::abs(local) - shape.halfExtents, Vec3{0, 0, 0}));
+    }
+    const double half = shape.kind == av::sim::HitShapeKind::capsule ? shape.halfLength : 0;
+    local.y -= std::clamp(local.y, -half, half);
+    return std::max(0.0, glm::length(local) - shape.radius);
+}
+
+const ActorHitPose* pose_of(std::span<const ActorHitPose> poses, std::uint32_t actor)
+{
+    const auto found = std::ranges::find(poses, actor,
+        [](const ActorHitPose& pose) { return pose.identity.actor; });
+    return found == poses.end() ? nullptr : &*found;
+}
+
+} // namespace
+
+std::optional<HitBinding> bind_hit(std::span<const ActorHitPose> poses, std::uint32_t actor,
+    const std::optional<ConfirmedHitAttachment>& confirmed,
+    const std::optional<av::net::HitAnchorMetadata>& exact, av::sim::HitZone zone, Vec3 point,
+    Vec3 camera)
+{
+    const auto* pose = actor ? pose_of(poses, actor) : nullptr;
+    if (!pose || (confirmed && (confirmed->player ? pose->identity != *confirmed
+                                                  : confirmed->actor != actor))) return {};
+    const auto shapes = pose->hit_shapes();
+    if (shapes.empty()) return {};
+    std::size_t index = 0;
+    std::optional<Vec3> resolved;
+    if (exact) resolved = av::net::resolve_hit_anchor(*exact, zone, shapes);
+    if (resolved) {
+        index = exact->shape;
+        point = *resolved;
+    } else {
+        double best = std::numeric_limits<double>::max();
+        for (std::size_t i = 0; i < shapes.size(); ++i) {
+            // Another zone only when the pose has no shape of the hit one (sphere targets).
+            const double score = outside(shapes[i], point) +
+                glm::length(shapes[i].center - point) * 1e-3 + (shapes[i].zone == zone ? 0 : 1e6);
+            if (score < best) {
+                best = score;
+                index = i;
+            }
+        }
+        // The server's point is where the target was. Put a stale one on the part itself.
+        if (outside(shapes[index], point) > .02) {
+            const auto delta = shapes[index].center - camera;
+            const double distance = glm::length(delta);
+            const auto hit = distance > 1e-6
+                ? av::sim::ray_hit_shape(camera, delta / distance, shapes[index]) : std::nullopt;
+            point = hit && *hit >= 0 && *hit <= distance
+                ? camera + delta / distance * *hit : shapes[index].center;
+        }
+    }
+    const auto& shape = shapes[index];
+    return HitBinding{{pose->identity, static_cast<std::uint8_t>(index), shape.kind,
+                       glm::conjugate(shape.orientation) * (point - shape.center)}, point};
+}
+
+std::optional<Vec3> held_point(std::span<const ActorHitPose> poses, const HitHold& hold)
+{
+    const auto* pose = pose_of(poses, hold.identity.actor);
+    if (!pose || pose->identity != hold.identity || hold.shape >= pose->count ||
+        pose->shapes[hold.shape].kind != hold.kind) return {};
+    const auto& shape = pose->shapes[hold.shape];
+    return shape.center + shape.orientation * hold.local;
+}
+
+void HitAnchors::follow(std::span<const ActorHitPose> poses, std::span<ImpactEmitters* const> emitters)
+{
+    for (auto it = held_.begin(); it != held_.end();) {
+        auto& [key, held] = *it;
+        const auto index = static_cast<std::size_t>((key & 0xff) - 1);
+        const auto* pose = pose_of(poses, held.identity.actor);
+        if (!pose || pose->identity != held.identity || index >= pose->count ||
+            pose->shapes[index].kind != held.kind) {
+            for (auto* set : emitters) set->detach(key);
+            it = held_.erase(it);
+            continue;
+        }
+        const auto& shape = pose->shapes[index];
+        for (auto* set : emitters) {
+            set->follow_pose(key, held.center, shape.center, held.orientation, shape.orientation);
+        }
+        held.center = shape.center;
+        held.orientation = shape.orientation;
+        ++it;
+    }
+}
+
+std::uint64_t HitAnchors::anchor(std::span<const ActorHitPose> poses, const HitHold& hold)
+{
+    const auto* pose = pose_of(poses, hold.identity.actor);
+    if (!pose || pose->identity != hold.identity || hold.shape >= pose->count) return 0;
+    const auto key = hit_anchor_key(hold.identity.actor, hold.shape);
+    const auto& shape = pose->shapes[hold.shape];
+    held_.try_emplace(key, Held{hold.identity, hold.kind, shape.center, shape.orientation});
+    return key;
+}
+
+void ImpactEmitters::detach(std::uint64_t anchor)
 {
     if (!anchor) return;
-    const auto turn = glm::angleAxis(yaw_change, Vec3{0, 1, 0});
     for (auto& p : live_) {
-        if (p.anchor != anchor) continue;
+        if (p.anchor == anchor) p.anchor = 0;
+        if (p.source == anchor) p.source = 0;
+    }
+}
+
+void ImpactEmitters::follow_pose(std::uint64_t anchor, Vec3 from, Vec3 to,
+                                 glm::dquat from_orientation, glm::dquat to_orientation)
+{
+    if (!anchor) return;
+    const auto turn = to_orientation * glm::conjugate(from_orientation);
+    for (auto& p : live_) {
+        const bool unborn = last_tick_ && p.t0 > *last_tick_;
+        if (p.anchor != anchor && !(unborn && p.source == anchor)) continue;
         p.pos = to + turn * (p.pos - from);
         p.vel = turn * p.vel;
         p.acc = turn * p.acc;
@@ -385,7 +493,7 @@ void ImpactEmitters::follow(std::uint64_t anchor, Vec3 from, Vec3 to, double yaw
 }
 
 bool ImpactEmitters::spawn(Vec3 point, double tick, std::optional<Vec3> dir, Vec3 camera,
-                           std::uint64_t anchor)
+                           std::uint64_t anchor, const WallImpactProfile* wall)
 {
     if (emitters_.empty()) {
         return false;
@@ -465,6 +573,7 @@ bool ImpactEmitters::spawn(Vec3 point, double tick, std::optional<Vec3> dir, Vec
             p.pos = point + to_world(F_, R_, U_, loc) * cm;
             p.vel = to_world(F_, R_, U_, vel) * cm;
             p.acc = to_world(F_, R_, U_, acc) * cm;
+            p.drag = e.drag;
 
             if (e.sphere) {
                 const double rx = rnd();
@@ -484,7 +593,23 @@ bool ImpactEmitters::spawn(Vec3 point, double tick, std::optional<Vec3> dir, Vec
 
             p.mode = e.mode;
             p.tint = e.tint;
+            p.color.reset();
+            p.opacity = 1;
+            if (wall && e.mode != 2 && e.mode != 3) {
+                if (e.align == AlignMode::velocity) {
+                    p.color = wall->chips;
+                    const auto forward = F_ * glm::dot(p.vel, F_);
+                    p.vel = forward * wall->speed + (p.vel - forward) * wall->spread;
+                    if (!p.size.empty()) p.size[0] *= wall->width;
+                    if (p.size.size() > 1) p.size[1] *= wall->length;
+                } else {
+                    p.color = wall->dust;
+                    p.opacity = wall->opacity;
+                    p.scale *= wall->dust_scale;
+                }
+            }
             p.anchor = e.local ? anchor : 0;
+            p.source = anchor;
             live_.push_back(std::move(p));
         }
     }
@@ -549,9 +674,9 @@ void ImpactEmitters::update(double tick, const av::MapCamera& camera)
             continue;
         }
         if (dt > 0.0 && age > 0.0) {
-            const double elapsed = e.delay > 0.0 ? std::min(dt, age) : dt;
-            if (e.drag != 0.0) {
-                p.vel *= std::max(0.0, 1.0 - e.drag * elapsed);
+            const double elapsed = std::min(dt, age);
+            if (p.drag != 0.0) {
+                p.vel *= std::max(0.0, 1.0 - p.drag * elapsed);
             }
             p.vel += p.acc * elapsed;
             p.pos += p.vel * elapsed;
@@ -649,7 +774,8 @@ void ImpactEmitters::update(double tick, const av::MapCamera& camera)
         v.k[0] = vec_at(col, 0, 1.0f);
         v.k[1] = vec_at(col, 1, 1.0f);
         v.k[2] = vec_at(col, 2, 1.0f);
-        v.k[3] = al;
+        if (p.color) std::copy(p.color->begin(), p.color->end(), v.k);
+        v.k[3] = al * p.opacity;
         v.t[0] = p.tint[0];
         v.t[1] = p.tint[1];
         v.t[2] = p.tint[2];

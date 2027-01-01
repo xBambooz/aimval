@@ -6,6 +6,7 @@
 #include <chrono>
 #include <cmath>
 #include <filesystem>
+#include <fstream>
 #include <unordered_map>
 #include <vector>
 
@@ -124,6 +125,8 @@ TEST_CASE("Route grid builds multi-level floors, rejects low ceilings, and conne
     opts.bounds = {-5.0, 8.0, -2.0, 6.0, -5.0, 5.0};
     opts.links = build_rope_links(std::span(&rope, 1));
     REQUIRE(opts.links.size() == 2);
+    rope.automatic = true;
+    CHECK(build_rope_links(std::span(&rope, 1)).size() == 1);
 
     const auto grid = build_route_grid(world, {0.173, 0.0, -3.0}, opts);
     REQUIRE(grid.has_value());
@@ -151,6 +154,49 @@ TEST_CASE("Route grid builds multi-level floors, rejects low ceilings, and conne
     // Verify reverse CSR graph matches forward CSR graph edge count.
     CHECK(grid->revFrom.size() == grid->edgeTo.size());
     CHECK(grid->revStart.back() == grid->edgeStart.back());
+}
+
+TEST_CASE("Map rope overrides load cable targets and directed Fracture routes")
+{
+    namespace fs = std::filesystem;
+    // Raw upstream may be a separate checkout (AIMVAL_UPSTREAM), while the
+    // authoritative rope overrides live in this source tree. Stage the two
+    // layers together in private test scratch instead of editing shared
+    // upstream content or depending on its ancestor directory layout.
+    const auto directory = fs::path(AV_TEST_SCRATCH) / "rope-override-fixture";
+    struct ScratchCleanup {
+        fs::path path;
+        ~ScratchCleanup() {
+            std::error_code ec;
+            fs::remove_all(path, ec);
+        }
+    } cleanup{directory};
+    fs::create_directories(directory);
+    for (const auto& [map, count] : std::unordered_map<std::string, std::size_t>{
+             {"jam", 1}, {"bonsai", 7}, {"canyon", 4}, {"infinity", 4}, {"plummet", 1}, {"port", 5}}) {
+        CAPTURE(map);
+        const auto overridePath = test::root / "data/overrides/aim-maps" / (map + ".ropes.json");
+        REQUIRE(fs::is_regular_file(overridePath));
+        // The test asserts rope parsing and directed links, not collision
+        // geometry. Use a minimal valid collision doc so the shipped rope
+        // contract also runs without an external upstream checkout.
+        const auto collision = directory / (map + ".collision.json");
+        std::ofstream(collision, std::ios::binary)
+            << "{\"map\":\"" << map << "\",\"space\":\"studio-m\",\"walkSets\":[],\"sets\":{}}";
+        REQUIRE(fs::copy_file(overridePath, directory / overridePath.filename(),
+                              fs::copy_options::overwrite_existing));
+        const auto world = CollisionWorld::load(collision);
+        REQUIRE(world.ropes().size() == count);
+        for (const auto& rope : world.ropes()) {
+            CHECK(rope.attachVolume.valid);
+            CHECK(rope.useDistance == 220);
+            CHECK(rope.usePath.size() == (rope.automatic ? 33 : 2));
+            CHECK(rope.points.size() == (rope.automatic ? 33 : 17));
+            CHECK(rope.detachAnywhere != rope.automatic);
+            CHECK(rope.minDetachSeconds == (rope.automatic ? 10 : 0.6));
+        }
+        CHECK(build_rope_links(world.ropes()).size() == (map == "canyon" ? 6 : 2 * count));
+    }
 }
 
 TEST_CASE("Route grid builds multi-level graph and rope links on shipped maps")

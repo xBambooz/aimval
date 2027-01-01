@@ -20,6 +20,8 @@
 
 namespace av {
 
+inline constexpr UINT runtime_shader_compile_flags = D3DCOMPILE_ENABLE_STRICTNESS;
+
 class ShaderBlob {
 public:
     ShaderBlob() = default;
@@ -73,7 +75,7 @@ public:
 
         Microsoft::WRL::ComPtr<ID3DBlob> code, error;
         if (FAILED(D3DCompile(source_.data(), source_.size(), name_, nullptr, nullptr,
-                              entry, profile, D3DCOMPILE_ENABLE_STRICTNESS, 0, &code, &error))) {
+                              entry, profile, runtime_shader_compile_flags, 0, &code, &error))) {
             throw std::runtime_error(error ? static_cast<const char*>(error->GetBufferPointer())
                                            : std::string("Could not compile shader ") + name_);
         }
@@ -101,10 +103,6 @@ private:
 #ifdef AV_RENDER_SHADER_DIR
         static std::filesystem::path source(const std::filesystem::path& file)
         {
-#ifdef AV_RENDER_PRIVATE_SHADER_DIR
-            const auto overlay = std::filesystem::path(AV_RENDER_PRIVATE_SHADER_DIR) / file;
-            if (std::filesystem::is_regular_file(overlay)) return overlay;
-#endif
             return std::filesystem::path(AV_RENDER_SHADER_DIR) / file;
         }
         HRESULT __stdcall Open(D3D_INCLUDE_TYPE, LPCSTR name, LPCVOID,

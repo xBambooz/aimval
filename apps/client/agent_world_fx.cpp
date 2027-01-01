@@ -1,4 +1,5 @@
 #include "agent_world_fx.hpp"
+#include "shader_once.hpp"
 #include "av/render/vfx_cpu_preparation.hpp"
 
 // agent-world-fx-v1: Iso world effects (shield orb, pop, timeout, timer bar, shield on a bot) and
@@ -442,8 +443,8 @@ void require(HRESULT result, const char* what)
 ComPtr<ID3DBlob> compile(const char* source, const char* entry, const char* profile)
 {
     ComPtr<ID3DBlob> code, errors;
-    if (FAILED(D3DCompile(source, std::strlen(source), "agent world fx", nullptr, nullptr, entry,
-                          profile, D3DCOMPILE_OPTIMIZATION_LEVEL3, 0, &code, &errors))) {
+    if (FAILED(av::client::compile_shader_once(source, std::strlen(source), "agent world fx", entry,
+                          profile, D3DCOMPILE_OPTIMIZATION_LEVEL3, &code, &errors))) {
         std::string message = "Cannot compile agent world fx shader";
         if (errors) message += std::string(": ") + static_cast<const char*>(errors->GetBufferPointer());
         throw std::runtime_error(message);
@@ -461,7 +462,7 @@ XMFLOAT4X4 view_projection(const av::MapCamera& camera, unsigned width, unsigned
     if (camera.roll != 0.f) view = view * XMMatrixRotationZ(camera.roll);
     const auto tan_y = std::tan(camera.fov_16_9 * (std::numbers::pi_v<float> / 360.f)) * 9.f / 16.f;
     const auto projection = XMMatrixPerspectiveFovRH(std::atan(tan_y) * 2.f,
-                                                     float(width) / float(height), .1f, av::map_camera_far);
+                                                     float(width) / float(height), av::map_camera_near, av::map_camera_far);
     XMFLOAT4X4 matrix{};
     XMStoreFloat4x4(&matrix, view * projection);
     return matrix;
@@ -1140,7 +1141,8 @@ void AgentWorldFx::draw(ID3D11DeviceContext* context, ID3D11RenderTargetView* ta
                         const av::MapCamera& camera, double seconds, std::int64_t tick,
                         const av::sim::AbilityState& state,
                         std::span<const ShieldBot> bots,
-                        const av::sim::DrillSpecialView* special)
+                        const av::sim::DrillSpecialView* special, bool baked_reyna, bool baked_raze, bool iso_pack,
+                        bool baked_reyna_beam)
 {
     if (!width || !height) return;
     const bool any_shield = !shields_.empty() || !bot_bursts_.empty() ||
@@ -1178,11 +1180,11 @@ void AgentWorldFx::draw(ID3D11DeviceContext* context, ID3D11RenderTargetView* ta
     bind_mesh(context);
     bind_quad(context);
     if (state.agent == av::sim::AgentId::reyna) {
-        draw_reyna(context, &matrix.m[0][0], camera, width, height, seconds, tick, state);
+        draw_reyna(context, &matrix.m[0][0], camera, width, height, seconds, tick, state, baked_reyna, baked_reyna_beam);
     } else if (state.agent == av::sim::AgentId::iso) {
-        draw_iso(context, &matrix.m[0][0], camera, width, height, seconds, tick, state);
+        draw_iso(context, &matrix.m[0][0], camera, width, height, seconds, tick, state, iso_pack);
     } else if (state.agent == av::sim::AgentId::raze) {
-        draw_raze(context, &matrix.m[0][0], camera, seconds, tick, state);
+        draw_raze(context, &matrix.m[0][0], camera, seconds, tick, state, baked_raze);
     }
     if (counter_raze) {
         draw_counter_raze(context, &matrix.m[0][0], seconds, tick, *special);
@@ -1192,10 +1194,10 @@ void AgentWorldFx::draw(ID3D11DeviceContext* context, ID3D11RenderTargetView* ta
         counter_armed_.clear();
         counter_booms_.clear();
     }
-    draw_bot_shields(context, &matrix.m[0][0], camera, seconds, bots);
+    if (!iso_pack) draw_bot_shields(context, &matrix.m[0][0], camera, seconds, bots);
     draw_particles(context, &matrix.m[0][0], camera, width, height);
     if (raze_vfx_) {
-        if (state.agent == av::sim::AgentId::raze || counter_raze) {
+        if (counter_raze || (state.agent == av::sim::AgentId::raze && !baked_raze)) {
             raze_vfx_->draw(context, target, depth, width, height, camera,
                             double(tick) * av::sim::tick_seconds);
         } else {
@@ -1209,7 +1211,7 @@ void AgentWorldFx::draw(ID3D11DeviceContext* context, ID3D11RenderTargetView* ta
 void AgentWorldFx::draw_reyna(ID3D11DeviceContext* context, const float* vp,
                               const av::MapCamera& camera, unsigned width, unsigned height,
                               double seconds, std::int64_t tick,
-                              const av::sim::AbilityState& state)
+                              const av::sim::AbilityState& state, bool baked, bool baked_beam)
 {
     using av::sim::tick_seconds;
     constexpr double kReynaOrbLife = 3.0;
@@ -1274,6 +1276,7 @@ void AgentWorldFx::draw_reyna(ID3D11DeviceContext* context, const float* vp,
         const float bob = std::sin(float(seconds) * 1.7f + seed) * .02f;
         const float pos[3] = {orb.position.x, orb.position.y + bob, orb.position.z};
 
+        if (!baked) {
         // Glow quad (scale 2.2, additive, renderOrder -1).
         bind_quad(context);
         context->OMSetBlendState(additive_.Get(), nullptr, UINT_MAX);
@@ -1338,13 +1341,14 @@ void AgentWorldFx::draw_reyna(ID3D11DeviceContext* context, const float* vp,
                  reyna_orb_index_.Get(), reyna_orb_count_, ctint, 12, float(seconds), seed, 1.f,
                  nullptr, nullptr, false, true);
         }
+        }
 
         // Flare pulses (3 quads, 8/s, 0.25 s life) + birth/expiry flash (orb-flare.png, additive).
         bind_quad(context);
         context->RSSetState(no_cull_.Get());
         context->OMSetBlendState(additive_.Get(), nullptr, UINT_MAX);
         context->OMSetDepthStencilState(depth_read_.Get(), 0);
-        if (reyna_flare_.ready) {
+        if (!baked && reyna_flare_.ready) {
             const float period = 3.f / kPulseRate;
             for (int k = 0; k < 3; ++k) {
                 const float age = std::fmod(float(t) + float(k) / kPulseRate, period);
@@ -1390,6 +1394,7 @@ void AgentWorldFx::draw_reyna(ID3D11DeviceContext* context, const float* vp,
     for (const auto& orb : reyna_orbs_) {
         draw_orb(orb, 1.f, 1.f, false, false, 0.0);
     }
+    if (baked) reyna_exits_.clear();
     for (const auto& ex : reyna_exits_) {
         const double eu = (seconds - ex.at) / ex.life;
         ReynaOrb o = ex.orb;
@@ -1407,7 +1412,7 @@ void AgentWorldFx::draw_reyna(ID3D11DeviceContext* context, const float* vp,
     }
 
     // 2. Devour Beam: 3 twisting strands + 1 additive glow ribbon (reyna-display.mjs:148-179, 286-301).
-    if (state.reyna.healUntil > tick) {
+    if (!baked_beam && state.reyna.healUntil > tick) {
         constexpr int kSeg = 40, kStrands = 3;
         const XMVECTOR bA = XMVectorSet(float(state.reyna.healPoint.x), float(state.reyna.healPoint.y), float(state.reyna.healPoint.z), 0.f);
         const XMVECTOR bC = XMVectorSet(hand.x, hand.y, hand.z, 0.f);
@@ -1485,6 +1490,8 @@ void AgentWorldFx::draw_reyna(ID3D11DeviceContext* context, const float* vp,
         }
     }
 
+    if (baked) return;
+
     // 3. Dismiss / Devour screen tint (reyna-display.mjs:129-145, 306-314).
     const bool dismissing = state.reyna.dismissAt >= 0 && state.reyna.dismissUntil > tick;
     const float dismiss_rem = dismissing ? float(double(state.reyna.dismissUntil - tick) * tick_seconds) : 0.f;
@@ -1512,7 +1519,7 @@ void AgentWorldFx::draw_reyna(ID3D11DeviceContext* context, const float* vp,
 
 void AgentWorldFx::draw_iso(ID3D11DeviceContext* context, const float* vp, const av::MapCamera& camera,
                             unsigned width, unsigned height, double seconds, std::int64_t tick,
-                            const av::sim::AbilityState& state)
+                            const av::sim::AbilityState& state, bool timer_only)
 {
     using av::sim::tick_seconds;
     const auto forward = av::map_forward(camera.yaw, camera.pitch);
@@ -1551,6 +1558,35 @@ void AgentWorldFx::draw_iso(ID3D11DeviceContext* context, const float* vp, const
     }
     orbs_ = seen;
     std::erase_if(exits_, [&](const OrbExit& e) { return seconds - e.at >= e.life || seconds < e.at; });
+
+    const auto draw_bar = [&](const LiveOrb& orb) {
+        // iso-display.mjs:92, 108-111, .5 x .07 m, 46 cm below, through walls.
+        const float frac = float(std::clamp((orb.expire_at - seconds) / kOrbLife, 0.0, 1.0));
+        const float bar_tint[4] = {1, 1, 1, 1};
+        QuadConstants c{};
+        std::memcpy(c.view_projection, vp, sizeof(c.view_projection));
+        c.right[0] = right.x * kBarWidth;
+        c.right[1] = right.y * kBarWidth;
+        c.right[2] = right.z * kBarWidth;
+        c.up[0] = up.x * kBarHeight;
+        c.up[1] = up.y * kBarHeight;
+        c.up[2] = up.z * kBarHeight;
+        c.center_size[0] = orb.position.x;
+        c.center_size[1] = orb.position.y + kBarY;
+        c.center_size[2] = orb.position.z;
+        c.center_size[3] = 1.f;
+        std::memcpy(c.tint, bar_tint, sizeof(c.tint));
+        c.params[1] = 3.f;
+        c.params[2] = frac;
+        context->UpdateSubresource(quad_constants_.Get(), 0, nullptr, &c, 0, 0);
+        context->OMSetBlendState(alpha_blend_.Get(), nullptr, UINT_MAX);
+        context->OMSetDepthStencilState(depth_none_.Get(), 0);
+        context->Draw(6, 0);
+    };
+    if (timer_only) {
+        for (const auto& orb : orbs_) draw_bar(orb);
+        return;
+    }
 
     const auto draw_orb = [&](const LiveOrb& orb, float scale, float alpha, bool popped, double age,
                               bool is_exit) {
@@ -1597,25 +1633,7 @@ void AgentWorldFx::draw_iso(ID3D11DeviceContext* context, const float* vp, const
             const float hot[4] = {1.f, .84f, 1.f, (1.f - u) * (1.f - u)};
             quad(context, vp, pos, right_v, up_v, .3f + 1.2f * u, hot, 1, 0.f, 1.f, 0.f, &orb_glow_);
         }
-        // timer bar: iso-display.mjs:92, 108-111, .5 x .07 m, 46 cm below, through walls; hidden on exit (:131)
-        if (!is_exit) {
-            const float frac = float(std::clamp((orb.expire_at - seconds) / kOrbLife, 0.0, 1.0));
-            const float bar_pos[3] = {pos[0], pos[1] + kBarY - std::sin(float(seconds) * 2.f + seed) * .015f, pos[2]};
-            const float bar_tint[4] = {1, 1, 1, 1};
-            QuadConstants c{};
-            std::memcpy(c.view_projection, vp, sizeof(c.view_projection));
-            c.right[0] = right.x * kBarWidth; c.right[1] = right.y * kBarWidth; c.right[2] = right.z * kBarWidth;
-            c.up[0] = up.x * kBarHeight; c.up[1] = up.y * kBarHeight; c.up[2] = up.z * kBarHeight;
-            c.center_size[0] = bar_pos[0]; c.center_size[1] = bar_pos[1]; c.center_size[2] = bar_pos[2];
-            c.center_size[3] = 1.f;
-            std::memcpy(c.tint, bar_tint, sizeof(c.tint));
-            c.params[1] = 3.f;
-            c.params[2] = frac;
-            context->UpdateSubresource(quad_constants_.Get(), 0, nullptr, &c, 0, 0);
-            context->OMSetBlendState(alpha_blend_.Get(), nullptr, UINT_MAX);
-            context->OMSetDepthStencilState(depth_none_.Get(), 0);
-            context->Draw(6, 0);
-        }
+        if (!is_exit) draw_bar(orb);
     };
     for (const auto& orb : orbs_) {
         draw_orb(orb, 1.f, 1.f, false, seconds - orb.born, false);
@@ -1877,7 +1895,8 @@ void AgentWorldFx::draw_bot_shields(ID3D11DeviceContext* context, const float* v
 
 // port: original/app/site/local/raze-kit-display.mjs, via openVaim (PR 4 agent_world_fx draw_raze)
 void AgentWorldFx::draw_raze(ID3D11DeviceContext* context, const float* vp, const av::MapCamera&,
-                             double seconds, std::int64_t tick, const av::sim::AbilityState& state)
+                             double seconds, std::int64_t tick, const av::sim::AbilityState& state,
+                             bool baked_raze)
 {
     using av::sim::tick_seconds;
     const auto& z = state.raze;
@@ -1914,13 +1933,15 @@ void AgentWorldFx::draw_raze(ID3D11DeviceContext* context, const float* vp, cons
              satchel_count_, tint, 7, float(seconds), 1.f, 1.f, &satchel_color_, nullptr, false, true);
         context->RSSetState(no_cull_.Get());
         // raze-vfx-v1: armed LED from the game's ledAlly system, following the pack.
-        if (raze_vfx_) {
+        if (raze_vfx_ && !baked_raze) {
             const std::uint64_t key = std::uint64_t(sat.id) | (1ull << 63);
             raze_vfx_->set_follow(key, {pos[0], pos[1], pos[2]});
             if (sat.armed && !satchel_armed_) raze_vfx_->led(key, double(tick) * tick_seconds, false);
         }
         satchel_armed_ = sat.armed;
     }
+
+    if (baked_raze) return;
 
     // raze-vfx-v1: blasts, rocket trail and rocket blast are the game's own particle systems played
     // by RazeVfx (raze-kit-display.mjs:24-27). The player kit draws no cast ring.

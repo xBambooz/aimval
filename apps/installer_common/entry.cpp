@@ -69,7 +69,8 @@ void registry(const std::wstring& path, const wchar_t* name, const std::wstring&
     }
 }
 
-int launch(const fs::path& path, std::wstring args, bool wait) {
+int launch(const fs::path& path, std::wstring args, bool wait, VerifiedFileLock verified) {
+    if (!verified) throw std::runtime_error("Launcher identity was not verified.");
     auto command = quote(path.wstring()) + L" " + args;
     STARTUPINFOW startup{sizeof(STARTUPINFOW)};
     PROCESS_INFORMATION process{};
@@ -77,6 +78,9 @@ int launch(const fs::path& path, std::wstring args, bool wait) {
                         path.parent_path().c_str(), &startup, &process)) {
         throw std::system_error(GetLastError(), std::system_category(), "Starting AimVal launcher");
     }
+    // Keep the identity lock across process creation but not across the child's
+    // full lifetime: it may need to replace itself during a later update.
+    verified.reset();
     CloseHandle(process.hThread);
     DWORD result = 0;
     if (wait) {
@@ -85,6 +89,31 @@ int launch(const fs::path& path, std::wstring args, bool wait) {
     }
     CloseHandle(process.hProcess);
     return static_cast<int>(result);
+}
+
+// Best effort: anything unexpected means there is no openVaim to share with.
+fs::path find_openvaim() {
+    std::vector<fs::path> found;
+    std::wstring value(32768, L'\0');
+    for (const auto hive : {HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE}) {
+        for (const DWORD view : {RRF_SUBKEY_WOW6464KEY, RRF_SUBKEY_WOW6432KEY}) {
+            auto size = static_cast<DWORD>(value.size() * sizeof(wchar_t));
+            if (RegGetValueW(hive, L"Software\\abfb4c3b-f108-5514-933b-34bb08026426", L"InstallLocation",
+                             RRF_RT_REG_SZ | view, nullptr, value.data(), &size) == ERROR_SUCCESS) {
+                found.emplace_back(value.c_str());
+            }
+        }
+    }
+    try {
+        found.push_back(known(FOLDERID_LocalAppData) / L"Programs" / L"openVaim");
+    } catch (const std::exception&) {
+    }
+    for (const auto& path : found) {
+        std::error_code error;
+        if (path.is_absolute() && GetDriveTypeW((path.root_name() / L"\\").c_str()) == DRIVE_FIXED &&
+            fs::is_regular_file(path / L"resources" / L"app.asar", error)) return path;
+    }
+    return {};
 }
 
 std::wstring convert_args(const Options& options) {
@@ -183,6 +212,10 @@ Options arguments(bool setup) {
             channel = utf8(next());
         } else if (flag == L"--capture-state") {
             options.capture = next();
+        } else if (flag == L"--capture-dpi") {
+            const auto dpi = next();
+            if (dpi != L"96" && dpi != L"144") throw std::runtime_error("Capture DPI must be 96 or 144.");
+            options.capture_dpi = static_cast<unsigned>(std::stoul(dpi));
         } else if (flag == L"--no-shell") {
             options.test = true;
         } else if (flag == L"--headless") {
@@ -220,17 +253,85 @@ Options arguments(bool setup) {
     }
 #endif
     if (!options.server.ends_with(L'/')) options.server += L'/';
-    if (!setup && fs::exists(options.root / L"launcher.json")) {
+    if (!setup) options.channel = preferred_channel(options.root);
+#ifdef AIMVAL_DISTRIBUTION_TEST
+    if (!setup && options.test && fs::exists(options.root / L"launcher.json")) {
         std::ifstream input(options.root / L"launcher.json");
-        const auto cfg = nlohmann::json::parse(input);
-        options.channel = cfg.at("channel").get<std::string>();
-        options.key = wide(cfg.at("key").get<std::string>());
+        const auto cfg = nlohmann::json::parse(input, nullptr, false);
+        if (cfg.is_object() && cfg.contains("key") && cfg["key"].is_string())
+            options.key = wide(cfg["key"].get<std::string>());
     }
+#endif
     if (!channel.empty()) options.channel = channel;
     if (options.channel != "live" && options.channel != "dev") {
         throw std::runtime_error("Choose the Live or Dev channel.");
     }
+    if (!options.test) options.openvaim = find_openvaim();
     return options;
+}
+
+std::string preferred_channel(const fs::path& root) {
+    std::ifstream input(root / L"launcher.json");
+    const auto cfg = nlohmann::json::parse(input, nullptr, false);
+    // Older launchers wrote "channel": "dev" even when the player never chose Dev.
+    return cfg.is_object() && cfg.contains("channelPreference") && cfg["channelPreference"] == "dev"
+        ? "dev" : "live";
+}
+
+std::wstring setup_log(const Options& options, std::string_view message) {
+    static std::mutex mutex;
+    const std::lock_guard lock(mutex);
+    SYSTEMTIME stamp{};
+    GetLocalTime(&stamp);
+    const auto append = [&](const fs::path& path) {
+        std::ofstream out(path, std::ios::app);
+        out << stamp.wYear << '-' << stamp.wMonth << '-' << stamp.wDay << ' '
+            << stamp.wHour << ':' << stamp.wMinute << ':' << stamp.wSecond << " ["
+            << options.channel << "] " << message << '\n';
+        out.close();
+        return out.good();
+    };
+    std::error_code ec;
+    if (options.root.is_absolute() && fs::is_regular_file(options.root / L".aimval-install", ec)) {
+        const auto logs = options.root / L"logs";
+        fs::create_directory(logs, ec);
+        if (!ec && append(logs / L"setup.log")) return L"logs\\setup.log in the install folder";
+    }
+    const auto temp = fs::temp_directory_path(ec);
+    if (!ec && append(temp / L"AimVal-setup.log")) return L"%TEMP%\\AimVal-setup.log";
+    return {};
+}
+
+std::wstring setup_error(const Options& options, std::wstring message) {
+    const auto log = setup_log(options, "Error: " + utf8(message));
+    return player_error(std::move(message)) + (log.empty() ? L"\nCould not save a log." : L"\nLog: " + log);
+}
+
+std::wstring player_error(std::wstring message) {
+    if (message.find(L'\n') != message.npos) return message;
+    if (message.starts_with(L"Cannot verify ") || message.starts_with(L"Cannot save verified download for ")) {
+        return message + L"\nSelect Retry. If it fails again, select Copy logs.";
+    }
+    if (message.find(L"Hash mismatch for ") != message.npos) {
+        return message + L"\nSelect Retry.";
+    }
+    if (message.starts_with(L"aimval_import: ")) {
+        return L"Could not prepare the game files.\nSelect Retry or Copy logs for support.";
+    }
+    std::ranges::replace(message, L'\n', L' ');
+    std::ranges::replace(message, L'\r', L' ');
+    const auto has = [&](std::wstring_view value) { return message.find(value) != message.npos; };
+    if (has(L"HTTP status 429") || has(L"HTTP status 503") || has(L"HTTP status 404"))
+        message = L"The update server is busy or unavailable.\nWait a few minutes, then select Retry.";
+    else if (has(L"HTTP 401") || has(L"HTTP 403"))
+        message = L"The update server denied access to this channel.\nCheck your access, then select Retry.";
+    else if (has(L"disk space") || has(L"partial download") || has(L"Cannot write"))
+        message = L"AimVal could not save the update.\nCheck disk space and folder permissions, then select Retry.";
+    else if (has(L"HTTP") || has(L"download") || has(L"Download"))
+        message = L"AimVal could not download the update.\nCheck your connection, then select Retry.";
+    else if (!has(L"Choose ") && !has(L"Enter ") && !has(L"retry") && !has(L"Retry"))
+        message += L"\nSelect Retry. If it fails again, select Copy logs.";
+    return message;
 }
 
 void check_install_root(const fs::path& root) {
@@ -248,21 +349,25 @@ void check_install_root(const fs::path& root) {
     }
 }
 
-void finish_setup(const Options& options) {
+void finish_setup(const Options& options, const Progress& progress) {
     if (options.test) return;
+    progress(L"Finishing setup 0%    0 of 3", 0);
     const auto launcher = options.root / L"AimValLauncher.exe";
     const auto remover = options.root / L"AimValUninstall.exe";
     fs::copy_file(executable(), remover, fs::copy_options::overwrite_existing);
     shell_link(known(FOLDERID_Programs) / L"AimVal.lnk", launcher);
     if (options.desktop) shell_link(known(FOLDERID_Desktop) / L"AimVal.lnk", launcher);
+    progress(L"Finishing setup 33%    1 of 3", 33);
     registry(uninstall_key, L"DisplayName", L"AimVal");
     registry(uninstall_key, L"InstallLocation", options.root.wstring());
     registry(uninstall_key, L"DisplayVersion", wide(installed(options).version));
     registry(uninstall_key, L"UninstallString", quote(remover.wstring()) + L" --uninstall");
+    progress(L"Finishing setup 66%    2 of 3", 66);
     registry(protocol_key, nullptr, L"URL:AimVal");
     registry(protocol_key, L"URL Protocol", L"");
     registry(std::wstring(protocol_key) + L"\\shell\\open\\command", nullptr,
              quote(launcher.wstring()) + L" \"%1\"");
+    progress(L"Setup complete 100%    3 of 3", 100);
 }
 
 void uninstall(const Options& options) {
@@ -271,8 +376,10 @@ void uninstall(const Options& options) {
         (!options.test && executable().filename() != L"AimValUninstall.exe")) {
         throw std::runtime_error("Open AimVal uninstall from Windows Settings.");
     }
-    if (!options.test && MessageBoxW(nullptr, L"Remove the AimVal installation?", L"AimVal",
-                    MB_OKCANCEL | MB_ICONQUESTION) != IDOK) return;
+    if (!options.test) {
+        auto confirmation = options;
+        if (!run_window(confirmation, true)) return;
+    }
     const auto root = options.root;
     const auto lock = CreateFileW((root / L".lock").c_str(), GENERIC_WRITE | DELETE, 0, nullptr,
                                   OPEN_ALWAYS, FILE_FLAG_DELETE_ON_CLOSE, nullptr);
@@ -283,7 +390,7 @@ void uninstall(const Options& options) {
     const std::unique_ptr<void, decltype(close)> guard(lock, close);
     // Delete only installer-owned paths. The install folder may contain other user files.
     for (const auto* name : {L"versions", L"content", L"downloads", L"AimValLauncher.exe",
-         L"AimValLauncher.old.exe", L"AimValLauncher.new.exe", L"launcher.json",
+         L"AimValLauncher.old.exe", L"AimValLauncher.new.exe", L"launcher.json", L"verified.json",
          L"dev-access.json", L".skip-dev-warning", L"current.json", L".aimval-install", L".skip-dev-play-check",
          L".skip-live-play-check", L"notes", L"manifest.partial", L"played.json", L"logs"}) {
         fs::remove_all(root / name);
@@ -297,10 +404,16 @@ void uninstall(const Options& options) {
     const auto exe = CreateFileW(executable().c_str(), DELETE, FILE_SHARE_READ | FILE_SHARE_DELETE,
                                  nullptr, OPEN_EXISTING, FILE_FLAG_DELETE_ON_CLOSE, nullptr);
     if (exe != INVALID_HANDLE_VALUE) CloseHandle(exe);
+    auto completed = options;
+    completed.uninstall_complete = true;
+    run_window(completed, true);
 }
 
 void open_launcher(const Options& options) {
-    launch(options.root / L"AimValLauncher.exe", convert_args(options), false);
+    auto verified = verify_installed_launcher(options);
+    // Older launcher builds ignore this handoff when switching channels.
+    SetEnvironmentVariableW(L"AIMVAL_UPDATED_SLOT", wide(installed(options).slot).c_str());
+    launch(options.root / L"AimValLauncher.exe", convert_args(options), false, std::move(verified));
 }
 
 int distribution_main(bool setup) {
@@ -328,11 +441,19 @@ int distribution_main(bool setup) {
             }
         }
         if (options.uninstall) {
+#ifdef AIMVAL_DISTRIBUTION_TEST
+            if (options.test && (options.capture == L"uninstall-confirm" || options.capture == L"uninstall-done")) {
+                options.uninstall_complete = options.capture == L"uninstall-done";
+                run_window(options, true);
+            } else
+#endif
             uninstall(options);
         } else if (options.headless) {
             const bool restart = apply_release(options, [](std::wstring, int) {});
             if (restart) {
-                result = launch(options.root / L"AimValLauncher.exe", convert_args(options), true);
+                auto verified = verify_installed_launcher(options);
+                result = launch(options.root / L"AimValLauncher.exe", convert_args(options), true,
+                                std::move(verified));
             }
             else if (options.play) play(options);
         } else if (run_window(options, setup)) {
@@ -342,14 +463,19 @@ int distribution_main(bool setup) {
             open_launcher(options);
         }
     } catch (const std::exception& error) {
-        if (options.headless) std::wcerr << wide(error.what()) << L'\n';
+        const auto message = setup_error(options, wide(error.what()));
+        if (options.headless) std::wcerr << message << L'\n';
 #ifdef AIMVAL_DISTRIBUTION_TEST
         std::ofstream log(fs::path(AIMVAL_TEST_INSTALL_ROOT) / L"last-error.txt",
                           std::ios::binary | std::ios::trunc);
         log << error.what();
 #else
         if (!options.headless) {
-            MessageBoxW(nullptr, wide(error.what()).c_str(), L"AimVal", MB_OK | MB_ICONERROR);
+            try {
+                run_window(options, setup, public_key(), wide(error.what()));
+            } catch (const std::exception&) {
+                MessageBoxW(nullptr, message.c_str(), L"AimVal", MB_OK | MB_ICONERROR);
+            }
         }
 #endif
         result = 1;

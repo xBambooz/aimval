@@ -29,11 +29,12 @@ Float3 cross(const Float3& a, const Float3& b)
 }
 
 constexpr float min_area = 1e-4f;
-// Surfaces further apart than this never lose the depth test to a bias at a playable distance.
-constexpr float max_gap = 0.02f;
 // Closer surfaces count as one plane, where only layers and material names can pick a winner.
 constexpr float tie_gap = 0.0002f;
 constexpr float cell_size = 1.0f;
+// The center of a triangle and a point towards each corner.
+constexpr float samples[4][2]{{1 / 3.f, 1 / 3.f}, {1 / 6.f, 1 / 6.f},
+                              {2 / 3.f, 1 / 6.f}, {1 / 6.f, 2 / 3.f}};
 constexpr float normal_bins = 4.0f;
 constexpr float normal_slack = 0.02f;
 // Depth steps between two surfaces with a real gap. One step can be lost to interpolation.
@@ -84,6 +85,7 @@ struct Order {
     unsigned front;
     int steps;
     float area;
+    bool fallback{};
 };
 
 struct Overlaps {
@@ -94,35 +96,86 @@ struct Overlaps {
 
 Overlaps find_overlaps(const std::vector<Triangle>& triangles, const std::vector<int>& states)
 {
-    std::vector<CellEntry> entries;
-    entries.reserve(triangles.size() * 2);
-    for (unsigned id = 0; id < triangles.size(); ++id) {
-        const auto& t = triangles[id];
-        std::array<int, 3> low;
-        std::array<int, 3> high;
-        for (int axis = 0; axis < 3; ++axis) {
-            const auto [least, most] = std::minmax({t.a[axis], t.a[axis] + t.ab[axis],
-                                                    t.a[axis] + t.ac[axis]});
-            low[axis] = cell_of(least - max_gap);
-            high[axis] = cell_of(most + max_gap);
-        }
-        const std::array bin{bin_of(t.normal[0]), bin_of(t.normal[1]), bin_of(t.normal[2])};
-        const float reach = max_gap + cell_size * 0.5f * (std::abs(t.normal[0]) +
-                                                          std::abs(t.normal[1]) +
-                                                          std::abs(t.normal[2]));
-        for (int x = low[0]; x <= high[0]; ++x) {
-            for (int y = low[1]; y <= high[1]; ++y) {
-                for (int z = low[2]; z <= high[2]; ++z) {
-                    const Float3 center{(x + 0.5f) * cell_size, (y + 0.5f) * cell_size,
-                                        (z + 0.5f) * cell_size};
-                    if (std::abs(dot(sub(center, t.a), t.normal)) <= reach) {
-                        entries.push_back({cell_key({x, y, z}, bin), id});
-                    }
-                }
-            }
+    // Only cells that hold a sample are ever looked up. Walking those instead of the whole box
+    // keeps a kilometer of backdrop from visiting billions of empty cells.
+    using Cell = std::array<int, 3>;
+    std::vector<Cell> cells;
+    cells.reserve(triangles.size());
+    for (const auto& t : triangles) {
+        for (const auto& sample : samples) {
+            const auto point = add(add(t.a, t.ab, sample[0]), t.ac, sample[1]);
+            const Cell cell{cell_of(point[0]), cell_of(point[1]), cell_of(point[2])};
+            if (cells.empty() || cells.back() != cell) cells.push_back(cell);
         }
     }
     // Plain pointers skip the checked iterators of a Debug build.
+    const auto* const first_cell = cells.data();
+    std::sort(std::execution::par, cells.data(), cells.data() + cells.size());
+    const auto* const last_cell = std::unique(cells.data(), cells.data() + cells.size());
+
+    constexpr std::size_t group = 256;
+    std::vector<std::size_t> groups;
+    for (std::size_t i = 0; i < triangles.size(); i += group) groups.push_back(i);
+    std::vector<std::vector<CellEntry>> found(groups.size());
+    std::for_each(std::execution::par, groups.begin(), groups.end(), [&](std::size_t start) {
+        auto& part = found[start / group];
+        const auto end = std::min(triangles.size(), start + group);
+        for (auto id = start; id < end; ++id) {
+            const auto& t = triangles[id];
+            Cell low;
+            Cell high;
+            for (int axis = 0; axis < 3; ++axis) {
+                const auto [least, most] = std::minmax({t.a[axis], t.a[axis] + t.ab[axis],
+                                                        t.a[axis] + t.ac[axis]});
+                low[axis] = cell_of(least - depth_overlap_gap);
+                high[axis] = cell_of(most + depth_overlap_gap);
+            }
+            const std::array bin{bin_of(t.normal[0]), bin_of(t.normal[1]), bin_of(t.normal[2])};
+            const float reach = depth_overlap_gap + cell_size * 0.5f * (std::abs(t.normal[0]) +
+                                                                        std::abs(t.normal[1]) +
+                                                                        std::abs(t.normal[2]));
+            const auto visit = [&](const Cell& cell) {
+                const Float3 center{(cell[0] + 0.5f) * cell_size, (cell[1] + 0.5f) * cell_size,
+                                    (cell[2] + 0.5f) * cell_size};
+                if (std::abs(dot(sub(center, t.a), t.normal)) <= reach) {
+                    part.push_back({cell_key(cell, bin), static_cast<unsigned>(id)});
+                }
+            };
+            const auto size = [&](int axis) { return double(high[axis]) - low[axis] + 1; };
+            if (size(0) * size(1) * size(2) <= 512) {
+                for (int x = low[0]; x <= high[0]; ++x) {
+                    for (int y = low[1]; y <= high[1]; ++y) {
+                        for (int z = low[2]; z <= high[2]; ++z) visit({x, y, z});
+                    }
+                }
+                continue;
+            }
+            // The cells are sorted, so jump over each row that lies outside the box.
+            for (auto it = std::lower_bound(first_cell, last_cell, low);
+                 it != last_cell && (*it)[0] <= high[0];) {
+                const auto [x, y, z] = *it;
+                if (y > high[1]) {
+                    it = std::lower_bound(it, last_cell, Cell{x + 1, low[1], low[2]});
+                } else if (y < low[1]) {
+                    it = std::lower_bound(it, last_cell, Cell{x, low[1], low[2]});
+                } else if (z > high[2]) {
+                    it = std::lower_bound(it, last_cell, Cell{x, y + 1, low[2]});
+                } else if (z < low[2]) {
+                    it = std::lower_bound(it, last_cell, Cell{x, y, low[2]});
+                } else {
+                    visit(*it++);
+                }
+            }
+        }
+    });
+    std::vector<CellEntry> entries;
+    std::size_t entry_count = 0;
+    for (const auto& part : found) entry_count += part.size();
+    entries.reserve(entry_count);
+    for (auto& part : found) {
+        entries.insert(entries.end(), part.begin(), part.end());
+        part = {};
+    }
     const auto* const first = entries.data();
     const auto* const last = first + entries.size();
     std::sort(std::execution::par, entries.data(), entries.data() + entries.size());
@@ -143,9 +196,6 @@ Overlaps find_overlaps(const std::vector<Triangle>& triangles, const std::vector
                 bins[axis] = {bin_of(t.normal[axis] - normal_slack),
                               bin_of(t.normal[axis] + normal_slack)};
             }
-            // The center and a point towards each corner.
-            constexpr float samples[4][2]{{1 / 3.f, 1 / 3.f}, {1 / 6.f, 1 / 6.f},
-                                          {2 / 3.f, 1 / 6.f}, {1 / 6.f, 2 / 3.f}};
             for (const auto& sample : samples) {
                 bool covered = false;
                 const auto point = add(add(t.a, t.ab, sample[0]), t.ac, sample[1]);
@@ -161,7 +211,7 @@ Overlaps find_overlaps(const std::vector<Triangle>& triangles, const std::vector
                                     dot(other.normal, t.normal) < 0.9998f) continue;
                                 const auto offset = sub(point, other.a);
                                 const float height = dot(offset, other.normal);
-                                if (std::abs(height) > max_gap) continue;
+                                if (std::abs(height) > depth_overlap_gap) continue;
                                 const auto normal = cross(other.ab, other.ac);
                                 const float scale = 1 / dot(normal, normal);
                                 const float u = dot(cross(offset, other.ac), normal) * scale;
@@ -363,9 +413,11 @@ void order_overlaps(Geometry& geometry, const assets::Scene& scene)
             orders.push_back({back, front, std::min(std::abs(named), tie_steps), vote.tie});
         }
     }
-    // Merged batches can overlap in a circle. The largest areas win and an order that would
-    // close a circle is dropped.
-    std::ranges::stable_sort(orders, std::ranges::greater{}, &Order::area);
+    // Resolve geometry and material orders by area before adding stable draw-order ties.
+    // An order that would close a circle is dropped.
+    std::ranges::stable_sort(orders, std::ranges::greater{}, [](const Order& order) {
+        return std::pair{!order.fallback, order.area};
+    });
     std::vector<std::vector<unsigned>> fronts(batches.size());
     std::vector<unsigned> seen(batches.size());
     std::vector<unsigned> pending;

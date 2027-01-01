@@ -2,6 +2,7 @@
 #include "av/render/scene_target.hpp"
 #include "map_offscreen.hpp"
 #include "smoke_capture.hpp"
+#include "startup_files.hpp"
 
 #include "av/core/file_layers.hpp"
 #include "av/core/json.hpp"
@@ -17,6 +18,14 @@
 #include <memory>
 #include <stdexcept>
 #include <string_view>
+
+#ifdef _WIN32
+// Ask NVIDIA Optimus and AMD switchable-graphics drivers to select the dedicated GPU.
+extern "C" {
+__declspec(dllexport) unsigned long NvOptimusEnablement = 1;
+__declspec(dllexport) int AmdPowerXpressRequestHighPerformance = 1;
+}
+#endif
 
 namespace aimval {
 namespace {
@@ -89,6 +98,20 @@ Options parse(int argc, wchar_t** argv)
             }
         } else if (flag == L"--hold-bench-poses") {
             result.hold_bench_poses = true;
+        } else if (flag == L"--deathmatch-barrier-test") {
+            const auto x = real(arg()), z = real(arg()), radius = real(arg());
+            result.deathmatch_barrier_test = av::net::make_deathmatch_boundary(1, x, z, radius);
+            if (!result.deathmatch_barrier_test)
+                throw std::runtime_error("--deathmatch-barrier-test expects a center X, center Z and positive radius in meters");
+        } else if (flag == L"--deathmatch-wall-test") {
+            const av::net::DeathmatchWall wall{real(arg()), real(arg()), real(arg()), real(arg()), real(arg()), real(arg())};
+            const auto standing = number(arg());
+            if (!wall.valid() || standing > 1)
+                throw std::runtime_error("--deathmatch-wall-test expects ax az bx bz y height and standing (0 or 1)");
+            result.deathmatch_wall_test = av::net::DeathmatchWallState{1, 1, static_cast<std::uint64_t>(standing),
+                std::make_shared<const std::vector<av::net::DeathmatchWall>>(std::initializer_list{wall})};
+        } else if (flag == L"--turn-check") {
+            result.turn_check = true;
         } else if (flag == L"--pvs-eyes") {
             const auto value = number(arg());
             if (value < 8 || value > 2000) {
@@ -197,6 +220,8 @@ Options parse(int argc, wchar_t** argv)
             result.map_video.shadow_cascades = false;
         } else if (flag == L"--no-far-shadow-cache") {
             result.map_video.cache_far_shadow = false;
+        } else if (flag == L"--film-curve") {
+            result.map_video.film_curve = true;
         } else if (flag == L"--no-ssao") {
             result.map_video.ssao = false;
         } else if (flag == L"--no-map-vfx") {
@@ -254,9 +279,10 @@ Options parse(int argc, wchar_t** argv)
             menu_screen_name = std::wstring(value);
             if (value == L"drills" || value == L"lobby") {
                 result.menu_capture = Screen::drills;
-            } else if (value == L"lobby-picker" || value == L"lobby-stats" ||
-                       value == L"lobby-home" || value == L"lobby-minimized" ||
-                       value == L"playlists" || value == L"playlist-edit") {
+            } else if (value == L"lobby-picker" || value == L"lobby-stats" || value == L"lobby-weapon" ||
+                       value == L"lobby-board" || value == L"lobby-board-full" ||
+                       value == L"home" || value == L"practice" || value == L"lobby-home" || value == L"lobby-minimized" ||
+                       value == L"playlists" || value == L"playlist-edit" || value == L"updates") {
                 result.menu_capture = Screen::drills;
                 result.rml_ui = true;
             } else if (value == L"account-modal" || value == L"account-card" ||
@@ -268,15 +294,19 @@ Options parse(int argc, wchar_t** argv)
                 result.rml_ui = true;
             } else if (value == L"settings" || value == L"sens" || value == L"sensitivity" ||
                        value == L"crosshair" || value == L"keybinds" || value == L"video" ||
-                       value == L"audio" || value == L"language" || value == L"import" ||
-                       value == L"import-preview") {
+                       value == L"audio" || value == L"language" || value == L"appearance" || value == L"import" ||
+                       value == L"import-preview" || value == L"pause-match-settings" || value == L"pause-local-settings") {
                 result.menu_capture = Screen::settings;
             } else if (value == L"collection" || value == L"practice-collection" || value == L"buddies-anonymous" || value == L"buddies-locked" || value == L"buddies-earned") {
                 result.menu_capture = Screen::collection;
-            } else if (value == L"calibration" || value == L"calibration-dashboard") {
+            } else if (value == L"calibration" || value == L"calibration-dashboard" ||
+                       value == L"calibration-setup" || value == L"calibration-gameplay" ||
+                       value == L"calibration-recovery") {
                 result.menu_capture = Screen::calibration;
                 result.rml_ui = true;
-            } else if (value == L"creator" || value == L"workshop" || value == L"workshop-week" || value == L"workshop-scores" || value == L"workshop-ranked" || value == L"workshop-anonymous" || value == L"workshop-publish") {
+            } else if (value == L"creator" || value == L"creator-detailed" || value == L"workshop" ||
+                       value == L"workshop-week" || value == L"workshop-scores" || value == L"workshop-ranked" ||
+                       value == L"workshop-anonymous" || value == L"workshop-publish") {
                 result.menu_capture = Screen::creator;
             } else if (value == L"online") {
                 result.menu_capture = Screen::online;
@@ -287,9 +317,14 @@ Options parse(int argc, wchar_t** argv)
                 result.rml_ui = true;
             } else if (value == L"agent-picker" || value == L"agent_picker") {
                 result.menu_capture = Screen::agent_picker;
+            } else if (value == L"server-agent-picker") {
+                result.menu_capture = Screen::server_agent_picker;
+                result.rml_ui = true;
             } else if (value == L"pause" || value == L"practice-pause") {
                 result.menu_capture = Screen::pause;
-            } else if (value == L"match-overlay" || value == L"overlay") {
+            } else if (value == L"match-overlay" || value == L"overlay" || value == L"pause-match-local" ||
+                       value == L"pause-match-host" || value == L"pause-match-guest" ||
+                       value == L"pause-match-online" || value == L"pause-host-map-picker") {
                 result.menu_capture = Screen::match_overlay;
                 result.rml_ui = true;
             } else if (value == L"results") {
@@ -384,6 +419,7 @@ Options parse(int argc, wchar_t** argv)
             result.video_overrides.reflex = true;
         } else if (flag == L"--fps-cap") {
             result.cap_fps = number(arg());
+            result.video_overrides.fps_cap = true;
         } else if (flag == L"--no-capture") {
             result.capture = false;
         } else if (flag == L"--windowed") {
@@ -438,6 +474,16 @@ Options parse(int argc, wchar_t** argv)
     if (result.agent_shot && result.map_mode != MapMode::shot) {
         throw std::runtime_error("--agent-shot requires --shot");
     }
+    if (result.turn_check && (result.map_mode != MapMode::shot || !result.output ||
+        result.sequence || result.agent_shot || result.crosshair || result.weapon_view.ads > 0)) {
+        throw std::runtime_error("--turn-check requires --shot MAP POSE --out DIRECTORY, optionally with a hip-fire viewmodel");
+    }
+    if (result.deathmatch_wall_test &&
+        ((result.map_mode != MapMode::shot && result.map_mode != MapMode::bench) || result.sequence || result.turn_check ||
+        result.deathmatch_barrier_test)) throw std::runtime_error("--deathmatch-wall-test requires a single --shot or --bench");
+    if (result.deathmatch_barrier_test &&
+        ((result.map_mode != MapMode::shot && result.map_mode != MapMode::bench) || result.sequence || result.turn_check))
+        throw std::runtime_error("--deathmatch-barrier-test requires a single --shot or --bench");
     if (result.shot_size && result.map_mode != MapMode::shot && result.map_mode != MapMode::bench &&
         !result.death_shot && result.online.solo.map.empty()) {
         throw std::runtime_error("--shot-size requires --shot, --bench, --death-shot or --solo-duel");
@@ -458,7 +504,8 @@ Options parse(int argc, wchar_t** argv)
             state.back() >= L'2' && state.back() <= L'5';
         if (state == L"fire" || state == L"ads-fire" || state == L"alt-fire" ||
             numbered_swing || state == L"heavy") {
-            result.weapon_view.fire_heavy = *result.viewmodel_state == L"alt-fire";
+            result.weapon_view.is_melee = numbered_swing || state == L"heavy";
+            result.weapon_view.fire_heavy = state == L"alt-fire" || state == L"heavy";
             result.weapon_view.melee_combo = numbered_swing ? static_cast<unsigned>(state.back() - L'1') : 0;
             result.weapon_view.melee_heavy = *result.viewmodel_state == L"heavy";
             if (*result.viewmodel_state == L"ads-fire") {
@@ -489,10 +536,13 @@ Options parse(int argc, wchar_t** argv)
             result.weapon_view.grounded = false;
             result.weapon_view.vertical_speed = 3;
             result.weapon_view.warmup_seconds = .6f;
+        } else if (*result.viewmodel_state == L"crouch") {
+            result.weapon_view.crouch_alpha = 1;
+            result.weapon_view.warmup_seconds = static_cast<float>(result.weapon_view.seconds);
         } else if (*result.viewmodel_state == L"reload") {
             result.weapon_view.reload_seconds = view_seconds_set
                 ? static_cast<float>(result.weapon_view.seconds) : .35f;
-        } else if (*result.viewmodel_state == L"equip") {
+        } else if (state == L"equip") {
             result.weapon_view.equip_seconds = view_seconds_set
                 ? static_cast<float>(result.weapon_view.seconds) : .35f;
         } else if (*result.viewmodel_state == L"inspect") {
@@ -607,7 +657,7 @@ Options parse(int argc, wchar_t** argv)
         if (result.rml_ui) {
             result.menu_tab = menu_screen_name == L"crosshair" ? 1 :
                 menu_screen_name == L"keybinds" ? 2 : menu_screen_name == L"video" ? 3 :
-                menu_screen_name == L"audio" ? 4 : menu_screen_name == L"language" ? 5 :
+                menu_screen_name == L"audio" ? 4 : menu_screen_name == L"language" ? 5 : menu_screen_name == L"appearance" ? 6 :
                 0;
         } else {
             result.menu_tab = menu_screen_name == L"keybinds" ? 1 :
@@ -628,7 +678,11 @@ Options parse(int argc, wchar_t** argv)
                             static_cast<unsigned>((*menu_size)[1])};
         result.window.borderless = true;
     }
-    if (result.menu_capture && result.output) {
+    const auto* replay_mode = std::getenv("AIMVAL_TEST_REPLAY");
+    const bool watch_test = result.smoke && result.play_test && replay_mode &&
+        std::string_view(replay_mode) == "watch";
+    const bool match_chat_capture = result.smoke && result.join_code && std::getenv("AIMVAL_TEST_MATCH_CHAT_SHOT");
+    if ((result.menu_capture && result.output) || watch_test || match_chat_capture) {
         result.window.hidden = true;
         result.window.no_activate = true;
     }
@@ -637,25 +691,34 @@ Options parse(int argc, wchar_t** argv)
     }
     Menus::configure_duel_panel(result.online.lobby,
         result.menu_capture == Screen::servers ||
-            (result.menu_capture == Screen::drills && !result.online.lobby.empty()), menu_size);
+            ((result.menu_capture == Screen::drills || result.menu_capture == Screen::online) &&
+             !result.online.lobby.empty()), menu_size);
     const bool buddies_capture = menu_screen_name == L"buddies-anonymous" || menu_screen_name == L"buddies-locked" || menu_screen_name == L"buddies-earned";
     if (menu_screen_name == L"workshop-week" && !result.output) throw std::runtime_error("Workshop captures require --out");
     if (buddies_capture && !result.output) throw std::runtime_error("Buddies captures require --out");
+    if (menu_screen_name.starts_with(L"pause-") && !result.output)
+        throw std::runtime_error("Pause fixtures require --out");
     Menus::configure_lobby_capture(
         (menu_screen_name == L"movement-result" || menu_screen_name == L"preaim-result" || menu_screen_name == L"openvaim-import" || menu_screen_name == L"standings" || menu_screen_name == L"profile" ||
-         menu_screen_name == L"lobby-picker" || menu_screen_name == L"lobby-stats" ||
+         menu_screen_name == L"lobby-picker" || menu_screen_name == L"lobby-stats" || menu_screen_name == L"lobby-weapon" ||
+         menu_screen_name == L"lobby-board" || menu_screen_name == L"lobby-board-full" ||
          menu_screen_name == L"replay" ||
+         menu_screen_name == L"home" || menu_screen_name == L"practice" || menu_screen_name == L"drills" || menu_screen_name == L"lobby" ||
          menu_screen_name == L"lobby-home" || menu_screen_name == L"lobby-minimized" ||
-         menu_screen_name == L"practice-pause" || menu_screen_name == L"practice-collection" ||
-         menu_screen_name == L"playlists" || menu_screen_name == L"playlist-edit" ||
-         menu_screen_name == L"playlist-result" || menu_screen_name == L"calibration-dashboard" ||
+         menu_screen_name == L"practice-pause" || menu_screen_name == L"practice-collection" || menu_screen_name.starts_with(L"pause-") ||
+         menu_screen_name == L"playlists" || menu_screen_name == L"playlist-edit" || menu_screen_name == L"updates" ||
+         menu_screen_name == L"playlist-result" || menu_screen_name.starts_with(L"calibration-") ||
+         menu_screen_name == L"creator-detailed" ||
          menu_screen_name == L"workshop" || menu_screen_name == L"workshop-week" || menu_screen_name == L"workshop-scores" || menu_screen_name == L"workshop-ranked" || menu_screen_name == L"workshop-anonymous" || menu_screen_name == L"workshop-publish" || buddies_capture)
             ? std::string(menu_screen_name.begin(), menu_screen_name.end())
             : std::string{});
+    if (watch_test) Menus::configure_lobby_capture("watch");
     if (menu_screen_name == L"account-modal") Menus::configure_account_capture("modal");
     else if (menu_screen_name == L"account-card") Menus::configure_account_capture("card");
     else if (menu_screen_name == L"account-panel") Menus::configure_account_capture("panel");
-    else if (menu_screen_name == L"account-duels-signed-out") Menus::configure_account_capture("duels-signed-out");
+    else if (menu_screen_name == L"account-duels-signed-out" || menu_screen_name == L"home" ||
+             menu_screen_name.starts_with(L"lobby-board"))
+        Menus::configure_account_capture("duels-signed-out");
     Menus::configure_combat_report_fixture(result.menu_capture == Screen::combat_report);
     Menus::configure_duel_summary_fixture(result.menu_capture == Screen::duel_summary);
     return result;
@@ -695,9 +758,13 @@ Settings read_settings(const std::filesystem::path& data)
 int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int)
 {
     std::filesystem::path root;
+    std::filesystem::path logs;
     try {
         root = av::executable_folder();
-        av::set_log_file(root / "aimval.log");
+        const auto* local = _wgetenv(L"LOCALAPPDATA");
+        const auto fallback = local && *local ? std::filesystem::path(local) / "AimVal" / "logs"
+                                              : std::filesystem::path{};
+        logs = aimval::open_startup_log(root, fallback);
         int argc = 0;
         const std::unique_ptr<wchar_t*, decltype(&LocalFree)>
             argv(CommandLineToArgvW(GetCommandLineW(), &argc), &LocalFree);
@@ -722,16 +789,15 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int)
                                           options.weapon_view.ads};
         }
         if (options.smoke_vfx_capture) {
-            aimval::run_smoke_vfx_capture(*options.smoke_vfx_capture, av::pack_root(root));
+            aimval::run_smoke_vfx_capture(*options.smoke_vfx_capture, root);
             return 0;
         }
         if (options.map_mode != aimval::MapMode::none &&
             options.map_mode != aimval::MapMode::free_camera) {
-            if (options.render_mt_request) {
-                av::log(av::LogLevel::info, "render-mt requested=" +
-                    av::render_mt::serialize(*options.render_mt_request) +
-                    " effective=legacy:0 fallback=offscreen_not_installed");
-            }
+            const auto config = options.render_mt_selection();
+            av::log(av::LogLevel::info, "render-mt requested=" +
+                av::render_mt::serialize(config.requested) +
+                " effective=legacy:0 fallback=offscreen_not_installed");
             aimval::run_map_offscreen(options, settings, root);
             return 0;
         }
@@ -789,7 +855,7 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int)
                     av::log(av::LogLevel::warning,
                             std::string("Pending import failed: ") + error.what());
                 }
-                options.player = aimval::load_player_settings(options.settings_file, defaults);
+                options.player = aimval::load_startup_settings(options.settings_file, defaults);
                 aimval::enforce_competitive_lighting(*options.player);
                 options.apply_saved_video(*options.player, GetSystemMetrics(SM_CMONITORS));
                 if (!solo && !options.join_code && !options.duel_preview && !options.smoke &&
@@ -802,15 +868,11 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int)
             if (options.anti_aliasing) options.player->anti_aliasing = *options.anti_aliasing;
             if (options.map_video.anisotropy != 1) options.player->anisotropic_filtering = options.map_video.anisotropy;
         }
-        if (options.render_mt_request) {
-            // Phase 00 installs no candidate stages. Keep both existing paths intact.
-            const auto config = av::render_mt::resolve(*options.render_mt_request, options.threaded,
-                                                       aimval::render_mt_installed);
+        {
+            const auto config = options.render_mt_selection();
             av::log(av::LogLevel::info, "render-mt requested=" + av::render_mt::serialize(config.requested) +
                 " effective=" + av::render_mt::serialize(config.effective) +
-                " fallback=" + (config.reason == av::render_mt::Fallback::serial_pipeline
-                    ? "serial_pipeline" : config.reason == av::render_mt::Fallback::stage_unavailable
-                    ? "stage_unavailable" : "none"));
+                " fallback=" + std::string(av::render_mt::fallback_name(config.reason)));
         }
         const auto report = aimval::run(options, settings, binds);
         if (options.smoke || options.latency_report || options.menu_flow || options.play_test ||
@@ -843,8 +905,8 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int)
         return options.smoke && (report.at("frames") != options.frames ||
             report.at("marker_order_ok") != true) ? 1 : 0;
     } catch (const std::exception& error) {
-        if (!root.empty()) {
-            std::ofstream(root / "client-error.txt") << error.what() << '\n';
+        if (!logs.empty()) {
+            std::ofstream(logs / "client-error.txt") << error.what() << '\n';
         }
         return 1;
     }

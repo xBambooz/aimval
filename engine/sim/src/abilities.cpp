@@ -10,6 +10,21 @@
 #include <stdexcept>
 
 namespace av::sim {
+
+double sample_curve(const std::vector<std::array<double, 2>>& curve, double time)
+{
+    if (curve.empty()) return 1.0;
+    if (time <= curve.front()[0]) return curve.front()[1];
+    for (std::size_t i = 1; i < curve.size(); ++i) {
+        const double x0 = curve[i - 1][0], x1 = curve[i][0];
+        if (time <= x1) {
+            const double t = (x1 > x0) ? (time - x0) / (x1 - x0) : 0.0;
+            return curve[i - 1][1] + (curve[i][1] - curve[i - 1][1]) * t;
+        }
+    }
+    return curve.back()[1];
+}
+
 namespace {
 
 using json = nlohmann::json;
@@ -89,27 +104,10 @@ IsoOrb spawn_iso_orb(IsoState& state, const IsoRules& tuning, std::int64_t tick,
     orb.id = id;
     orb.position = spot.value_or(victim);
     orb.until = tick + ticks_for(tuning.orbSeconds);
+    orb.victim = killed.position;
+    orb.victimHalfHeight = killed.capsuleHalfHeight;
     state.orbs.push_back(orb);
     return orb;
-}
-
-double sample_curve(const std::vector<std::array<double, 2>>& curve, double time)
-{
-    if (curve.empty()) {
-        return 1;
-    }
-    if (time <= curve.front()[0]) {
-        return curve.front()[1];
-    }
-    for (std::size_t i = 1; i < curve.size(); ++i) {
-        if (time <= curve[i][0]) {
-            const auto& [x0, y0] = curve[i - 1];
-            const auto& [x1, y1] = curve[i];
-            const double span = x1 - x0;
-            return span > 0 ? y0 + (y1 - y0) * (time - x0) / span : y1;
-        }
-    }
-    return curve.back()[1];
 }
 
 // port: app/site/local/jett-kit.mjs (updraftTimeCurve) @f74986c
@@ -280,7 +278,7 @@ void step_raze(RazeState& z, const RazeRules& r, std::int64_t tick, const Abilit
     auto& events = step.events;
     const auto ray = [&](Vec3 from, Vec3 dir, double length) -> std::optional<RazeRayHit> {
         if (!world || !(length > 0)) return std::nullopt;
-        if (const auto hit = world->raycast_solid(from, dir, length)) {
+        if (const auto hit = world->raycast_ability(from, dir, length)) {
             return RazeRayHit{hit->distance, hit->normal};
         }
         return std::nullopt;
@@ -337,8 +335,8 @@ void step_raze(RazeState& z, const RazeRules& r, std::int64_t tick, const Abilit
             const Vec3 v = to - from;
             const double length = glm::length(v);
             if (length < 0.1) return true;
-            const auto h = ray(from, raze_unit(v), length);
-            return !h || h->t >= length - 0.05;
+            const auto h = world ? world->raycast_solid(from, raze_unit(v), length) : std::nullopt;
+            return !h || h->distance >= length - 0.05;
         };
         const bool reach = raze_to_capsule(r, at, player.position, half) <= r.blastRadius
             && (clear(c) || clear({c.x, player.position.y + 0.1, c.z})
@@ -474,6 +472,7 @@ AgentId agent_from_string(std::string_view id)
     if (id == "reyna") return AgentId::reyna;
     if (id == "iso") return AgentId::iso;
     if (id == "raze") return AgentId::raze;
+    if (id == "hush") return AgentId::hush;
     return AgentId::none;
 }
 
@@ -486,6 +485,7 @@ std::string_view agent_name(AgentId id)
     case AgentId::reyna: return "reyna";
     case AgentId::iso: return "iso";
     case AgentId::raze: return "raze";
+    case AgentId::hush: return "hush";
     default: return "none";
     }
 }
@@ -524,7 +524,18 @@ AbilityRules AbilityRules::load(const json& ruleset)
         cloud.bendGain = cb.at("bendGain");
         cloud.bendCapDegPerSec = cb.at("bendCapDegPerSec");
         cloud.radius = cb.at("radius");
-        cloud.expandCurve = cb.at("expandCurve").get<std::vector<std::array<double, 2>>>();
+        // Curve_Wushu_4_SmokeExpand keys are [time, value, arrive, leave], all cubic. Bake one point per tick.
+        const auto keys = cb.at("expandCurve").get<std::vector<std::array<double, 4>>>();
+        std::size_t next = 1;
+        for (int i = 0; i <= cloud.expandTicks; ++i) {
+            const double time = double(i) / cloud.expandTicks;
+            while (next + 1 < keys.size() && time > keys[next][0]) ++next;
+            const auto &a = keys.at(next - 1), &b = keys.at(next);
+            const double dt = b[0] - a[0], u = std::clamp((time - a[0]) / dt, 0.0, 1.0);
+            const double u2 = u * u, u3 = u2 * u;
+            cloud.expandCurve.push_back({time, (2 * u3 - 3 * u2 + 1) * a[1] + (u3 - 2 * u2 + u) * dt * a[3]
+                + (-2 * u3 + 3 * u2) * b[1] + (u3 - u2) * dt * b[2]});
+        }
         cloud.contractCurve = cb.at("contractCurve").get<std::vector<std::array<double, 2>>>();
         const auto& it = jett.at("tailwind");
         auto& t = out.tailwind;
@@ -641,6 +652,9 @@ AbilityRules AbilityRules::load(const json& ruleset)
         out.centerProbability = iso.at("centerProbability").get<double>();
         out.charges = iso.at("charges").get<int>();
         out.killsToRecharge = iso.at("killsToRecharge").get<int>();
+        if (out.killsToRecharge <= 0) {
+            throw std::invalid_argument("Iso killsToRecharge must be positive");
+        }
     }
     {
         const auto& raze = doc.at("raze");
@@ -692,6 +706,92 @@ AbilityRules AbilityRules::load(const json& ruleset)
             });
         }
     }
+    // An older ruleset beside a newer engine has no "hush" block: every other agent still plays.
+    if (const auto found = doc.find("hush"); found != doc.end()) {
+        const auto& hush = *found;
+        auto& out = rules.hush;
+        out.available = true;
+        const auto read = [&hush](const char* key, auto& value) { hush.at(key).get_to(value); };
+        read("killsToRecharge", out.killsToRecharge);
+        read("flowWindupSeconds", out.flowWindupSeconds);
+        read("flowHandsSeconds", out.flowHandsSeconds);
+        read("flowJumpCheckSeconds", out.flowJumpCheckSeconds);
+        read("flowTraceDistance", out.flowTraceDistance);
+        read("flowDriveSeconds", out.flowDriveSeconds);
+        read("flowSpeed", out.flowSpeed);
+        read("flowAccel", out.flowAccel);
+        read("flowLiftSpeed", out.flowLiftSpeed);
+        read("flowMaxClimbSpeed", out.flowMaxClimbSpeed);
+        read("flowMaxUpSpeed", out.flowMaxUpSpeed);
+        read("flowSideDamping", out.flowSideDamping);
+        read("flowBlockedSpeedScale", out.flowBlockedSpeedScale);
+        read("flowSpeedCurve", out.flowSpeedCurve);
+        read("flowLiftCurve", out.flowLiftCurve);
+        read("flowGravityCurve", out.flowGravityCurve);
+        read("diceEquipSeconds", out.diceEquipSeconds);
+        read("diceThrowUnequipSeconds", out.diceThrowUnequipSeconds);
+        read("diceRedirectUnequipSeconds", out.diceRedirectUnequipSeconds);
+        read("diceThrowSpeed", out.diceThrowSpeed);
+        read("diceThrowArcDeg", out.diceThrowArcDeg);
+        read("diceGravity", out.diceGravity);
+        read("diceBounciness", out.diceBounciness);
+        read("diceFriction", out.diceFriction);
+        read("diceStopSpeed", out.diceStopSpeed);
+        read("diceFuseSeconds", out.diceFuseSeconds);
+        read("diceHoverSeconds", out.diceHoverSeconds);
+        read("diceRadius", out.diceRadius);
+        read("diceSentSpeed", out.diceSentSpeed);
+        read("diceAimScale", out.diceAimScale);
+        read("diceSentSeconds", out.diceSentSeconds);
+        read("diceHeldSentSeconds", out.diceHeldSentSeconds);
+        read("diceSetback", out.diceSetback);
+        read("diceAimRange", out.diceAimRange);
+        read("diceHeldAimRange", out.diceHeldAimRange);
+        read("flashWindupSeconds", out.flashWindupSeconds);
+        read("flashBlindSeconds", out.flashBlindSeconds);
+        read("flashMinShare", out.flashMinShare);
+        read("flashDistanceCurve", out.flashDistanceCurve);
+        read("flashPitchCurve", out.flashPitchCurve);
+        read("flashYawCurve", out.flashYawCurve);
+        read("pullWindupSeconds", out.pullWindupSeconds);
+        read("pullRadius", out.pullRadius);
+        read("pullSeconds", out.pullSeconds);
+        read("pullSpeed", out.pullSpeed);
+        read("pullCenterDistance", out.pullCenterDistance);
+        read("pullSideMove", out.pullSideMove);
+        read("pullBackMove", out.pullBackMove);
+        read("pullSlamDistance", out.pullSlamDistance);
+        read("pullBumpGap", out.pullBumpGap);
+        read("pullTagSeconds", out.pullTagSeconds);
+        read("pullTagMoveScale", out.pullTagMoveScale);
+        read("concussSeconds", out.concussSeconds);
+        read("concussMoveCurve", out.concussMoveCurve);
+        read("concussRateCurve", out.concussRateCurve);
+        read("ultEquipSeconds", out.ultEquipSeconds);
+        read("ultReequipSeconds", out.ultReequipSeconds);
+        read("ultSeconds", out.ultSeconds);
+        read("ultTravelSeconds", out.ultTravelSeconds);
+        read("ultCommitSeconds", out.ultCommitSeconds);
+        read("ultSpeed", out.ultSpeed);
+        read("ultSpeedRecovery", out.ultSpeedRecovery);
+        read("ultGravity", out.ultGravity);
+        read("ultTurnRate", out.ultTurnRate);
+        read("ultTurnDegPerSec", out.ultTurnDegPerSec);
+        read("ultOrbRadius", out.ultOrbRadius);
+        read("ultHitRadius", out.ultHitRadius);
+        read("ultRadius", out.ultRadius);
+        read("ultWallDistance", out.ultWallDistance);
+        read("ultWallProbeRadius", out.ultWallProbeRadius);
+        read("ultWallNormalShare", out.ultWallNormalShare);
+        read("ultWallSpeedScale", out.ultWallSpeedScale);
+        read("ultSpeedByAngle", out.ultSpeedByAngle);
+        read("ultLiftSeconds", out.ultLiftSeconds);
+        read("ultLiftHeight", out.ultLiftHeight);
+        read("ultLiftMaxStep", out.ultLiftMaxStep);
+        read("ultLiftCurve", out.ultLiftCurve);
+        read("ultUnequipSeconds", out.ultUnequipSeconds);
+        read("ultTimeoutUnequipSeconds", out.ultTimeoutUnequipSeconds);
+    }
     return rules;
 }
 
@@ -721,11 +821,15 @@ double raze_rocket_speed(const RazeRules& rules, double ageSeconds)
 double cloudburst_scale(const CloudburstRules& rules, std::int64_t age)
 {
     if (age < 0 || age >= rules.lifeTicks) return 0;
-    double scale = age < rules.expandTicks
-        ? sample_curve(rules.expandCurve, double(age) / rules.expandTicks) : 1;
     const auto fading = age - (rules.lifeTicks - rules.telegraphTicks);
-    if (fading > 0) scale *= sample_curve(rules.contractCurve, double(fading) / rules.telegraphTicks);
-    return scale;
+    return cloudburst_curve_scale(rules, rules.expandTicks > 0 ? double(age) / rules.expandTicks : 1,
+                                  rules.telegraphTicks > 0 ? double(fading) / rules.telegraphTicks : 0);
+}
+
+double cloudburst_curve_scale(const CloudburstRules& rules, double expand_progress, double contract_progress)
+{
+    const double scale = expand_progress < 1 ? sample_curve(rules.expandCurve, expand_progress) : 1;
+    return contract_progress > 0 ? scale * sample_curve(rules.contractCurve, contract_progress) : scale;
 }
 
 void step_cloudburst(CloudburstState& state, const CloudburstRules& rules, bool unlimited,
@@ -756,6 +860,8 @@ void step_cloudburst(CloudburstState& state, const CloudburstRules& rules, bool 
         state.since = tick;
         state.blockUntil = tick + rules.castBlockTicks;
         state.bending = true;
+        state.castAt = tick;
+        state.outroAt = -1;
     }
     if (!held && !pressed) state.bending = false;
     if (state.phase == 1 && tick - state.since + 1 >= rules.commitTicks) {
@@ -775,17 +881,16 @@ void step_cloudburst(CloudburstState& state, const CloudburstRules& rules, bool 
         }
         const Vec3 delta = state.velocity * tick_seconds;
         const double distance = glm::length(delta);
-        const auto hits = distance > 1e-9 ? world.crossings(state.position, delta / distance, distance)
-                                         : std::vector<SurfaceCrossing>{};
-        if (!hits.empty()) {
-            const auto& hit = hits.front();
+        const auto hit = distance > 1e-9
+            ? world.raycast_ability(state.position, delta / distance, distance) : std::nullopt;
+        if (hit) {
             const Vec3 dir = delta / distance;
-            const double sign = glm::dot(hit.normal, dir) > 0 ? -1 : 1;
-            state.position += dir * hit.distance + hit.normal * sign * rules.normalOffset;
+            const double sign = glm::dot(hit->normal, dir) > 0 ? -1 : 1;
+            state.position += dir * hit->distance + hit->normal * sign * rules.normalOffset;
         } else {
             state.position += delta;
         }
-        if (!hits.empty() || tick - state.since + 1 >= rules.fuseTicks) {
+        if (hit || tick - state.since + 1 >= rules.fuseTicks) {
             auto slot = state.zones.begin();
             for (auto it = state.zones.begin(); it != state.zones.end(); ++it) {
                 if (it->bornTick < 0 || tick - it->bornTick >= rules.lifeTicks) { slot = it; break; }
@@ -796,6 +901,7 @@ void step_cloudburst(CloudburstState& state, const CloudburstRules& rules, bool 
             state.bending = false;
         }
     }
+    if (state.castAt >= 0 && state.outroAt < 0 && state.phase != 1 && !state.bending) state.outroAt = tick;
 }
 
 AbilityStep ability_before_movement(AbilityState& state, const AbilityRules& rules,
@@ -814,6 +920,10 @@ AbilityStep ability_before_movement(AbilityState& state, const AbilityRules& rul
                            std::string_view reason = {}) {
         step.events.push_back({type, slot, amount, reason});
     };
+
+    if (input.fireHeld && !ability_view(state, rules, tick).fireBlocked && tick >= state.cloudburst.blockUntil) {
+        state.handsYieldAt = tick;
+    }
 
     if (state.agent == AgentId::jett) {
         const auto& jett = rules.jett;
@@ -907,6 +1017,8 @@ AbilityStep ability_before_movement(AbilityState& state, const AbilityRules& rul
                 state.tailwindDirZ = direction.z;
                 state.tailwindStopAt = -1;
                 state.tailwindForce = true;
+                state.dashAt = tick;
+                state.dashHeading = dash_heading(movement.strafe, movement.forward);
                 event(AbilityEventType::start, AbilitySlot::e, 0, "dash");
             } else {
                 event(AbilityEventType::rejected, AbilitySlot::e, 0, "phase");
@@ -961,24 +1073,29 @@ AbilityStep ability_before_movement(AbilityState& state, const AbilityRules& rul
             state.highGear = false;
             state.highGearOff = tick + at_least(tuning.unequipSeconds);
             state.highGearAwayAt = tick;
+            state.slideBuffer = -1;
         };
         if (input.ePressed && neon.sprint) {
             if (state.highGear) {
                 putAway();
                 event(AbilityEventType::end, AbilitySlot::e, 0, "put-away");
-            } else if (state.slideAt < 0) {
+            } else if (state.slideAt < 0 && !state.neonFuel.empty()) {
                 state.highGear = true;
                 state.highGearAt = tick;
                 state.highGearOff = -1;
                 event(AbilityEventType::start, AbilitySlot::e, 0, "high-gear");
             }
         }
-        if (state.highGear && input.fireHeld) {
+        if (state.highGear && (input.fireHeld || input.weaponKeyPressed)) {
             putAway();
-            event(AbilityEventType::end, AbilitySlot::e, 0, "fire");
+            event(AbilityEventType::end, AbilitySlot::e, 0, input.fireHeld ? "fire" : "switch");
         }
         const bool sprinting = state.highGear
             && tick - state.highGearAt >= at_least(tuning.equipSeconds);
+        // Drain only a tick of actual High Gear speed. A finite battery at zero
+        // cannot equip the next sprint; its final consuming tick still moves.
+        if (sprinting) state.neonFuel.advance_non_ultimate_tick(true);
+        else if (!state.highGear) state.neonFuel.advance_non_ultimate_tick(false);
         if (input.alternatePressed && state.highGear) {
             state.slideBuffer = tick;
         }
@@ -1020,9 +1137,17 @@ AbilityStep ability_before_movement(AbilityState& state, const AbilityRules& rul
         if (holstered) {
             step.blockFire = true;
         }
-        if (sprinting) {
+        if (sprinting && !step.forceSlide) {
             step.runSpeedOverride = tuning.unarmedRunSpeed * tuning.sprintSpeed;
+            // Riot 12.09 removed the High Gear airborne bonus. Select the air
+            // override within movement after jump/rope detachment, not here.
+            step.airborneRunSpeedOverride = tuning.unarmedRunSpeed;
+            if (state.highGear && state.neonFuel.empty()) {
+                putAway();
+                event(AbilityEventType::end, AbilitySlot::e, 0, "fuel-empty");
+            }
         }
+        step.blockAim = neon_owns_alternate(state);
     } else if (state.agent == AgentId::chamber) {
         if (input.qPressed || input.xPressed) {
             step.weapon = input.xPressed ? AbilityWeaponRequest::chamberTourdeForce
@@ -1038,7 +1163,9 @@ AbilityStep ability_before_movement(AbilityState& state, const AbilityRules& rul
             }
         }
         std::erase_if(i.orbs, [&](const IsoOrb& orb) { return orb.until <= tick; });
-        if (i.focusUntil == tick) {
+        // WreckingBallStateCleanUp removes the shield when the Focus buff ends.
+        if (i.focusUntil >= 0 && i.focusUntil <= tick) {
+            i.focusUntil = -1;
             event(AbilityEventType::end, AbilitySlot::e, 0, "isoFocusEnd");
             if (i.shield) {
                 i.shield = false;
@@ -1099,13 +1226,14 @@ AbilityStep ability_before_movement(AbilityState& state, const AbilityRules& rul
             r.recoveryUntil = tick + ticks_for(reyna.dismissRecoverySeconds);
             r.equipPending = true;
             event(AbilityEventType::end, AbilitySlot::e, 0, "release");
-        } else if (reyna.dismiss && input.ePressed && !hands_busy()) {
+        } else if (reyna.dismiss && input.ePressed && !hands_busy() && r.charges > 0) {
             if (const auto* orb = nearest()) {
                 const auto id = orb->id;
                 std::erase_if(r.orbs, [&](const ReynaOrb& other) { return other.id == id; });
+                --r.charges;
                 r.dismissAt = tick;
                 r.dismissUntil = tick + ticks_for(reyna.dismissSeconds);
-                event(AbilityEventType::start, AbilitySlot::e, 0, "dismiss");
+                event(AbilityEventType::start, AbilitySlot::e, r.charges, "dismiss");
             } else {
                 event(AbilityEventType::rejected, AbilitySlot::e, 0, "noOrb");
             }
@@ -1232,6 +1360,7 @@ void ability_on_kill(AbilityState& state, const AbilityRules& rules, std::int64_
         return;
     }
     if (state.agent == AgentId::reyna) {
+        if (state.reyna.charges <= 0) return;
         // port: app/site/local/reyna-kit.mjs (reynaOnKill) @1a902e97
         const auto& reyna = rules.reyna;
         for (const auto& kill : killed) {
@@ -1267,6 +1396,16 @@ void ability_on_kill(AbilityState& state, const AbilityRules& rules, std::int64_
                 events.push_back({AbilityEventType::start, AbilitySlot::e,
                                   static_cast<int>(orb.id), "isoOrbSpawn"});
             }
+        }
+        return;
+    }
+    if (state.agent == AgentId::hush) {
+        if (state.huDiceCharges[1] > 0) return;
+        state.huKills += kills;
+        if (state.huKills >= rules.hush.killsToRecharge) {
+            state.huKills = 0;
+            state.huDiceCharges[1] = 1;
+            events.push_back({AbilityEventType::refill, AbilitySlot::e, 1, "kills"});
         }
         return;
     }
@@ -1359,6 +1498,8 @@ AbilityView ability_view(const AbilityState& state, const AbilityRules& rules,
         && tick - state.highGearAt >= ticks_for(rules.neon.equipSeconds);
     view.sliding = state.slideAt >= 0;
     view.holstered = state.highGear || state.highGearOff >= 0;
+    view.neonFiniteFuel = state.neonFuel.mode() == NeonFuel::Mode::finite;
+    view.neonFuelUnits = state.neonFuel.units();
     view.chamberActive = state.chamberActive;
     view.headhunterAmmo = state.headhunterAmmo;
     view.tourdeforceAmmo = state.tourdeforceAmmo;
@@ -1382,7 +1523,7 @@ AbilityView ability_view(const AbilityState& state, const AbilityRules& rules,
         const auto& i = state.iso;
         view.isoCharges = i.charges;
         view.isoFocused = i.focusUntil > tick;
-        view.isoShield = i.shield;
+        view.isoShield = i.shield && view.isoFocused;
         view.isoHandsBusy = i.castUntil > tick;
         view.isoFocusSeconds = view.isoFocused ? (i.focusUntil - tick) * tick_seconds : 0.0;
         view.isoCastSeconds = view.isoHandsBusy ? (i.castUntil - tick) * tick_seconds : 0.0;
@@ -1396,9 +1537,73 @@ AbilityView ability_view(const AbilityState& state, const AbilityRules& rules,
         view.razeSatchelActive = z.satchel.has_value();
         view.razeSatchelArmed = z.satchel && z.satchel->armed;
         view.razeUltUsed = z.ultUsed;
+        view.razeEquipAt = z.equipAt;
+        view.razeQuickEquip = z.quick;
+        view.razeRocketFireTick = z.rocket ? z.rocket->born : z.fireAt;
+        if (!z.launches.empty()) view.razeLatestLaunch = z.launches.back();
+        if (z.satchel) {
+            view.razeSatchelStuck = z.satchel->stuck;
+            view.razeSatchelId = z.satchel->id;
+            view.razeSatchelPosition = z.satchel->position;
+            view.razeSatchelNormal = z.satchel->normal;
+        } else if (z.satchelBoom) {
+            view.razeSatchelPosition = *z.satchelBoom;
+        }
+        view.razeSatchelBoomTick = z.satchelBoomTick;
+        view.razeSatchelBoomArmed = z.satchelBoomArmed;
+        view.razeRocketActive = z.rocket.has_value();
+        if (z.rocket) {
+            view.razeRocketId = z.rocket->id;
+            view.razeRocketPosition = z.rocket->position;
+            view.razeRocketDirection = z.rocket->direction;
+        }
+        view.razeRocketBoomTick = z.rocketBoomTick;
+        if (z.rocketBoom) view.razeRocketBoomPosition = *z.rocketBoom;
     }
     view.fireBlocked = state.tailwindPhase == 3 || view.updraftActive || view.holstered
         || view.isoHandsBusy || view.razeHandsBusy;
+    if (state.agent == AgentId::hush) {
+        using Die = AbilityState::HushDiePhase;
+        using Flow = AbilityState::HushFlowPhase;
+        view.hushHandsBusy = hush_hands_busy(state, tick);
+        view.hushEquipping = state.huEquip;
+        view.hushFlowCharges = state.huFlowCharges;
+        view.hushFlowActive = state.huFlow != Flow::none;
+        if (state.huFlow == Flow::windup) {
+            view.hushFlowRing = std::clamp(static_cast<double>(tick - state.huFlowSince)
+                * tick_seconds / rules.hush.flowWindupSeconds, 0.0, 1.0);
+        }
+        view.hushDiceCharges = state.huDiceCharges;
+        for (std::size_t i = 0; i < state.huDice.size(); ++i) {
+            view.hushDiceOut[i] = state.huDice[i].phase == Die::thrown || state.huDice[i].phase == Die::held;
+        }
+        view.hushUltCharges = state.huUltCharges;
+        view.hushUltOut = state.huOrb.has_value() || state.huEquip == 3;
+        view.hushUltSeconds = state.huUltUntil > tick
+            ? static_cast<double>(state.huUltUntil - tick) * tick_seconds : 0.0;
+        view.hushPulled = tick < state.huPullUntil && !state.huPullDone;
+        view.hushConcussed = tick < state.huConcussUntil;
+        view.hushBlinded = tick < state.huBlindUntil;
+        view.fireBlocked = view.hushHandsBusy;
+        const auto recent = [tick](std::int64_t at) {
+            return at >= 0 && static_cast<double>(tick - at) * tick_seconds < HushWorld::keepSeconds;
+        };
+        auto& world = view.hushWorld;
+        world.active = state.enabled;
+        if (state.huFlow == Flow::windup) {
+            world.flowSince = state.huFlowSince;
+            world.flowAnchor = state.huFlowAnchor;
+        }
+        if (recent(state.huFlowDashAt)) world.flowDashAt = state.huFlowDashAt;
+        world.dice = state.huDice;
+        world.orb = state.huOrb;
+        for (std::size_t i = 0; i < world.bursts.size(); ++i) {
+            if (recent(state.huBursts[i].tick)) world.bursts[i] = state.huBursts[i];
+        }
+        if (recent(state.huLiftHitAt)) world.liftHitAt = state.huLiftHitAt;
+        world.pulled = tick < state.huPullUntil;
+    }
+    view.hands = ability_hands(state, rules, tick);
     return view;
 }
 

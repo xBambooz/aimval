@@ -6,6 +6,9 @@
 #include <DirectXCollision.h>
 #include <nlohmann/json.hpp>
 
+#include <limits>
+#include <string_view>
+
 namespace av::map_detail {
 
 using nlohmann::json;
@@ -30,6 +33,8 @@ struct Batch {
     unsigned material{};
     int atlas{-1};
     bool foliage{};
+    // The vertex color RGB holds overlay UVs here, not a tint.
+    bool overlay_uv_color{};
     // Depth bias state and the layer of its slope bias, see map_depth_layer.hpp.
     unsigned depth{};
     unsigned slope{};
@@ -97,7 +102,9 @@ struct Lighting {
 [[nodiscard]] Geometry build_geometry(const assets::Scene& scene, const json& metadata,
                                       const json& pvs, bool remove_details = true,
                                       const json& detail_manifest = {},
-                                      const json& instance_vcolors = {}, const json& paint = {});
+                                      const json& instance_vcolors = {}, const json& paint = {},
+                                      std::vector<std::pair<unsigned, std::string>>* sources = nullptr,
+                                      bool resolve_depth_order = true, std::string_view map_id = {});
 [[nodiscard]] Lighting read_lighting(const json& metadata);
 [[nodiscard]] float srgb_to_linear(float value);
 

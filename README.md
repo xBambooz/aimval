@@ -11,6 +11,7 @@
 <p align="center">
   <a href="https://github.com/xBambooz/aimval/releases/latest/download/AimValSetup.exe"><img src="https://img.shields.io/badge/Download_for_Windows-ff5361?style=for-the-badge&logo=windows&logoColor=white" alt="Download for Windows"></a>
   <a href="https://bambooz.dev/aimval/"><img src="https://img.shields.io/badge/Website-bambooz.dev%2Faimval-1b252d?style=for-the-badge" alt="Website"></a>
+  <a href="https://ko-fi.com/bambooz"><img src="https://ko-fi.com/img/githubbutton_sm.svg" height="28" alt="Support me on Ko-fi"></a>
 </p>
 
 <p align="center">

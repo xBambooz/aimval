@@ -116,7 +116,8 @@ void Overlay::draw(const av::D3D11Renderer& renderer, const av::Latency& latency
         metrics_clock_ms_ += frame_ms;
         metrics_.frame(metrics_clock_ms_);
     }
-    const auto meter = count_frames ? metrics_.snapshot(metrics_clock_ms_) : std::nullopt;
+    const auto meter = count_frames
+        ? metrics_.snapshot(metrics_clock_ms_, frame_meter_mode_ == 2) : std::nullopt;
     history_[next_] = static_cast<float>(frame_ms);
     next_ = (next_ + 1) % static_cast<unsigned>(history_.size());
     count_ = std::min(count_ + 1, static_cast<unsigned>(history_.size()));

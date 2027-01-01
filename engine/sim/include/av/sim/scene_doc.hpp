@@ -58,7 +58,7 @@ struct SceneRange {
 enum class BlockShape { box, plane, ramp, cylinder, hollow, opening, arch, stairs };
 enum class BodyShape { humanoid, sphere };
 enum class SpawnerKind { fixed, area };
-enum class BehaviorKind { replay, strafe, jump, path, cross, shooter, respawn };
+enum class BehaviorKind { replay, strafe, jump, path, cross, shooter, respawn, sway, blink, decay };
 enum class DrillType { aim, hold, flash, moment, basic };
 
 [[nodiscard]] std::string_view to_string(BlockShape shape);
@@ -410,13 +410,39 @@ struct JumpBehavior {
     nlohmann::json extras = nlohmann::json::object();
 };
 
+// sway: drifts around its spot, side to side and up and down.
+struct SwayBehavior {
+    double amplitudeX = 0.0;
+    double amplitudeY = 0.0;
+    double frequency = 0.0; // hz
+    nlohmann::json extras = nlohmann::json::object();
+};
+
+// blink: shows and hides on random timers.
+struct BlinkBehavior {
+    SceneRange visible;
+    SceneRange hidden;
+    nlohmann::json extras = nlohmann::json::object();
+};
+
+// decay: grows in, shrinks, then expires.
+struct DecayBehavior {
+    double lifetime = 0.0;
+    double growTime = 0.0;
+    double minScale = 0.0;
+    nlohmann::json extras = nlohmann::json::object();
+};
+
 using BehaviorData = std::variant<ReplayBehavior,
     StrafeBehavior,
     JumpBehavior,
     PathBehavior,
     CrossBehavior,
     ShooterBehavior,
-    RespawnBehavior>;
+    RespawnBehavior,
+    SwayBehavior,
+    BlinkBehavior,
+    DecayBehavior>;
 
 struct Behavior {
     BehaviorKind kind = BehaviorKind::respawn;

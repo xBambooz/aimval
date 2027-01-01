@@ -6,24 +6,31 @@
 #include "av/render/spatial_lighting.hpp"
 
 #include <array>
+#include <cstdint>
 #include <filesystem>
 #include <functional>
+#include <map>
 #include <memory>
 #include <optional>
 #include <span>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace av {
 
 namespace agents { class GroundShadows; }
+namespace assets { struct MapMinimap; }
 namespace render_mt { class RenderJobPool; }
 
 enum class AgentShadowMode { off, blob };
 
 // Every pass that tests against the map depth buffer must project with these planes.
-inline constexpr float map_camera_near = .1f;
-inline constexpr float map_camera_far = 2500.f;
+inline constexpr float map_camera_far = 32768.f;
+// Preserve the previous depth scale in A - scale / viewDistance as the far plane moves.
+inline constexpr double map_camera_depth_scale = .1 * 2500. / (2500. - .1);
+inline constexpr float map_camera_near = static_cast<float>(
+    map_camera_depth_scale / (1. + map_camera_depth_scale / map_camera_far));
 
 struct MapCamera {
     std::array<float, 3> eye{};
@@ -48,6 +55,7 @@ struct MapVideo {
     unsigned samples{1};
     float scale{1};
     bool shadows{true};
+    bool viewmodel_shadows_only{};
     unsigned anisotropy{1};
     bool valorant_lighting{false};
     bool skybox{true};
@@ -61,9 +69,14 @@ struct MapVideo {
     unsigned point_lamps{10};
     unsigned spot_lamps{4};
     bool flat_textures{false};
+    // On adds a film curve to scene colors. The game has none.
+    bool film_curve{false};
     bool map_culling{true};
     // Capture override for the effect clock. A negative value uses real time.
     float vfx_seconds{-1};
+    // Post consumers (projected decals and smoke contacts) request a sampled
+    // D32 depth view; the map keeps the capability until its target changes.
+    bool sample_scene_depth_post{};
 };
 
 enum class SkyProjection {
@@ -77,9 +90,6 @@ struct MapSky {
     float yaw_degrees{};
     float v_horizon{1.0f};
     std::array<float, 3> tint{1.0f, 1.0f, 1.0f};
-#if AV_PRIVATE_VISUALS
-#include <av/render/map_sky_fog.inc>
-#endif
 };
 
 struct MapDrawStats {
@@ -88,11 +98,26 @@ struct MapDrawStats {
     unsigned frustum_hidden{};
     // Hidden by openVaim tiny-cull-v1 (under 5 px on screen) with map culling on.
     unsigned tiny_hidden{};
+    // Completely behind the map's own walls from this eye.
+    unsigned occluded{};
     // Drawn only because the batch sits within two PVS cells of the eye, not because the mask
     // says it is visible. Diagnostic for the near-eye safety rule.
     unsigned near_eye{};
     unsigned triangles{};
     unsigned shadow_passes{};
+    // Physical static main-lit submissions, separate from logical batches.
+    unsigned opaque_draw_calls{}, opaque_draws_saved{};
+    unsigned visibility_camera_entries_moved{}, visibility_depth_entries_skipped{};
+    std::uint64_t visibility_prepare_ns{};
+    // Actual post Depth CopyResource/direct-view calls and logical D32 bytes.
+    std::uint64_t post_depth_copy_count{}, post_depth_copy_bytes{};
+    std::uint64_t post_depth_direct_count{}, post_depth_direct_bytes{}, post_depth_borrowed_count{};
+    unsigned post_direct_resolve_count{};
+    // Opt-in actual static color-pass shader selections (not logical batches).
+    bool map_shader_diagnostics{};
+    unsigned map_shader_local_lights{}, map_shader_unlayered_eligible{};
+    unsigned map_shader_unlayered_draws{}, map_shader_standard_draws{};
+    unsigned map_shader_arena_draws{}, map_shader_general_draws{};
 };
 
 // Moving map door state passed by the simulation each frame. Slide doors move every batch whose
@@ -103,7 +128,13 @@ struct MapDoorTransform {
     float progress = 0;
     float angle = 0;
     std::array<float, 2> slide{};
+    float lift = 0;
     bool rotate = false;
+    std::array<float, 3> glow{}; // Replaces the light strips' colour when not black.
+    std::array<float, 3> axis{0, 1, 0};
+    float offset = 0;
+    float bend_radius = 0;
+    std::array<float, 3> bend_displacement{};
 };
 
 struct ViewmodelLocalLight {
@@ -120,6 +151,7 @@ struct ViewmodelLighting {
     std::array<float, 3> sun_direction{0.514496f, 0.857493f, 0.0f};
     std::array<float, 3> sun_color{1.6f, 1.42f, 1.19f};
     std::array<float, 3> sky_color{0.55f, 0.62f, 0.72f};
+    std::array<float, 3> reflection_transform{1.f, 0.f, 1.f};
     std::array<float, 3> sky_up{0.0f, 1.0f, 0.0f};
     std::array<float, 16> view_to_world{1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1};
     std::array<float, 16> shadow_matrix{1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1};
@@ -134,6 +166,10 @@ struct ViewmodelLighting {
     std::array<float, 3> ambient_sh{};
     float ambient_l0{1.0f};
     SpatialLightingSample spatial_ambient{};
+    // Baked third-order SH at the eye (Unreal axes, one rgb row per basis, [0][3] = present).
+    bool volume_valid{};
+    std::array<std::array<float, 4>, 9> volume_sh{};
+    float world_view_tan_y{};
 };
 
 // StaticMap leaves map sun shadow constants (PS b3), textures (t10/t11) and sampler (s7)
@@ -148,10 +184,24 @@ using MapOpaquePass = std::function<void(ID3D11RenderTargetView*, ID3D11DepthSte
 
 // Dev audit: counts triangles from different draw batches that share a plane and overlap, which
 // is what z-fights. Returns one text report. Loads the pack on its own.
-[[nodiscard]] std::string audit_map_overlaps(const std::filesystem::path& pack);
+[[nodiscard]] std::string audit_map_overlaps(const std::filesystem::path& pack,
+                                             std::string_view source_filter = {});
+
+// Which batches the game's own shaders draw. Capture and bench runs report it and refuse a
+// native run that did not load or did not compile.
+struct MapNativeStatus {
+    bool requested{}, active{};
+    unsigned batches{}, ready{}, compile_failures{};
+    unsigned drawn{}, fallback_drawn{}; // last draw()
+    std::vector<std::pair<std::string, unsigned>> fallbacks; // reason, batches
+    std::string map_fallback;
+    std::string pack_warning;
+    std::map<std::string, std::map<std::string, unsigned>> material_fallbacks;
+};
 
 class StaticMap {
 public:
+    [[nodiscard]] MapNativeStatus native_status() const;
     [[nodiscard]] ID3D11Texture2D* world_depth() const;
     StaticMap(ID3D11Device* device, const std::filesystem::path& pack,
               const MapSky& sky = {});
@@ -178,6 +228,8 @@ public:
     // legacy serial loop. The caller owns the pool and keeps it alive while it is set.
     void set_render_jobs(render_mt::RenderJobPool* pool);
     void set_doors(std::span<const MapDoorTransform> doors);
+    // Kept from the pack so the HUD does not have to decode it again.
+    [[nodiscard]] const assets::MapMinimap& minimap() const;
     [[nodiscard]] MapDrawStats draw(ID3D11DeviceContext* context, ID3D11RenderTargetView* target,
                                     unsigned width, unsigned height, const MapCamera& camera,
                                     const MapEnvironment& environment, const MapVideo& video,

@@ -7,7 +7,7 @@
 
 namespace av::installer {
 void unpack_zstd(const std::filesystem::path& packed, const std::filesystem::path& target,
-                 std::uint64_t expected_size) {
+                 std::uint64_t expected_size, const std::function<void(std::uint64_t)>& progress) {
     std::ifstream in(packed, std::ios::binary);
     if (!in) throw std::runtime_error("Could not open the compressed download");
     std::ofstream out(target, std::ios::binary | std::ios::trunc);
@@ -34,7 +34,9 @@ void unpack_zstd(const std::filesystem::path& packed, const std::filesystem::pat
             written += to.pos;
             if (written > expected_size) throw std::runtime_error("Compressed download is too large");
             out.write(output.data(), static_cast<std::streamsize>(to.pos));
+            if (!out) throw std::runtime_error("Could not write the decompressed file");
         }
+        if (progress) progress(written);
     }
     out.flush();
     if (!out) throw std::runtime_error("Could not write the decompressed file");

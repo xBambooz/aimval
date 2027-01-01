@@ -2,6 +2,7 @@ if(NOT WIN32)
     set(OPENSSL_USE_STATIC_LIBS TRUE)
 endif()
 find_package(OpenSSL REQUIRED COMPONENTS Crypto)
+find_package(ZLIB REQUIRED)
 set(map_catalog_file "${PROJECT_SOURCE_DIR}/data/server/map-catalog.json")
 set(upstream_lock_file "${PROJECT_SOURCE_DIR}/upstream.lock.json")
 set(movement_rules_file "${PROJECT_SOURCE_DIR}/data/rulesets/upstream.json")
@@ -22,7 +23,7 @@ string(REPLACE "\n" "\n)AimValJson\"\nR\"AimValJson(" map_catalog "${map_catalog
 configure_file(map_data.hpp.in map_data.hpp @ONLY)
 find_program(CARGO_EXECUTABLE cargo REQUIRED)
 set(av_net_codec_manifest "${PROJECT_SOURCE_DIR}/rust/av_net_codec/Cargo.toml")
-set(av_net_codec_target_dir "${PROJECT_SOURCE_DIR}/rust/av_net_codec/target")
+    set(av_net_codec_target_dir "${PROJECT_SOURCE_DIR}/rust/av_net_codec/target")
 if(CMAKE_BUILD_TYPE STREQUAL "Release")
     set(av_net_codec_profile "release")
     set(av_net_codec_cargo_flags --release)
@@ -61,6 +62,7 @@ target_sources(av_net PRIVATE
     src/client.cpp
     src/client_rules.cpp
     src/combat_loadout.cpp
+    src/deathmatch_layout.cpp
     src/events.cpp
     src/map_assets.cpp
     src/moves.cpp
@@ -71,7 +73,7 @@ target_sources(av_net PRIVATE
 add_library(av_transport STATIC src/transport.cpp src/udp_socket.cpp)
 target_include_directories(av_transport PUBLIC include PRIVATE "${PROJECT_SOURCE_DIR}/rust/av_net_codec/include")
 target_link_libraries(av_transport PRIVATE OpenSSL::Crypto av_net_codec)
-target_link_libraries(av_net PUBLIC av_transport av_sim PRIVATE OpenSSL::Crypto av_net_codec)
+target_link_libraries(av_net PUBLIC av_transport av_sim PRIVATE OpenSSL::Crypto av_net_codec av_agent_rig ZLIB::ZLIB)
 if(WIN32)
     target_link_libraries(av_transport PRIVATE ws2_32 bcrypt userenv ntdll synchronization)
 else()

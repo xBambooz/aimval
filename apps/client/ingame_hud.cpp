@@ -2,7 +2,11 @@
 #define NOMINMAX
 #endif
 #include "ingame_hud.hpp"
+#include "map_use_prompt.hpp"
+#include "match_chat_settings.hpp"
 #include "minimap_math.hpp"
+#include "minimap_site_label.hpp"
+#include "shader_once.hpp"
 #include "weapon_wheel_layout.hpp"
 #include "../../game/screens/equipment_icons.hpp"
 #include "../installer_common/theme.hpp"
@@ -10,6 +14,7 @@
 #include "av/assets/image.hpp"
 #include "av/assets/pack.hpp"
 #include "av/core/json.hpp"
+#include "av/net/duel_agents.hpp"
 
 #include <d3dcompiler.h>
 #include <imgui.h>
@@ -18,6 +23,8 @@
 #include <algorithm>
 #include <cctype>
 #include <cmath>
+#include <cstddef>
+#include <span>
 #include <cstdlib>
 #include <cstring>
 #include <format>
@@ -28,35 +35,79 @@
 namespace aimval {
 
 // port: app/site/local/wave-hud.mjs:30-44 @91eb5be
-WaveHudText wave_hud_text(const av::sim::DrillWaves& w)
+MatchTitle wave_hud_text(const av::sim::DrillWaves& w)
 {
     using Phase = av::sim::DrillWaves::Phase;
-    if (w.phase == Phase::done) return {"All waves", "Cleared", {}};
+    using Kind = MatchTitleKind;
+    if (w.phase == Phase::done) return {Kind::waves_cleared, "All waves cleared"};
     const auto wave = std::format("{}/{}", w.wave, w.waves);
     if (w.phase == Phase::gap) {
-        const auto suffix = w.next > 0 ? std::format(" in {:.1f} s", w.next) : std::string{};
-        if (w.group > 1) return {"Next group" + suffix,
-            std::format("{}/{}", w.group, w.groups), "Wave " + wave};
-        return {std::string(w.first ? "First wave" : "Next wave") + suffix, wave,
-            w.plays > 1 ? std::format("Play {}/{}", w.play, w.plays) : std::string{}};
+        const auto seconds = w.next > 0 ? std::format("{:.1f} s", w.next) : std::string{};
+        if (w.group > 1)
+            return {Kind::next_group, std::format("Next group {}/{}", w.group, w.groups),
+                    (seconds.empty() ? "" : seconds + "   ") + "Wave " + wave};
+        auto detail = seconds;
+        if (w.plays > 1) {
+            if (!detail.empty()) detail += "   ";
+            detail += std::format("Play {}/{}", w.play, w.plays);
+        }
+        return {w.first ? Kind::first_wave : Kind::next_wave,
+                (w.first ? "First wave " : "Next wave ") + wave, std::move(detail)};
     }
     std::string sub;
     const auto add = [&](std::string text) { if (!sub.empty()) sub += "   "; sub += text; };
     if (w.groups > 1) add(std::format("Group {}/{}", w.group, w.groups));
     if (w.plays > 1) add(std::format("Play {}/{}", w.play, w.plays));
     if (w.round > 1) add(std::format("Round {}", w.round));
-    return {"Wave", wave, sub};
+    return {Kind::wave, "Wave " + wave, std::move(sub)};
+}
+
+std::vector<std::string_view> wrap_chat_text(ImFont& font, float size,
+                                            float width, std::string_view text, bool trim_wrap_space)
+{
+    std::vector<std::string_view> lines;
+    while (!text.empty()) {
+        const auto* end = font.CalcWordWrapPositionA(size / font.FontSize, text.data(),
+                                                   text.data() + text.size(), width);
+        auto count = std::max<std::size_t>(1, end - text.data());
+        // ImGui can return one byte when even the first glyph exceeds the width.
+        while (count < text.size() && (static_cast<unsigned char>(text[count]) & 0xC0) == 0x80)
+            ++count;
+        lines.push_back(text.substr(0, count));
+        text.remove_prefix(count);
+        while (trim_wrap_space && text.starts_with(' ')) text.remove_prefix(1);
+    }
+    return lines;
 }
 
 namespace {
 
+constexpr std::array<float, 4> ability_mint{0x5F / 255.f, 0xEE / 255.f, 0xB8 / 255.f, 1.f};
+constexpr std::array<float, 4> ability_white{1.f, 1.f, 1.f, 1.f};
+constexpr std::array<float, 4> ability_blank{1.f, 1.f, 1.f, 0.498039f};
+
+constexpr ImU32 ultimate_pip_color(const AbilitySlotHud& slot, int point)
+{
+    if (slot.active || (slot.available && slot.charges >= slot.max_charges))
+        return IM_COL32(0x5F, 0xEE, 0xB8, 255);
+    return point < slot.charges ? IM_COL32(0xA4, 0xF8, 0xDE, 255) : IM_COL32(255, 255, 255, 128);
+}
+
+static_assert(ultimate_pip_color({2, 5, false}, 1) == IM_COL32(0xA4, 0xF8, 0xDE, 255));
+static_assert(ultimate_pip_color({2, 5, false}, 2) == IM_COL32(255, 255, 255, 128));
+static_assert(ultimate_pip_color({5, 5, true}, 4) == IM_COL32(0x5F, 0xEE, 0xB8, 255));
+static_assert(ultimate_pip_color({0, 5, false, true}, 4) == IM_COL32(0x5F, 0xEE, 0xB8, 255));
+
 using Microsoft::WRL::ComPtr;
 namespace theme = av::installer::theme;
+
 
 constexpr ImU32 hud_color(COLORREF color, int alpha = 255)
 {
     return color | static_cast<ImU32>(alpha) << 24;
 }
+
+#include "match_title_draw.inc"
 
 void draw_shot_error(ImDrawList& draw, ImFont* font, const IngameHudData& data,
                      float width, float scale)
@@ -177,23 +228,26 @@ void draw_angle_aids(ImDrawList& draw, const IngameHudData& data, ImVec2 center,
 void draw_centered_text(ImDrawList* dl, ImFont* font, float size, ImVec2 center,
                         ImU32 color, const char* text);
 
-// Kill Contract countdown and the Counter Raze hold dot, ported from
-// iso-duel-hud.mjs and hold-dot-display.mjs.
-void draw_special(ImDrawList& draw, ImFont* clock_font, ImFont* label_font,
-                  const IngameHudData& data, ImVec2 center, float scale)
+MatchTitle drill_match_title(const IngameHudData& data)
 {
-    if (!data.special) return;
-    const auto& s = *data.special;
-    if (s.isoDuel) {
+    using Kind = MatchTitleKind;
+    if (data.special && data.special->isoDuel) {
+        const auto& s = *data.special;
         const bool pre = s.isoSeconds < s.isoDropAt;
         const double secs = pre ? s.isoDropAt - s.isoSeconds
                                 : std::max(0.0, s.isoTimeout - s.isoSeconds);
-        draw_centered_text(&draw, label_font, 12.f * scale, {center.x, 104.f * scale},
-                           hud_color(theme::muted, 235), pre ? "Covers drop" : "Duel");
-        const auto clock = std::format("{:.1f}", secs);
-        draw_centered_text(&draw, clock_font, 34.f * scale, {center.x, 128.f * scale},
-                           hud_color(theme::text), clock.c_str());
+        return {pre ? Kind::covers_drop : Kind::duel, pre ? "Covers drop" : "Duel",
+                std::format("{:.1f} s", secs)};
     }
+    if (data.waves) return wave_hud_text(*data.waves);
+    return {};
+}
+
+// Counter Raze hold dot, ported from hold-dot-display.mjs.
+void draw_hold_dot(ImDrawList& draw, const IngameHudData& data, ImVec2 center)
+{
+    if (!data.special) return;
+    const auto& s = *data.special;
     // hold-dot-display.mjs: a world dot whose edge is the allowed angle, red
     // while holding and green once the run starts.
     if (s.razeIntercept && s.holdDotState != 0 && data.hold_radius > 0.f) {
@@ -209,7 +263,7 @@ void draw_special(ImDrawList& draw, ImFont* clock_font, ImFont* label_font,
 constexpr char sprite_shader[] = R"(    cbuffer Sprite : register(b0) {
         float4 rect;
         float4 tint;
-        float4 xform; // x = cos(angle), y = sin(angle), z = flip_x (-1 or +1)
+        float4 xform; // cos(angle), sin(angle), flip sign, sample center
     };
     Texture2D tex : register(t0);
     SamplerState samp : register(s0);
@@ -234,7 +288,8 @@ constexpr char sprite_shader[] = R"(    cbuffer Sprite : register(b0) {
         );
         Vertex output;
         output.position = float4(rect.xy + rotated, 0, 1);
-        output.uv = float2(xform.z < 0.0 ? (1.0 - uv[id].x) : uv[id].x, uv[id].y);
+        const float2 sprite_uv = float2(xform.z < 0.0 ? (1.0 - uv[id].x) : uv[id].x, uv[id].y);
+        output.uv = lerp(sprite_uv, float2(0.5, 0.5), xform.w);
         return output;
     }
     float4 ps(Vertex vertex) : SV_TARGET {
@@ -242,12 +297,53 @@ constexpr char sprite_shader[] = R"(    cbuffer Sprite : register(b0) {
     }
 )";
 
+constexpr char sprite_instance_shader[] = R"(
+    Texture2D tex : register(t0);
+    SamplerState samp : register(s0);
+    struct Instance {
+        float4 rect : INSTANCE_RECT;
+        float4 tint : INSTANCE_TINT;
+        float4 xform : INSTANCE_XFORM;
+    };
+    struct Vertex {
+        float4 position : SV_POSITION;
+        float2 uv : TEXCOORD0;
+        nointerpolation float4 tint : COLOR0;
+    };
+    Vertex vs(uint id : SV_VertexID, Instance inst) {
+        const float2 corner[4] = {
+            float2(-1,  1), float2(1,  1),
+            float2(-1, -1), float2(1, -1)
+        };
+        const float2 uv[4] = {
+            float2(0, 0), float2(1, 0),
+            float2(0, 1), float2(1, 1)
+        };
+        const float2 local = corner[id] * inst.rect.zw;
+        const float2 rotated = float2(
+            local.x * inst.xform.x - local.y * inst.xform.y,
+            local.x * inst.xform.y + local.y * inst.xform.x);
+        Vertex output;
+        output.position = float4(inst.rect.xy + rotated, 0, 1);
+        const float2 sprite_uv = float2(inst.xform.z < 0.0 ? (1.0 - uv[id].x) : uv[id].x, uv[id].y);
+        output.uv = lerp(sprite_uv, float2(0.5, 0.5), inst.xform.w);
+        output.tint = inst.tint;
+        return output;
+    }
+    float4 ps(Vertex vertex) : SV_TARGET {
+        return tex.Sample(samp, vertex.uv) * vertex.tint;
+    }
+)";
+
+static_assert(minimap_sight_samples == 128);
 constexpr char minimap_shader[] = R"(
     cbuffer Minimap : register(b0) {
         float4 rect;      // xy center NDC, zw half-size NDC
         float4 player_uv; // xy player uv, zw cos/sin of map rotation
         float4 scale_uv;  // x UV radius, yz facing, w cone radius
         float4 mode;      // x fixed layout, yz cone origin (local), w cones on
+        float4 sight;     // local to world scaling x/z, yaw, half angle
+        float4 reach[32];
     };
     Texture2D map_tex : register(t0);
     SamplerState map_samp : register(s0);
@@ -279,37 +375,33 @@ constexpr char minimap_shader[] = R"(
         const float2 uv = player_uv.xy + float2(wx, wz) * scale_uv.x;
         const float4 map_col = map_tex.Sample(map_samp, uv);
 
-        // openVaim canvas: brightness(1.3), globalAlpha .9, image bounds 0..1. No dark fill:
-        // where the map is transparent the world behind shows.
         const float inside = all(uv >= 0) && all(uv <= 1) ? 1.0 : 0.0;
-        float4 out_col = float4(saturate(map_col.rgb * 1.3), map_col.a * .9 * inside);
-        // VALORANT vision cone: bright light-gray/white fan masked strictly to opaque map floor
-        // and raymarched in minimap UV space so it stops at walls instead of bleeding through them.
         const float map_mask = saturate(map_col.a * inside);
+        const float map_alpha = map_mask * .9;
+        const float backing = 0.64 * (1.0 - smoothstep(.2, 1.0, r));
+        const float alpha = map_alpha + backing * (1.0 - map_alpha);
+        float4 out_col = float4(saturate(map_col.rgb * 1.3) * map_alpha / max(alpha, .001), alpha);
         const float2 from_player = vertex.local - mode.yz;
         const float forward = dot(from_player, scale_uv.yz);
         const float side = from_player.x * scale_uv.z - from_player.y * scale_uv.y;
         const float dist = length(from_player);
         if (mode.w > 0.5 && map_mask > 0.05 && dist < scale_uv.w && forward > 0.0 &&
             abs(side) < forward * 0.55) {
-            const float2 pl = mode.yz;
-            const float pwx = pl.x * cos_y + pl.y * sin_y;
-            const float pwz = -pl.x * sin_y + pl.y * cos_y;
-            const float2 p_uv = player_uv.xy + float2(pwx, pwz) * scale_uv.x;
-            float visible = 1.0;
-            [unroll]
-            for (int i = 1; i <= 24; ++i) {
-                const float t = (float)i / 25.0;
-                const float2 step_uv = lerp(p_uv, uv, t);
-                const float step_a = map_tex.SampleLevel(map_samp, step_uv, 0).a;
-                if (step_a < 0.35) {
-                    visible = 0.0;
-                    break;
-                }
-            }
-            if (visible > 0.5) {
+            const float2 world = float2(dot(from_player, float2(cos_y, sin_y)),
+                                        dot(from_player, float2(-sin_y, cos_y))) * sight.xy;
+            const float2 axis = -float2(sin(sight.z), cos(sight.z));
+            const float angle = atan2(dot(world, float2(axis.y, -axis.x)), dot(world, axis));
+            if (abs(angle) < sight.w) {
+                const float sample = (angle / sight.w * .5 + .5) * 127.0;
+                const uint lo = (uint)sample;
+                const uint hi = min(lo + 1, 127u);
+                // Keep the fade inside the shortest sampled ray, including at discontinuities.
+                const float limit = min(reach[lo / 4][lo % 4], reach[hi / 4][hi % 4]);
+                const float remaining = limit - length(world);
+                const float wall_soft = smoothstep(0.0, max(length(sight.xy) * .012, .01), remaining);
+                const float side_soft = smoothstep(0.0, .015, forward * .55 - abs(side));
                 const float edge_soft = smoothstep(scale_uv.w, scale_uv.w * 0.88, dist);
-                const float cone_a = 0.42 * edge_soft * smoothstep(0.05, 0.35, map_mask);
+                const float cone_a = 0.42 * wall_soft * side_soft * edge_soft * smoothstep(0.05, 0.35, map_mask);
                 out_col.rgb = lerp(out_col.rgb, float3(0.94, 0.96, 0.98), cone_a);
             }
         }
@@ -329,8 +421,8 @@ ComPtr<ID3DBlob> compile(const char* source, std::size_t size, const char* entry
                          const char* profile, const char* label)
 {
     ComPtr<ID3DBlob> code;
-    require(D3DCompile(source, size, label, nullptr, nullptr, entry, profile,
-                       D3DCOMPILE_OPTIMIZATION_LEVEL3, 0, &code, nullptr),
+    require(av::client::compile_shader_once(source, size, label, entry, profile,
+                       D3DCOMPILE_OPTIMIZATION_LEVEL3, &code, nullptr),
             label);
     return code;
 }
@@ -352,67 +444,6 @@ std::filesystem::path find_map_pack(const std::filesystem::path& root, std::stri
         }
     }
     return {};
-}
-
-// All chat at the left edge, above the HUD's bottom row. Lines fade out when chat is closed.
-void draw_chat(ImDrawList& dl, ImFont* font, const IngameHudData& data, float height, float scale)
-{
-    // Duel seat colors, matching the lobby chat names (player_screens.cpp color_hexes).
-    static constexpr std::array<ImU32, 8> seat{
-        IM_COL32(0xB3, 0x5D, 0xFF, 255), IM_COL32(0x3D, 0xA4, 0xF6, 255),
-        IM_COL32(0x2E, 0xC6, 0xD3, 255), IM_COL32(0x89, 0xCA, 0x63, 255),
-        IM_COL32(0xDE, 0xCB, 0x37, 255), IM_COL32(0xEA, 0x8F, 0x5B, 255),
-        IM_COL32(0xD7, 0x80, 0xDC, 255), IM_COL32(0xED, 0x49, 0x9D, 255)};
-    // Measured at 10 fps from a live match clip: 0.1 s fade in, gone 4.5 s after arrival, 0.4 s fade out.
-    constexpr float shown_seconds = 4.5f, fade_in_seconds = .1f, fade_seconds = .4f;
-    constexpr std::size_t max_rows = 8;
-    if (data.chat.empty() && !data.chat_open) return;
-    const float size = 15.f * scale, row = 24.f * scale, pad = 8.f * scale;
-    const float left = 24.f * scale, width = 440.f * scale;
-    // Bottom left, beside the health readout.
-    const float input_top = height * .935f - row;
-    const auto alpha_of = [&](const ChatHudLine& line) {
-        if (data.chat_open) return 1.f;
-        return std::clamp(std::min(line.age / fade_in_seconds, (shown_seconds - line.age) / fade_seconds),
-                          0.f, 1.f);
-    };
-    const auto first = data.chat.size() > max_rows ? data.chat.size() - max_rows : std::size_t{0};
-    if (data.chat_open) {
-        const float top = input_top - row * static_cast<float>(max_rows) - pad;
-        dl.AddRectFilled({left - pad, top}, {left + width, input_top + row + pad},
-                         hud_color(theme::panel, 190));
-        dl.AddRectFilled({left - pad, input_top}, {left + width, input_top + row + pad * .5f},
-                         hud_color(theme::raised, 235));
-        dl.AddRect({left - pad, input_top}, {left + width, input_top + row + pad * .5f},
-                   hud_color(theme::border));
-        const std::string prefix = "(All) ";
-        const ImVec2 at{left, input_top + (row + pad * .5f - size) * .5f};
-        dl.AddText(font, size, at, hud_color(theme::muted), prefix.c_str());
-        const float prefix_w = font->CalcTextSizeA(size, FLT_MAX, 0.f, prefix.c_str()).x;
-        const std::string typed = data.chat_input + "_";
-        dl.AddText(font, size, {at.x + prefix_w, at.y}, hud_color(theme::text), typed.c_str());
-    }
-    // Closed chat keeps its newest line on the input row.
-    float y = (data.chat_open ? input_top - pad * .5f : input_top + row) -
-              row * static_cast<float>(data.chat.size() - first) + (row - size) * .5f;
-    for (std::size_t i = first; i < data.chat.size(); ++i, y += row) {
-        const auto& line = data.chat[i];
-        const float a = alpha_of(line);
-        if (a <= 0.f) continue;
-        const int alpha = static_cast<int>(a * 255.f);
-        const std::string name = "(All) " + line.name + ": ";
-        const float name_w = font->CalcTextSizeA(size, FLT_MAX, 0.f, name.c_str()).x;
-        // Fixed-width translucent bar per line so text reads over bright map areas.
-        dl.AddRectFilled({left - pad, y - (row - size) * .5f}, {left + width, y + size + (row - size) * .5f},
-                         IM_COL32(14, 17, 22, static_cast<int>(a * 140.f)));
-        const ImU32 shadow = IM_COL32(0, 0, 0, static_cast<int>(a * 175.f));
-        dl.AddText(font, size, {left + 1.f, y + 1.f}, shadow, name.c_str());
-        dl.AddText(font, size, {left, y},
-                   (seat[static_cast<std::size_t>(std::clamp(line.color, 0, 7))] & 0x00FFFFFFu) |
-                       static_cast<ImU32>(alpha) << 24, name.c_str());
-        dl.AddText(font, size, {left + name_w + 1.f, y + 1.f}, shadow, line.text.c_str());
-        dl.AddText(font, size, {left + name_w, y}, hud_color(theme::text, alpha), line.text.c_str());
-    }
 }
 
 ImU32 rgba_u32(float r, float g, float b, float a)
@@ -441,6 +472,24 @@ void draw_right_text(ImDrawList* dl, ImFont* font, float size, ImVec2 right_cent
     dl->AddText(font, size, {pos.x + 1.f, pos.y + 1.f}, IM_COL32(0, 0, 0, 175), text);
     dl->AddText(font, size, pos, color, text);
 }
+
+template<class Key, class Query, class Format>
+void draw_cached_text(ImDrawList* dl, ImFont* font, float size, ImVec2 anchor,
+                      ImU32 color, bool right, HudLabelCache<Key>& cache, const Query& key,
+                      Format&& format, HudWorkStats& stats)
+{
+    const auto& value = cache.get(key, font, size, std::forward<Format>(format),
+        [&](const std::string& text) {
+            const auto dim = font->CalcTextSizeA(size, FLT_MAX, 0.f, text.c_str());
+            return std::array{dim.x, dim.y};
+        }, &stats);
+    const ImVec2 pos(anchor.x - value.extent[0] * (right ? 1.f : .5f),
+                     anchor.y - value.extent[1] * .5f);
+    dl->AddText(font, size, {pos.x + 1.f, pos.y + 1.f}, IM_COL32(0, 0, 0, 175), value.text.c_str());
+    dl->AddText(font, size, pos, color, value.text.c_str());
+}
+
+const auto integer_label = [](int value) { return std::format("{}", value); };
 
 std::string upper_ascii(std::string_view text)
 {
@@ -478,6 +527,38 @@ IngameHud::IngameHud(ID3D11Device* device, const std::filesystem::path& root)
     cb.ByteWidth = sizeof(MinimapConstants);
     require(device->CreateBuffer(&cb, nullptr, &minimap_cb_), "Create HUD minimap CB");
 
+    sprite_batch_.reserve(128);
+    wheel_icons_.reserve(8);
+    // Keep the old shader/CB for device failures and native A/B comparison.
+    // Both paths use the same ordered sprite plan and pixel shader math.
+    const auto* legacy = std::getenv("AIMVAL_HUD_SPRITE_LEGACY");
+    if (!legacy || std::string_view(legacy) != "1") {
+        try {
+            const auto ivs = compile(sprite_instance_shader, sizeof(sprite_instance_shader) - 1,
+                                     "vs", "vs_5_0", "hud_sprite_instance_vs");
+            const auto ips = compile(sprite_instance_shader, sizeof(sprite_instance_shader) - 1,
+                                     "ps", "ps_5_0", "hud_sprite_instance_ps");
+            require(device->CreateVertexShader(ivs->GetBufferPointer(), ivs->GetBufferSize(), nullptr, &instance_vs_),
+                    "Create HUD instance VS");
+            require(device->CreatePixelShader(ips->GetBufferPointer(), ips->GetBufferSize(), nullptr, &instance_ps_),
+                    "Create HUD instance PS");
+            const D3D11_INPUT_ELEMENT_DESC elements[] = {
+                {"INSTANCE_RECT", 0, DXGI_FORMAT_R32G32B32A32_FLOAT, 0,
+                    static_cast<UINT>(offsetof(SpriteConstants, rect)), D3D11_INPUT_PER_INSTANCE_DATA, 1},
+                {"INSTANCE_TINT", 0, DXGI_FORMAT_R32G32B32A32_FLOAT, 0,
+                    static_cast<UINT>(offsetof(SpriteConstants, tint)), D3D11_INPUT_PER_INSTANCE_DATA, 1},
+                {"INSTANCE_XFORM", 0, DXGI_FORMAT_R32G32B32A32_FLOAT, 0,
+                    static_cast<UINT>(offsetof(SpriteConstants, xform)), D3D11_INPUT_PER_INSTANCE_DATA, 1}
+            };
+            require(device->CreateInputLayout(elements, 3, ivs->GetBufferPointer(), ivs->GetBufferSize(),
+                                              &instance_layout_), "Create HUD instance layout");
+        } catch (const std::exception&) {
+            instance_vs_.Reset();
+            instance_ps_.Reset();
+            instance_layout_.Reset();
+        }
+    }
+
     D3D11_BLEND_DESC blend{};
     blend.RenderTarget[0] = {TRUE, D3D11_BLEND_SRC_ALPHA, D3D11_BLEND_INV_SRC_ALPHA,
         D3D11_BLEND_OP_ADD, D3D11_BLEND_ONE, D3D11_BLEND_INV_SRC_ALPHA,
@@ -510,6 +591,7 @@ IngameHud::IngameHud(ID3D11Device* device, const std::filesystem::path& root)
     io.ConfigFlags |= ImGuiConfigFlags_NoMouse | ImGuiConfigFlags_NoMouseCursorChange;
     ImGui::StyleColorsDark();
     io.Fonts->AddFontDefault();
+    std::filesystem::path chat_body_font, emoji_font;
     if (const auto* windows = std::getenv("WINDIR")) {
         const auto bahn = std::filesystem::path(windows) / "Fonts/bahnschrift.ttf";
         const auto arial = std::filesystem::path(windows) / "Fonts/arialbd.ttf";
@@ -518,14 +600,39 @@ IngameHud::IngameHud(ID3D11Device* device, const std::filesystem::path& root)
             font_big_ = io.Fonts->AddFontFromFileTTF(font_path.string().c_str(), 48.f);
             font_med_ = io.Fonts->AddFontFromFileTTF(font_path.string().c_str(), 32.f);
             font_small_ = io.Fonts->AddFontFromFileTTF(font_path.string().c_str(), 18.f);
+            if (font_small_) chat_body_font = font_path;
         }
+        emoji_font = std::filesystem::path(windows) / "Fonts/seguiemj.ttf";
     }
     if (const auto path = layers_.resolve("ui/fonts/DINNext_Regular.ttf"))
         roster_regular_ = io.Fonts->AddFontFromFileTTF(path->string().c_str(), 18.f);
     if (const auto path = layers_.resolve("ui/fonts/DINNext_Medium.ttf"))
         roster_medium_ = io.Fonts->AddFontFromFileTTF(path->string().c_str(), 18.f);
+    if (const auto path = layers_.resolve("ui/fonts/DINNext_Medium.ttf")) {
+        vitals_big_ = io.Fonts->AddFontFromFileTTF(path->string().c_str(), 64.f);
+        vitals_small_ = io.Fonts->AddFontFromFileTTF(path->string().c_str(), 28.f);
+    }
+    if (const auto path = layers_.resolve("ui/fonts/DINNext_Regular.ttf"))
+        vitals_reserve_ = io.Fonts->AddFontFromFileTTF(path->string().c_str(), 28.f);
+    if (const auto path = layers_.resolve("ui/fonts/Roboto-Bold.ttf"))
+        killfeed_numeral_font_ = io.Fonts->AddFontFromFileTTF(path->string().c_str(), 16.f);
+    auto title_path = layers_.resolve("ui/fonts/Tungsten-Bold.otf");
+    if (!title_path) title_path = layers_.resolve("ui/fonts/Roboto-Bold.ttf");
+    if (title_path)
+        title_font_ = io.Fonts->AddFontFromFileTTF(title_path->string().c_str(), 64.f);
+    if (const auto path = layers_.resolve("ui/fonts/DINNext_Bold.ttf"))
+        use_key_font_ = io.Fonts->AddFontFromFileTTF(path->string().c_str(), 20.f);
     ComPtr<ID3D11DeviceContext> ctx;
     device_->GetImmediateContext(&ctx);
+    std::error_code emoji_error;
+    if (std::filesystem::is_regular_file(emoji_font, emoji_error)) {
+        auto* history = chat_body_font.empty() ? nullptr :
+            io.Fonts->AddFontFromFileTTF(chat_body_font.string().c_str(), 18.f);
+        const float history_size = history ? 18.f : 13.f;
+        if (!history) history = io.Fonts->AddFontDefault();
+        chat_emoji_glyphs_ = build_chat_emoji_atlas(*io.Fonts, *history, history_size, emoji_font);
+        if (chat_emoji_glyphs_.any()) chat_history_font_ = history;
+    }
     if (!ImGui_ImplDX11_Init(device_.Get(), ctx.Get())) {
         ImGui::DestroyContext(imgui_);
         ImGui::SetCurrentContext(previous);
@@ -548,7 +655,7 @@ IngameHud::~IngameHud()
     ImGui::SetCurrentContext(previous);
 }
 
-bool IngameHud::load_sprite(const std::filesystem::path& rel, Sprite& out)
+bool IngameHud::load_sprite(const std::filesystem::path& rel, Sprite& out, bool killfeed_portrait)
 {
     const auto file = layers_.resolve(rel);
     if (!file) {
@@ -568,10 +675,14 @@ bool IngameHud::load_sprite(const std::filesystem::path& rel, Sprite& out)
     desc.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
     desc.BindFlags = D3D11_BIND_SHADER_RESOURCE;
     desc.Usage = D3D11_USAGE_IMMUTABLE;
-    const D3D11_SUBRESOURCE_DATA init{mip.bytes.data(), mip.width * 4, 0};
-    ComPtr<ID3D11Texture2D> tex;
-    require(device_->CreateTexture2D(&desc, &init, &tex), "Create HUD sprite texture");
-    require(device_->CreateShaderResourceView(tex.Get(), nullptr, &out.view), "Create HUD sprite SRV");
+    const auto upload = [&](const std::uint8_t* pixels, auto& view) {
+        const D3D11_SUBRESOURCE_DATA init{pixels, mip.width * 4, 0};
+        ComPtr<ID3D11Texture2D> tex;
+        require(device_->CreateTexture2D(&desc, &init, &tex), "Create HUD sprite texture");
+        require(device_->CreateShaderResourceView(tex.Get(), nullptr, &view), "Create HUD sprite SRV");
+    };
+    upload(mip.bytes.data(), out.view);
+    (void)killfeed_portrait;
     out.width = mip.width;
     out.height = mip.height;
     return true;
@@ -580,6 +691,9 @@ bool IngameHud::load_sprite(const std::filesystem::path& rel, Sprite& out)
 void IngameHud::load_sprites()
 {
     (void)load_sprite("ui/hud/ammo_icon.png", ammo_icon_);
+    (void)load_sprite("ui/hud/assist/icon.png", assist_icon_);
+    (void)load_sprite("ui/hud/title/ornament.png", title_ornament_);
+    (void)load_sprite("ui/hud/low_state_bg.png", low_state_);
     (void)load_sprite("ui/hud/minimap_player.png", player_arrow_);
     (void)load_sprite("ui/hud/minimap_character_container.png", minimap_char_container_);
     (void)load_sprite("ui/hud/minimap_dead.png", minimap_dead_);
@@ -591,23 +705,49 @@ void IngameHud::load_sprites()
     (void)load_sprite("ui/hud/frames/symbol_defenders.png", symbol_defenders_);
     (void)load_sprite("ui/hud/frames/symbol_attackers.png", symbol_attackers_);
     (void)load_sprite("ui/hud/frames/score_backing.png", score_backing_);
+    (void)load_sprite("ui/hud/deathmatch/TX_FFA_MiddleOrientation.png", dm_center_frame_);
+    (void)load_sprite("ui/hud/deathmatch/TX_ammo_health_container.png", dm_timer_bracket_);
+    (void)load_sprite("ui/hud/deathmatch/TX_FFAPC_BG.png", dm_card_background_);
+    (void)load_sprite("ui/hud/deathmatch/TX_HUD_CombatReport_BarGradiant.png", dm_card_gradient_);
+    (void)load_sprite("ui/hud/deathmatch/TX_Loading_4pixel.png", dm_score_progress_);
     (void)load_sprite("ui/hud/frames/timer_center.png", timer_center_);
     (void)load_sprite("ui/hud/frames/armor_shield_outline.png", armor_shield_outline_);
     (void)load_sprite("ui/hud/frames/armor_shield_fill.png", armor_shield_fill_);
     (void)load_sprite("ui/hud/frames/healthbar.png", healthbar_);
     (void)load_sprite("ui/hud/frames/armor_icon.png", armor_icon_);
-    static constexpr std::array<const char*, 8> portrait_names{
-        "jett", "neon", "chamber", "reyna", "kayo", "bot", "iso", "raze"};
+    static constexpr std::array<const char*, 9> portrait_names{
+        "jett", "neon", "chamber", "reyna", "kayo", "bot", "iso", "raze", "hush"};
     for (std::size_t i = 0; i < portrait_names.size(); ++i) {
-        (void)load_sprite(
-            std::format("ui/hud/portraits/{}.png", portrait_names[i]),
-            portraits_[i]);
+        if (!load_sprite(
+                std::format("ui/hud/portraits/{}.png", portrait_names[i]),
+                portraits_[i]) && i == 8) {
+            (void)load_sprite("local/loading/faces/hush.png", portraits_[i]);
+        }
     }
     for (std::size_t i = 0; i < kayo_colors_.size(); ++i) {
-        (void)load_sprite(std::format("ui/kayo_colors/kayo_{}.png", i), kayo_colors_[i]);
+        (void)load_sprite(agent_portrait_texture("vulcan", static_cast<int>(i)).substr(1), kayo_colors_[i], true);
     }
     (void)load_sprite("ui/hud/frames/weapon_ornament.png", weapon_ornament_);
     (void)load_sprite("ui/hud/frames/scoreboard_backer.png", scoreboard_backer_);
+    {
+        std::array<std::uint8_t, 256 * 4> plate;
+        plate.fill(255);
+        for (unsigned x = 0; x < 256; ++x) {
+            plate[x * 4 + 3] = static_cast<std::uint8_t>(
+                killfeed::plate_alpha((static_cast<float>(x) + .5f) / 256.f) * 255.f + .5f);
+        }
+        D3D11_TEXTURE2D_DESC desc{};
+        desc.Width = 256;
+        desc.Height = desc.ArraySize = desc.MipLevels = desc.SampleDesc.Count = 1;
+        desc.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+        desc.BindFlags = D3D11_BIND_SHADER_RESOURCE;
+        desc.Usage = D3D11_USAGE_IMMUTABLE;
+        const D3D11_SUBRESOURCE_DATA init{plate.data(), static_cast<UINT>(plate.size()), 0};
+        ComPtr<ID3D11Texture2D> texture;
+        require(device_->CreateTexture2D(&desc, &init, &texture), "Create killfeed plate");
+        require(device_->CreateShaderResourceView(texture.Get(), nullptr, &killfeed_plate_.view),
+                "Create killfeed plate SRV");
+    }
     (void)load_sprite("ui/hud/killfeed/point.png", killfeed_point_);
     (void)load_sprite("ui/hud/killfeed/headshot.png", killfeed_headshot_);
     (void)load_sprite("ui/hud/killfeed/wallpen.png", killfeed_wallpen_);
@@ -635,32 +775,31 @@ void IngameHud::load_sprites()
                 charge_segs_[n - 1][k - 1]);
         }
     }
-    static constexpr std::array<const char*, 6> agents{"jett", "neon", "chamber", "reyna", "iso", "raze"};
-    static constexpr std::array<const char*, 4> slots{"c", "q", "e", "x"};
-    for (std::size_t a = 0; a < agents.size(); ++a) {
-        for (std::size_t s = 0; s < slots.size(); ++s) {
-            (void)load_sprite(
-                std::format("ui/hud/abilities/{}_{}.png", agents[a], slots[s]),
-                ability_icons_[a][s]);
-        }
+    for (const auto& agent : av::net::duel_agents) {
+        auto& icons = ability_icons_[agent.id];
+        for (std::size_t i = 0; i < ability_icon_slots.size(); ++i)
+            (void)load_sprite(ability_icon_path(agent.id, ability_icon_slots[i]), icons[i]);
     }
-    // Raze ships no HUD ability art; use the openVaim kit icons.
-    (void)load_sprite("local/raze-icons/satchel.png", ability_icons_[5][1]);
-    (void)load_sprite("local/raze-icons/showstopper.png", ability_icons_[5][3]);
+    auto& raze_icons = ability_icons_.at("raze");
+    if (!raze_icons[1].view) (void)load_sprite("local/raze-icons/satchel.png", raze_icons[1]);
+    if (!raze_icons[3].view) (void)load_sprite("local/raze-icons/showstopper.png", raze_icons[3]);
 }
 
 const IngameHud::Sprite* IngameHud::killfeed_portrait(const std::string& agent, int color)
 {
     if (agent.empty()) return nullptr;
-    if (agent == "kayo" && color >= 0 && color < static_cast<int>(kayo_colors_.size()) &&
+    if ((agent == "vulcan" || agent == "kayo") && color >= 0 && color < static_cast<int>(kayo_colors_.size()) &&
         kayo_colors_[static_cast<std::size_t>(color)].view) {
         return &kayo_colors_[static_cast<std::size_t>(color)];
     }
-    auto it = killfeed_portraits_.find(agent);
+    const std::string id = agent == "vulcan" ? std::string("kayo") : agent;
+    auto it = killfeed_portraits_.find(id);
     if (it == killfeed_portraits_.end()) {
         Sprite sprite;
-        (void)load_sprite(std::format("ui/hud/killfeed/portraits/{}.png", agent), sprite);
-        it = killfeed_portraits_.emplace(agent, std::move(sprite)).first;
+        if (!load_sprite(std::format("ui/hud/killfeed/portraits/{}.png", id), sprite, true)) {
+            (void)load_sprite(std::format("ui/hud/portraits/{}.png", id), sprite, true);
+        }
+        it = killfeed_portraits_.emplace(id, std::move(sprite)).first;
     }
     return it->second.view ? &it->second : nullptr;
 }
@@ -671,39 +810,46 @@ const IngameHud::Sprite* IngameHud::scoreboard_portrait(const std::string& agent
     std::string id = agent;
     std::ranges::transform(id, id.begin(),
                            [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
-    if (id == "grenadier") id = "kayo";
-    if (id == "kayo" && color >= 0 && color < static_cast<int>(kayo_colors_.size()) &&
-        kayo_colors_[static_cast<std::size_t>(color)].view) {
-        return &kayo_colors_[static_cast<std::size_t>(color)];
+    if (id == "vulcan") {
+        const auto& sprite = kayo_colors_[std::clamp(color, 0, 7)];
+        return sprite.view ? &sprite : nullptr;
     }
-    auto it = scoreboard_portraits_.find(id);
+    const auto path = agent_portrait_texture(id, color);
+    if (path.empty()) return nullptr;
+    auto it = scoreboard_portraits_.find(path);
     if (it == scoreboard_portraits_.end()) {
         Sprite sprite;
-        (void)load_sprite(std::format("ui/hud/portraits/{}.png", id), sprite);
-        it = scoreboard_portraits_.emplace(id, std::move(sprite)).first;
+        (void)load_sprite(path.substr(1), sprite);
+        it = scoreboard_portraits_.emplace(path, std::move(sprite)).first;
     }
     return it->second.view ? &it->second : nullptr;
 }
 
-// Layout in 1080p pixels from KillFeedRow, KillFeed_Participant and WBP_KillFeedRow_Base: rows are
-// 34 high with 5 between them, portraits 68x34, weapon icons fit a 130x24 box, headshot and
-// wallbang icons 24x24, names at most 160 wide. The killer sits on the left with the weapon and
+// Layout in 1080p pixels from KillCalloutHUDElement, KillFeedRow, KillFeed_Participant and
+// WBP_KillFeedRow_Base: rows are 34 high with 5 between them, portraits 68x34, weapon icons fit a
+// 130x24 box, headshot and wallbang icons 24x24, names at most 160 wide. The first row starts 66 above
+// 15 percent of the screen height. The source blurs the scene behind a row above low UI quality only. The killer sits on the left with the weapon and
 // kill icons after the name, the victim mirrored on the right.
 void IngameHud::draw_killfeed(ImDrawList* dl, ImFont* font, const IngameHudData& data,
                               unsigned width, unsigned height, float scale)
 {
     if (data.killfeed.empty() || !font || width == 0 || height == 0) return;
-    constexpr float row_h = 34.f, row_gap = 5.f, right_margin = 25.f, top_margin = 60.f;
-    constexpr float portrait_w = 68.f, name_max = 160.f, text_px = 16.f, name_gap = 8.f;
+    constexpr float row_h = 34.f, row_gap = 5.f, right_margin = 20.f, anchor_y = .15f, anchor_top = -66.f;
+    constexpr float portrait_w = 68.f, name_max = 160.f, text_px = 16.f, name_pad = 5.f, diamond_px = 24.f, diamond_out = 23.f;
     constexpr float arrow_w = 8.f, icon_px = 24.f, icon_pad = 5.f, weapon_max_w = 130.f;
+    constexpr std::array<float, 3> self_accent{231.f / 255.f, 236.f / 255.f, 119.f / 255.f};
     const auto tex = [](const Sprite& sprite) {
         return static_cast<ImTextureID>(reinterpret_cast<std::uintptr_t>(sprite.view.Get()));
     };
-    // The Vulcan color portraits are square; the killfeed draws a centered 2:1 band of them.
+    // Square portraits (Vulcan colors and agents without wide killfeed crops) draw a centered 2:1 band.
     const auto colored_kayo = [&](const std::string& agent, int color) {
-        return agent == "kayo" && color >= 0 &&
-               color < static_cast<int>(kayo_colors_.size()) &&
-               kayo_colors_[static_cast<std::size_t>(color)].view;
+        if ((agent == "vulcan" || agent == "kayo") && color >= 0 &&
+            color < static_cast<int>(kayo_colors_.size()) &&
+            kayo_colors_[static_cast<std::size_t>(color)].view) {
+            return true;
+        }
+        const auto* sprite = killfeed_portrait(agent, color);
+        return sprite && sprite->width > 0 && sprite->height > 0 && sprite->width == sprite->height;
     };
     const auto color = [](const std::array<float, 3>& c, float alpha) {
         return IM_COL32(static_cast<int>(c[0] * 255.f + .5f), static_cast<int>(c[1] * 255.f + .5f),
@@ -732,14 +878,15 @@ void IngameHud::draw_killfeed(ImDrawList* dl, ImFont* font, const IngameHudData&
         return it != killfeed_weapons_.end() && it->second.view ? &it->second : nullptr;
     };
     const float right_edge = static_cast<float>(width) - right_margin * scale;
-    float row_top = top_margin * scale;
+    float row_top = static_cast<float>(height) * anchor_y + anchor_top * scale;
     for (const auto& row : data.killfeed) {
         const float a = row.alpha;
         const float top = row_top + row.rise * scale;
         const float bottom = top + row_h * scale;
         row_top += (row_h + row_gap) * scale;
 
-        const bool same_team = (row.killer_side == KillFeedSide::enemy) == (row.victim_side == KillFeedSide::enemy);
+        const bool same_team = !data.free_for_all &&
+            (row.killer_side == KillFeedSide::enemy) == (row.victim_side == KillFeedSide::enemy);
         const auto killer_colors = killfeed_participant_colors(row.killer_side, same_team);
         const auto victim_colors = killfeed_participant_colors(row.victim_side, same_team, true);
         const auto killer_name = fit_name(row.killer_name);
@@ -754,53 +901,63 @@ void IngameHud::draw_killfeed(ImDrawList* dl, ImFont* font, const IngameHudData&
         const float icons_w = (weapon ? weapon_w + 2.f * icon_pad * scale : 0.f) +
             (row.wallbang ? (icon_px + 2.f * icon_pad) * scale : 0.f) +
             (row.headshot ? (icon_px + 2.f * icon_pad) * scale : 0.f);
-        const float killer_w = (portrait_w + name_gap) * scale + text_width(killer_name) +
-            icon_pad * scale + icons_w + name_gap * scale;
-        const float victim_w = name_gap * scale + text_width(victim_name) + (name_gap + portrait_w) * scale;
+        const float killer_w = (portrait_w + name_pad) * scale + text_width(killer_name) + icons_w;
+        const float victim_w = (portrait_w + name_pad) * scale + text_width(victim_name);
         const float arrow = arrow_w * scale;
         const float left = right_edge - (killer_w + arrow + victim_w);
         const float arrow_x = left + killer_w;
         const float victim_x = arrow_x + arrow;
-
-        // Flat participant plates. VALORANT paints each half one colour (solid green and red in a
-        // reference capture), so the plate keeps the average tone of the former gradient ramp.
-        const float band_top = top + scale, band_bottom = bottom - scale;
         const int plate_alpha = static_cast<int>(std::clamp(a, 0.f, 1.f) * 255.f + .5f);
-        const auto plate = [&](KillFeedSide side) {
-            return side == KillFeedSide::enemy ? IM_COL32(231, 96, 89, plate_alpha)
-                                               : IM_COL32(122, 177, 151, plate_alpha);
+
+        // BGGradient: the participant's primary color, clear at the outer edge. ArrowRight is solid.
+        const ImU32 kp = color(killer_colors.primary, a), vp = color(victim_colors.primary, a);
+        dl->AddImage(tex(killfeed_plate_), {left, top}, {arrow_x, bottom}, {0, 0}, {1, 1}, kp);
+        dl->AddRectFilled({arrow_x, top}, {victim_x, bottom}, vp);
+        dl->AddImage(tex(killfeed_plate_), {victim_x, top}, {right_edge, bottom}, {1, 0}, {0, 1}, vp);
+
+        const auto portrait_at = [&](const std::string& agent, int variant, KillFeedSide side,
+                                     ImVec2 p0, ImVec2 p1, bool mirrored, std::optional<ImU32> backing) {
+            const auto* sprite = killfeed_portrait(agent, variant);
+            if (!sprite) return;
+            const bool cropped = colored_kayo(agent, variant);
+            const ImVec2 uv0{mirrored ? 1.f : 0.f, cropped ? .25f : 0.f};
+            const ImVec2 uv1{mirrored ? 0.f : 1.f, cropped ? .75f : 1.f};
+            if (backing && sprite->backing) {
+                const auto fill = static_cast<ImTextureID>(
+                    reinterpret_cast<std::uintptr_t>(sprite->backing.Get()));
+                dl->AddImage(fill, p0, p1, uv0, uv1, killfeed_me_border(side) ? color(self_accent, a)
+                                                                      : *backing);
+            }
+            dl->AddImage(tex(*sprite), p0, p1, uv0, uv1, IM_COL32(255, 255, 255, plate_alpha));
         };
-        const ImU32 kp = plate(row.killer_side), vp = plate(row.victim_side);
-        dl->AddRectFilled({left, top}, {arrow_x, bottom}, kp);
-        dl->AddRectFilled({arrow_x, top}, {right_edge, bottom}, vp);
 
         // Self marker: accent bar at the outer edge, top and bottom lines fading inward, diamond.
-        const auto marker = [&](bool on_left, float x0, float x1) {
-            const std::array<float, 3> border{231.f / 255.f, 236.f / 255.f, 119.f / 255.f};
-            const ImU32 on = color(border, a), off = color(border, 0.f);
+        const auto marker = [&](bool on_left, float x0, float x1, float y0, float y1, float diamond, float out) {
+            const ImU32 on = color(self_accent, a), off = color(self_accent, 0.f);
             const float line = 2.f * scale;
             if (on_left) {
-                dl->AddRectFilled({x0, band_top}, {x0 + line, band_bottom}, on);
+                dl->AddRectFilled({x0, y0}, {x0 + line, y1}, on);
                 if (killfeed_gradient_.view) {
-                    dl->AddImage(tex(killfeed_gradient_), {x0, top}, {x1, top + line}, {0, 0}, {1, 1}, on);
-                    dl->AddImage(tex(killfeed_gradient_), {x0, bottom - line}, {x1, bottom}, {0, 0}, {1, 1}, on);
+                    dl->AddImage(tex(killfeed_gradient_), {x0, y0}, {x1, y0 + line}, {0, 0}, {1, 1}, on);
+                    dl->AddImage(tex(killfeed_gradient_), {x0, y1 - line}, {x1, y1}, {0, 0}, {1, 1}, on);
                 } else {
-                    dl->AddRectFilledMultiColor({x0, top}, {x1, top + line}, on, off, off, on);
-                    dl->AddRectFilledMultiColor({x0, bottom - line}, {x1, bottom}, on, off, off, on);
+                    dl->AddRectFilledMultiColor({x0, y0}, {x1, y0 + line}, on, off, off, on);
+                    dl->AddRectFilledMultiColor({x0, y1 - line}, {x1, y1}, on, off, off, on);
                 }
             } else {
-                dl->AddRectFilled({x1 - line, band_top}, {x1, band_bottom}, on);
+                dl->AddRectFilled({x1 - line, y0}, {x1, y1}, on);
                 if (killfeed_gradient_.view) {
-                    dl->AddImage(tex(killfeed_gradient_), {x0, top}, {x1, top + line}, {1, 0}, {0, 1}, on);
-                    dl->AddImage(tex(killfeed_gradient_), {x0, bottom - line}, {x1, bottom}, {1, 0}, {0, 1}, on);
+                    dl->AddImage(tex(killfeed_gradient_), {x0, y0}, {x1, y0 + line}, {1, 0}, {0, 1}, on);
+                    dl->AddImage(tex(killfeed_gradient_), {x0, y1 - line}, {x1, y1}, {1, 0}, {0, 1}, on);
                 } else {
-                    dl->AddRectFilledMultiColor({x0, top}, {x1, top + line}, off, on, on, off);
-                    dl->AddRectFilledMultiColor({x0, bottom - line}, {x1, bottom}, off, on, on, off);
+                    dl->AddRectFilledMultiColor({x0, y0}, {x1, y0 + line}, off, on, on, off);
+                    dl->AddRectFilledMultiColor({x0, y1 - line}, {x1, y1}, off, on, on, off);
                 }
             }
             if (killfeed_me_border_.view) {
-                const float d = row_h * scale, cy = (top + bottom) * .5f;
-                const float dx = on_left ? x0 - d : x1;
+                const float d = diamond * scale, cy = (y0 + y1) * .5f;
+                const float overhang = out * scale;
+                const float dx = on_left ? x0 - overhang : x1 + overhang - d;
                 dl->AddImage(tex(killfeed_me_border_), {dx, cy - d * .5f}, {dx + d, cy + d * .5f},
                              on_left ? ImVec2(0.f, 0.f) : ImVec2(1.f, 0.f),
                              on_left ? ImVec2(1.f, 1.f) : ImVec2(0.f, 1.f), on);
@@ -808,21 +965,14 @@ void IngameHud::draw_killfeed(ImDrawList* dl, ImFont* font, const IngameHudData&
         };
         // Killer half: portrait, name, weapon, wallbang, headshot.
         float x = left;
-        if (const auto* portrait = killfeed_portrait(row.killer_agent, row.killer_color)) {
-            const bool color = colored_kayo(row.killer_agent, row.killer_color);
-            dl->AddImage(tex(*portrait), {x, top}, {x + portrait_w * scale, bottom},
-                         {0.f, color ? 0.25f : 0.f}, {1.f, color ? 0.75f : 1.f},
-                         IM_COL32(255, 255, 255, static_cast<int>(255.f * a)));
-        }
-        x += (portrait_w + name_gap) * scale;
+        portrait_at(row.killer_agent, row.killer_color, row.killer_side,
+                    {x, top}, {x + portrait_w * scale, bottom}, false, kp);
+        x += portrait_w * scale;
         const float text_top = (top + bottom) * .5f - text_px * scale * .5f;
-        const auto name_pos = [&](float px, const std::string& text, const KillFeedColors& c) {
-            dl->AddText(font, text_px * scale, {px + scale, text_top + scale}, IM_COL32(0, 0, 0, static_cast<int>(110.f * a)), text.c_str());
-            dl->AddText(font, text_px * scale, {px, text_top}, color(c.tertiary, a), text.c_str());
-        };
-        name_pos(x, killer_name, killer_colors);
-        x += text_width(killer_name) + icon_pad * scale;
-        const auto white = IM_COL32(255, 255, 255, static_cast<int>(255.f * a));
+        const auto white = IM_COL32(255, 255, 255, plate_alpha);
+        // PlayerNameWidget uses the Med12 style: plain white, no shadow or outline.
+        dl->AddText(font, text_px * scale, {x, text_top}, white, killer_name.c_str());
+        x += text_width(killer_name) + name_pad * scale;
         const float mid = (top + bottom) * .5f;
         if (weapon) {
             x += icon_pad * scale;
@@ -851,16 +1001,40 @@ void IngameHud::draw_killfeed(ImDrawList* dl, ImFont* font, const IngameHudData&
         }
 
         // Victim half, mirrored: name then portrait at the outer edge.
-        const float victim_name_x = victim_x + name_gap * scale;
-        name_pos(victim_name_x, victim_name, victim_colors);
-        if (const auto* portrait = killfeed_portrait(row.victim_agent, row.victim_color)) {
-            const bool color = colored_kayo(row.victim_agent, row.victim_color);
-            dl->AddImage(tex(*portrait), {right_edge - portrait_w * scale, top}, {right_edge, bottom},
-                         {1.f, color ? 0.25f : 0.f}, {0.f, color ? 0.75f : 1.f},
-                         IM_COL32(255, 255, 255, static_cast<int>(255.f * a)));
+        dl->AddText(font, text_px * scale, {victim_x + name_pad * scale, text_top}, white, victim_name.c_str());
+        portrait_at(row.victim_agent, row.victim_color, row.victim_side,
+                    {right_edge - portrait_w * scale, top}, {right_edge, bottom}, true, vp);
+        if (killfeed_me_border(row.killer_side)) marker(true, left, arrow_x, top, bottom, diamond_px, diamond_out);
+        if (killfeed_me_border(row.victim_side)) marker(false, victim_x, right_edge, top, bottom, diamond_px, diamond_out);
+
+        // KillFeed_AssisterPortraits: a strip in the left overhang, level with the row's top. The killer's
+        // color fades toward the row, and one border surrounds the strip when the local player assisted.
+        if (!row.assisters.empty()) {
+            const float step = killfeed::assist_width * scale;
+            const float strip_left = left - step * static_cast<float>(row.assisters.size());
+            const float strip_bottom = top + killfeed::assist_height * scale;
+            dl->AddImage(tex(killfeed_plate_), {strip_left, top}, {left, strip_bottom}, {1, 0}, {0, 1}, kp);
+            float assist_x = strip_left;
+            for (const auto& assister : row.assisters) {
+                portrait_at(assister.agent, assister.color, assister.side,
+                            {assist_x, top}, {assist_x + step, strip_bottom}, false, std::nullopt);
+                assist_x += step;
+            }
+            if (std::ranges::any_of(row.assisters, killfeed_me_border, &KillFeedAssister::side))
+                marker(true, strip_left, left, top, strip_bottom, 16.f, 11.5f);
         }
-        if (killfeed_me_border(row.killer_side)) marker(true, left, arrow_x);
-        if (killfeed_me_border(row.victim_side)) marker(false, victim_x, right_edge);
+
+        if (const char* label = killfeed::round_kill_numeral(row.round_kill_number); *label) {
+            auto* numeral_font = killfeed_numeral_font_ ? killfeed_numeral_font_ : font;
+            // KillNumberText sets 10 points and inherits the UTextBlock face.
+            const float size = 10.f * (96.f / 72.f) * scale;
+            const auto dim = numeral_font->CalcTextSizeA(size, FLT_MAX, 0.f, label);
+            // The numeral and flame slots are bottom aligned in the row's left overhang.
+            const ImVec2 center{left - std::max(12.f * scale, dim.x * .5f + 3.f * scale),
+                                bottom - 8.f * scale};
+            const ImVec2 pos{center.x - dim.x * .5f, center.y - dim.y * .5f};
+            dl->AddText(numeral_font, size, pos, IM_COL32(255, 255, 255, plate_alpha), label);
+        }
 
         // InAnim: the left participant's primary color fades out.
         if (row.flash > 0.f) {
@@ -869,7 +1043,7 @@ void IngameHud::draw_killfeed(ImDrawList* dl, ImFont* font, const IngameHudData&
     }
 }
 
-void IngameHud::set_map(std::string_view map_id)
+void IngameHud::set_map(std::string_view map_id, const av::assets::MapMinimap* drawn)
 {
     if (loaded_map_ == map_id) {
         return;
@@ -880,22 +1054,20 @@ void IngameHud::set_map(std::string_view map_id)
     has_map_ = false;
     scale_u_ = scale_v_ = 1.0;
     offset_u_ = offset_v_ = 0.0;
-    if (map_id.empty() || map_id == "range") {
-        return;
-    }
-    const auto pack_path = find_map_pack(root_, map_id);
-    if (pack_path.empty()) {
+    if (!supports_minimap(map_id)) {
         return;
     }
     try {
-        const auto pack = av::assets::read_pack(pack_path);
-        for (const auto& image : pack.images) {
-            if (!image.name.ends_with(".minimap.png") ||
-                image.texture.format != av::assets::TextureFormat::rgba8 ||
-                image.texture.mips.empty()) {
-                continue;
+        av::assets::MapMinimap loaded;
+        if (!drawn || drawn->map != map_id) {
+            const auto pack_path = find_map_pack(root_, map_id);
+            if (pack_path.empty()) {
+                return;
             }
-            const auto& mip = image.texture.mips.front();
+            loaded = av::assets::map_minimap(av::assets::read_pack(pack_path), loaded_map_);
+            drawn = &loaded;
+        }
+        if (const auto& mip = drawn->picture; !mip.bytes.empty()) {
             D3D11_TEXTURE2D_DESC desc{};
             desc.Width = mip.width;
             desc.Height = mip.height;
@@ -909,15 +1081,9 @@ void IngameHud::set_map(std::string_view map_id)
             require(device_->CreateShaderResourceView(tex.Get(), nullptr, &map_srv_),
                     "Create minimap SRV");
             has_map_ = true;
-            break;
         }
-        for (const auto& blob : pack.blobs) {
-            if (!blob.name.ends_with(".minimap.json")) {
-                continue;
-            }
-            const std::string text(reinterpret_cast<const char*>(blob.bytes.data()),
-                                   blob.bytes.size());
-            const auto json = nlohmann::json::parse(text, nullptr, false);
+        if (!drawn->layout.empty()) {
+            const auto json = nlohmann::json::parse(drawn->layout, nullptr, false);
             if (!json.is_discarded() && json.contains("transform")) {
                 const auto& t = json["transform"];
                 scale_u_ = t.value("scaleU", 1.0);
@@ -942,19 +1108,11 @@ void IngameHud::set_map(std::string_view map_id)
                         }
                     }
                     if (const auto id = entry.find("id"); id != entry.end() && id->is_string()) {
-                        const auto& value = id->get_ref<const std::string&>();
-                        if (value.size() >= 7 && value.ends_with("-site") &&
-                            value[value.size() - 7] == ':') {
-                            const char letter = value[value.size() - 6];
-                            if (letter >= 'a' && letter <= 'c') {
-                                callout.site[0] = static_cast<char>('A' + letter - 'a');
-                            }
-                        }
+                        callout.site[0] = minimap_site_letter(id->get_ref<const std::string&>());
                     }
                     minimap_callouts_.push_back(std::move(callout));
                 }
             }
-            break;
         }
     } catch (...) {
         map_srv_.Reset();
@@ -962,39 +1120,101 @@ void IngameHud::set_map(std::string_view map_id)
     }
 }
 
-void IngameHud::draw_sprite(ID3D11DeviceContext* ctx, const Sprite& sprite,
+void IngameHud::draw_sprite(ID3D11DeviceContext*, const Sprite& sprite,
                             std::array<float, 4> rect_px, unsigned screen_w, unsigned screen_h,
-                            std::array<float, 4> tint, float angle_rad, bool flip_x)
+                            std::array<float, 4> tint, float angle_rad, bool flip_x, bool sample_center)
 {
-    if (!sprite.view || screen_w == 0 || screen_h == 0) {
+    if (!sprite.view || screen_w == 0 || screen_h == 0) return;
+    sprite_batch_.append(sprite.view.Get(),
+        hud_sprite_instance(rect_px, screen_w, screen_h, tint, angle_rad, flip_x, sample_center));
+}
+
+void IngameHud::flush_sprites(ID3D11DeviceContext* ctx)
+{
+    const auto instances = sprite_batch_.instances();
+    const auto runs = sprite_batch_.runs();
+    work_stats_.sprite_instances = instances.size();
+    work_stats_.sprite_runs = runs.size();
+    if (instances.empty()) return;
+
+    bool instanced = instance_layout_ && instance_vs_ && instance_ps_;
+    if (instanced && instances.size() > instance_capacity_) {
+        const auto limit = static_cast<std::size_t>(std::numeric_limits<UINT>::max()) / sizeof(SpriteConstants);
+        if (instances.size() > limit) {
+            instanced = false;
+        } else {
+            const auto capacity = std::min(limit, std::max(instances.size(), std::max<std::size_t>(128, instance_capacity_ * 2)));
+            D3D11_BUFFER_DESC desc{};
+            desc.ByteWidth = static_cast<UINT>(capacity * sizeof(SpriteConstants));
+            desc.Usage = D3D11_USAGE_DYNAMIC;
+            desc.BindFlags = D3D11_BIND_VERTEX_BUFFER;
+            desc.CPUAccessFlags = D3D11_CPU_ACCESS_WRITE;
+            ComPtr<ID3D11Buffer> next;
+            if (SUCCEEDED(device_->CreateBuffer(&desc, nullptr, &next))) {
+                instance_buffer_ = std::move(next);
+                instance_capacity_ = capacity;
+                sprite_batch_.invalidate_upload();
+            } else {
+                instanced = false;
+            }
+        }
+    }
+    if (instanced) {
+        if (sprite_batch_.upload_matches()) {
+            ++work_stats_.sprite_upload_reuses;
+        } else {
+            D3D11_MAPPED_SUBRESOURCE mapped{};
+            if (SUCCEEDED(ctx->Map(instance_buffer_.Get(), 0, D3D11_MAP_WRITE_DISCARD, 0, &mapped))) {
+                std::memcpy(mapped.pData, instances.data(), instances.size_bytes());
+                ctx->Unmap(instance_buffer_.Get(), 0);
+                sprite_batch_.remember_upload();
+                ++work_stats_.sprite_uploads;
+            } else {
+                sprite_batch_.invalidate_upload();
+                instanced = false;
+            }
+        }
+    }
+
+    ctx->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP);
+    ctx->PSSetSamplers(0, 1, sampler_.GetAddressOf());
+    if (instanced) {
+        ctx->IASetInputLayout(instance_layout_.Get());
+        const UINT stride = sizeof(SpriteConstants), offset = 0;
+        ctx->IASetVertexBuffers(0, 1, instance_buffer_.GetAddressOf(), &stride, &offset);
+        ctx->VSSetShader(instance_vs_.Get(), nullptr, 0);
+        ctx->PSSetShader(instance_ps_.Get(), nullptr, 0);
+        for (const auto& run : runs) {
+            ctx->PSSetShaderResources(0, 1, &run.texture);
+            ctx->DrawInstanced(4, static_cast<UINT>(run.count), 0, static_cast<UINT>(run.first));
+            ++work_stats_.sprite_draws;
+        }
+        // The following ImGui/fullscreen passes expect their own input layout.
+        ctx->IASetInputLayout(nullptr);
+        ID3D11Buffer* no_buffer = nullptr;
+        const UINT zero = 0;
+        ctx->IASetVertexBuffers(0, 1, &no_buffer, &zero, &zero);
         return;
     }
-    const float w = static_cast<float>(screen_w);
-    const float h = static_cast<float>(screen_h);
-    const float cx = (rect_px[0] + rect_px[2] * 0.5f) / w * 2.f - 1.f;
-    const float cy = 1.f - (rect_px[1] + rect_px[3] * 0.5f) / h * 2.f;
-    const float hw = rect_px[2] / w;
-    const float hh = rect_px[3] / h;
 
-    D3D11_MAPPED_SUBRESOURCE mapped{};
-    if (SUCCEEDED(ctx->Map(sprite_cb_.Get(), 0, D3D11_MAP_WRITE_DISCARD, 0, &mapped))) {
-        SpriteConstants constants{};
-        constants.rect = {cx, cy, hw, hh};
-        constants.tint = tint;
-        constants.xform = {std::cos(angle_rad), std::sin(angle_rad), flip_x ? -1.f : 1.f, 0.f};
-        std::memcpy(mapped.pData, &constants, sizeof(constants));
-        ctx->Unmap(sprite_cb_.Get(), 0);
-    }
-
+    // Legacy fallback (still avoids redundant pipeline and consecutive SRV binds).
     ctx->IASetInputLayout(nullptr);
-    ctx->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP);
     ctx->VSSetShader(sprite_vs_.Get(), nullptr, 0);
     ctx->VSSetConstantBuffers(0, 1, sprite_cb_.GetAddressOf());
     ctx->PSSetShader(sprite_ps_.Get(), nullptr, 0);
     ctx->PSSetConstantBuffers(0, 1, sprite_cb_.GetAddressOf());
-    ctx->PSSetShaderResources(0, 1, sprite.view.GetAddressOf());
-    ctx->PSSetSamplers(0, 1, sampler_.GetAddressOf());
-    ctx->Draw(4, 0);
+    for (const auto& run : runs) {
+        ctx->PSSetShaderResources(0, 1, &run.texture);
+        for (std::size_t i = run.first; i < run.first + run.count; ++i) {
+            D3D11_MAPPED_SUBRESOURCE mapped{};
+            if (FAILED(ctx->Map(sprite_cb_.Get(), 0, D3D11_MAP_WRITE_DISCARD, 0, &mapped))) continue;
+            std::memcpy(mapped.pData, &instances[i], sizeof(SpriteConstants));
+            ctx->Unmap(sprite_cb_.Get(), 0);
+            ++work_stats_.sprite_uploads;
+            ctx->Draw(4, 0);
+            ++work_stats_.sprite_draws;
+        }
+    }
 }
 
 void IngameHud::draw_minimap(ID3D11DeviceContext* ctx, unsigned width, unsigned height,
@@ -1035,21 +1255,33 @@ void IngameHud::draw_minimap(ID3D11DeviceContext* ctx, unsigned width, unsigned 
                                 data.minimap_zoom, rotates, data.player_yaw)
         : MinimapPoint{};
 
-    D3D11_MAPPED_SUBRESOURCE mapped{};
-    if (SUCCEEDED(ctx->Map(minimap_cb_.Get(), 0, D3D11_MAP_WRITE_DISCARD, 0, &mapped))) {
-        MinimapConstants constants{};
-        constants.rect = {cx_px / w * 2.f - 1.f, 1.f - cy_px / h * 2.f,
-                          map_r * 2.f / w, map_r * 2.f / h};
-        constants.player_uv = {fixed_layout ? .5f : u0, fixed_layout ? .5f : v0,
-                               std::cos(rotation), std::sin(rotation)};
-        // Vision cone reach in normalized minimap radius.
-        constants.scale_uv = {static_cast<float>(map_r / pixels_per_uv),
-                              std::cos(facing_angle), std::sin(facing_angle),
-                              fixed_layout ? 0.58f : 0.65f};
-        constants.mode = {fixed_layout ? 1.f : 0.f, player_point.x / map_r, player_point.y / map_r,
-                          data.minimap_cones ? 1.f : 0.f};
+    MinimapConstants constants{};
+    constants.rect = {cx_px / w * 2.f - 1.f, 1.f - cy_px / h * 2.f,
+                      map_r * 2.f / w, map_r * 2.f / h};
+    constants.player_uv = {fixed_layout ? .5f : u0, fixed_layout ? .5f : v0,
+                           std::cos(rotation), std::sin(rotation)};
+    // Vision cone reach in normalized minimap radius.
+    constants.scale_uv = {static_cast<float>(map_r / pixels_per_uv),
+                          std::cos(facing_angle), std::sin(facing_angle),
+                          fixed_layout ? 0.58f : 0.65f};
+    constants.mode = {fixed_layout ? 1.f : 0.f, player_point.x / map_r, player_point.y / map_r,
+                      data.minimap_cones ? 1.f : 0.f};
+    constants.sight = {constants.scale_uv[0] / static_cast<float>(scale_u_),
+                       constants.scale_uv[0] / static_cast<float>(scale_v_),
+                       data.player_yaw, minimap_sight_half_angle};
+    constants.reach = data.minimap_reach;
+    if (minimap_upload_.matches(constants)) {
+        ++work_stats_.minimap_upload_reuses;
+    } else {
+        D3D11_MAPPED_SUBRESOURCE mapped{};
+        if (FAILED(ctx->Map(minimap_cb_.Get(), 0, D3D11_MAP_WRITE_DISCARD, 0, &mapped))) {
+            minimap_upload_.invalidate();
+            return;
+        }
         std::memcpy(mapped.pData, &constants, sizeof(constants));
         ctx->Unmap(minimap_cb_.Get(), 0);
+        minimap_upload_.remember(constants);
+        ++work_stats_.minimap_uploads;
     }
 
     ctx->IASetInputLayout(nullptr);
@@ -1065,13 +1297,55 @@ void IngameHud::draw_minimap(ID3D11DeviceContext* ctx, unsigned width, unsigned 
 }
 
 void IngameHud::draw(ID3D11DeviceContext* ctx, ID3D11RenderTargetView* target,
-                     unsigned width, unsigned height, const IngameHudData& data)
+                     unsigned width, unsigned height, const IngameHudData& data,
+                     const MatchTitle& title, bool title_visible, double now)
 {
-    if (!data.active || width == 0 || height == 0) {
+    work_stats_ = {};
+    sprite_batch_.begin();
+    if (width == 0 || height == 0) return;
+    const float scale = static_cast<float>(height) / 1080.f;
+    const auto title_time = match_title_.update(title.empty() && data.active ? drill_match_title(data) : title, now);
+    const bool show_title = title_visible && title_time.has_value();
+    if (show_title && title_time->intro == 0.) match_title_started_ = true;
+    const auto draw_title = [&](ImDrawList& draw) {
+        if (!show_title) return;
+        auto* heading = title_font_ ? title_font_ : font_big_ ? font_big_ : ImGui::GetFont();
+        auto* detail = roster_medium_ ? roster_medium_ : font_small_ ? font_small_ : ImGui::GetFont();
+        draw_match_title(draw, ImGui::GetIO().DisplaySize, scale, *title_time,
+                         match_title_.current(), heading, detail,
+                         static_cast<ImTextureID>(reinterpret_cast<std::uintptr_t>(title_ornament_.view.Get())),
+                         match_title_label_, match_title_detail_, work_stats_);
+    };
+    const auto begin_imgui = [&] {
+        auto* previous = ImGui::GetCurrentContext();
+        ImGui::SetCurrentContext(imgui_);
+        auto& io = ImGui::GetIO();
+        io.DisplaySize = ImVec2(static_cast<float>(width), static_cast<float>(height));
+        io.DeltaTime = 1.f / 60.f;
+        ImGui_ImplDX11_NewFrame();
+        ImGui::NewFrame();
+        return previous;
+    };
+    const auto finish_imgui = [](ImGuiContext* previous) {
+        ImGui::Render();
+        ImGui_ImplDX11_RenderDrawData(ImGui::GetDrawData());
+        ImGui::SetCurrentContext(previous);
+    };
+    if (!data.active) {
+        if (show_title || data.chat_open || !data.chat.empty()) {
+            ctx->OMSetRenderTargets(1, &target, nullptr);
+            auto* previous = begin_imgui();
+            auto& draw = *ImGui::GetForegroundDrawList();
+            if (show_title) draw_title(draw);
+            auto& font = font_small_ ? *font_small_ : *ImGui::GetFont();
+            auto& history = chat_history_font_ ? *chat_history_font_ : font;
+            draw_chat(draw, font, history, chat_emoji_glyphs_, data, static_cast<float>(width),
+                      static_cast<float>(height), scale, 8.f * scale, chat_render_);
+            finish_imgui(previous);
+        }
         return;
     }
-    set_map(data.map_id);
-    const float scale = static_cast<float>(height) / 1080.f;
+    set_map(data.map_id, data.minimap);
 
     // 1. D3D11 pass: minimap dish + player arrow, ability icons, ammo icon.
     ctx->OMSetRenderTargets(1, &target, nullptr);
@@ -1091,7 +1365,6 @@ void IngameHud::draw(ID3D11DeviceContext* ctx, ID3D11RenderTargetView* target,
     const auto abilities = ability_bar_layout(width, height, legacy_ability_layout);
     const float cx = static_cast<float>(width) * 0.5f;
     const float bottom = static_cast<float>(height);
-    const float bar_bottom = bottom - 30.f * scale;
     const float bar_left = cx - 422.f * scale;
     const float readout_y = bottom - 58.f * scale;
 
@@ -1105,11 +1378,14 @@ void IngameHud::draw(ID3D11DeviceContext* ctx, ID3D11RenderTargetView* target,
         return silhouette == id ? nullptr : find(silhouette);
     };
     WheelLayout wcol;
+    wheel_icons_.clear();
     if (!data.dead && !data.weapons.empty()) {
+        wheel_icons_.reserve(data.weapons.size());
         std::vector<WheelSlotInput> inputs;
         inputs.reserve(data.weapons.size());
         for (const auto& slot : data.weapons) {
             const auto* icon = find_weapon_icon(slot.weapon_id);
+            wheel_icons_.push_back(icon);
             inputs.push_back({slot.equipped, !slot.skin_name.empty(),
                               icon ? static_cast<float>(icon->width) : 0.f,
                               icon ? static_cast<float>(icon->height) : 0.f});
@@ -1118,135 +1394,217 @@ void IngameHud::draw(ID3D11DeviceContext* ctx, ID3D11RenderTargetView* target,
                                     data.hud_time_seconds - data.last_slot_change_seconds);
     }
 
+
     if (!data.dead) {
-        draw_sprite(ctx, bottom_separator_,
-                    {abilities.row_left, abilities.charge_top, 4.f * abilities.pitch, 1.f * scale},
-                    width, height, {0.90f, 0.93f, 0.95f, 0.44f});
+        if (legacy_ability_layout) {
+            draw_sprite(ctx, bottom_separator_,
+                        {abilities.row_left, abilities.charge_top, 4.f * abilities.pitch, scale},
+                        width, height, {0.90f, 0.93f, 0.95f, 0.44f});
+        }
 
         // Left health outline (TX_bottomhud_outline) and right mirrored ammo outline.
         const float out_w = 206.f * scale;
         const float out_h = 56.f * scale;
-        draw_sprite(ctx, bottom_outline_, {bar_left, bar_bottom - out_h, out_w, out_h},
+        draw_sprite(ctx, bottom_outline_, {bar_left, abilities.outline_top, out_w, out_h},
                     width, height, {0.90f, 0.93f, 0.95f, 0.86f}, 0.f, false);
-        draw_sprite(ctx, bottom_outline_, {cx + 216.f * scale, bar_bottom - out_h, out_w, out_h},
+        draw_sprite(ctx, bottom_outline_, {cx + 216.f * scale, abilities.outline_top, out_w, out_h},
                     width, height, {0.90f, 0.93f, 0.95f, 0.86f}, 0.f, true);
     }
 
-    // Top-center timer plate, team score boxes, team portrait bars, ornaments, and wing lines.
-    const float top_y0 = 15.0f * scale;
-    const float top_line_y = top_y0 + 2.2f * scale;
-    const float wing_len = 445.0f * scale;
-    draw_sprite(ctx, top_ornament_, {cx - 128.0f * scale, top_y0, 128.0f * scale, 128.0f * scale},
-                width, height, {0.92f, 0.94f, 0.96f, 0.34f}, 0.f, false);
-    draw_sprite(ctx, top_ornament_, {cx, top_y0, 128.0f * scale, 128.0f * scale},
-                width, height, {0.92f, 0.94f, 0.96f, 0.34f}, 0.f, true);
-    draw_sprite(ctx, bottom_separator_,
-                {cx - 128.0f * scale - wing_len, top_line_y, wing_len, 1.1f * scale},
-                width, height, {0.96f, 0.97f, 0.98f, 0.50f});
-    draw_sprite(ctx, bottom_separator_,
-                {cx + 128.0f * scale, top_line_y, wing_len, 1.1f * scale},
-                width, height, {0.96f, 0.97f, 0.98f, 0.50f});
-    draw_sprite(ctx, bottom_separator_,
-                {cx - 573.0f * scale, top_line_y, 6.0f * scale, 2.2f * scale},
-                width, height, {0.96f, 0.97f, 0.98f, 0.72f});
-    draw_sprite(ctx, bottom_separator_,
-                {cx + 567.0f * scale, top_line_y, 6.0f * scale, 2.2f * scale},
-                width, height, {0.96f, 0.97f, 0.98f, 0.72f});
-
-    const float timer_y = 20.0f * scale;
-    const float timer_h = 44.5f * scale;
-    const float bar_h = 38.0f * scale;
-    const float bar_y = timer_y + (timer_h - bar_h) * 0.5f;
-    draw_sprite(ctx, timer_center_, {cx - 62.0f * scale, timer_y, 124.0f * scale, timer_h},
-                width, height, {0.55f, 0.57f, 0.58f, 0.55f});
-
-    static constexpr std::array<float, 4> score_tint{0.55f, 0.58f, 0.60f, 0.35f};
-    static constexpr std::array<float, 4> ally_tint{0.337f, 0.910f, 0.722f, 0.38f};
-    static constexpr std::array<float, 4> enemy_tint{1.0f, 0.275f, 0.333f, 0.38f};
-    if (data.show_scores) {
-        draw_sprite(ctx, score_backing_, {cx - 189.0f * scale, bar_y, 88.0f * scale, bar_h},
-                    width, height, score_tint, 0.f, false);
-        draw_sprite(ctx, score_backing_, {cx + 101.0f * scale, bar_y, 88.0f * scale, bar_h},
-                    width, height, score_tint, 0.f, true);
-    }
-
-    const float bar_inner_x = 205.0f * scale;
-    const float bar_center_w = 336.0f * scale;
-    const float endcap_w = 32.0f * scale;
-    // Left (ally) team bar.
-    draw_sprite(ctx, top_endpoint_, {cx - bar_inner_x, bar_y, endcap_w, bar_h},
-                width, height, ally_tint, 0.f, true);
-    draw_sprite(ctx, bottom_separator_, {cx - bar_inner_x - bar_center_w, bar_y, bar_center_w, bar_h},
-                width, height, ally_tint);
-    draw_sprite(ctx, top_endpoint_, {cx - bar_inner_x - bar_center_w - endcap_w, bar_y, endcap_w, bar_h},
-                width, height, ally_tint, 0.f, false);
-    // Right (enemy) team bar.
-    draw_sprite(ctx, top_endpoint_, {cx + bar_inner_x - endcap_w, bar_y, endcap_w, bar_h},
-                width, height, enemy_tint, 0.f, false);
-    draw_sprite(ctx, bottom_separator_, {cx + bar_inner_x, bar_y, bar_center_w, bar_h},
-                width, height, enemy_tint);
-    draw_sprite(ctx, top_endpoint_, {cx + bar_inner_x + bar_center_w, bar_y, endcap_w, bar_h},
-                width, height, enemy_tint, 0.f, true);
-
-    // TeamParticipantsWidget_v2: a 20 x 20 team objective symbol sits on each outer endcap, vertically
-    // centered, right aligned on the left (Defenders) and left aligned on the right (Attackers).
-    // The widget has them hidden until the game assigns sides; Duels have no sides, so the default
-    // textures are shown (provisional: the white tint and the side per bar are not in the export).
-    {
-        const float symbol = 20.0f * scale;
-        const float symbol_y = bar_y + (bar_h - symbol) * 0.5f;
-        const std::array<float, 4> symbol_tint{1.0f, 1.0f, 1.0f, 0.9f};
-        const float left_cap_x = cx - bar_inner_x - bar_center_w - endcap_w;
-        draw_sprite(ctx, symbol_defenders_, {left_cap_x + endcap_w - symbol, symbol_y, symbol, symbol},
-                    width, height, symbol_tint);
-        draw_sprite(ctx, symbol_attackers_, {cx + bar_inner_x + bar_center_w, symbol_y, symbol, symbol},
-                    width, height, symbol_tint);
-    }
-
-    const auto portrait_sprite = [&](const HudPortrait& p) -> const Sprite* {
-        const auto idx = static_cast<std::size_t>(p.kind);
-        if (!idx || idx > portraits_.size()) return nullptr;
-        if (p.kind == HudPortraitKind::kayo && p.color >= 0 &&
-            static_cast<std::size_t>(p.color) < kayo_colors_.size() && kayo_colors_[p.color].view)
-            return &kayo_colors_[p.color];
-        return &portraits_[idx - 1];
-    };
-    const auto draw_team_portraits = [&](const std::vector<HudPortrait>& list, float dir) {
-        const float slot_pitch = (336.0f / 5.0f) * scale;
-        const float portrait_size = 34.0f * scale;
-        const float status_w = 34.0f * scale;
-        const float status_h = 3.5f * scale;
-        const std::size_t count = std::min<std::size_t>(list.size(), 5);
-        for (std::size_t i = 0; i < count; ++i) {
-            const auto& p = list[i];
-            const float slot_cx = cx + dir * (bar_inner_x + (static_cast<float>(i) + 0.5f) * slot_pitch);
-            if (const auto* portrait = portrait_sprite(p); portrait && portrait->view) {
-                const std::array<float, 4> ptint = p.alive
-                    ? std::array<float, 4>{1.0f, 1.0f, 1.0f, 1.0f}
-                    : std::array<float, 4>{0.42f, 0.44f, 0.48f, 0.55f};
-                draw_sprite(ctx, *portrait,
-                            {slot_cx - portrait_size * 0.5f, bar_y + 1.0f * scale, portrait_size, portrait_size},
-                            width, height, ptint, 0.f, dir > 0.f && p.kind == HudPortraitKind::kayo);
-            }
-            const std::array<float, 4> stint = p.alive
-                ? std::array<float, 4>{0.96f, 0.98f, 1.0f, 0.95f}
-                : std::array<float, 4>{0.18f, 0.20f, 0.24f, 0.55f};
-            draw_sprite(ctx, healthbar_,
-                        {slot_cx - status_w * 0.5f, bar_y + bar_h - 2.5f * scale, status_w, status_h},
-                        width, height, stint);
+    if (data.deathmatch_mode) {
+        const auto layout = deathmatch_top_bar_layout(width, height, data.deathmatch_cards.size());
+        const float timer_y = 20.0f * scale;
+        const float timer_h = 44.5f * scale;
+        const float line_w = 540.0f * scale;
+        draw_sprite(ctx, bottom_separator_,
+                    {cx - 64.0f * scale - line_w, timer_y - 2.0f * scale, line_w, 1.0f * scale},
+                    width, height, {0.96f, 0.97f, 0.98f, 0.42f});
+        draw_sprite(ctx, bottom_separator_,
+                    {cx + 64.0f * scale, timer_y - 2.0f * scale, line_w, 1.0f * scale},
+                    width, height, {0.96f, 0.97f, 0.98f, 0.42f});
+        if (dm_center_frame_.view) {
+            const float half = std::min(133.f * .8f * scale, layout.center_gap);
+            const float frame_y = (540.f + (10.572138f - 128.37196f - 540.f) * .8f) * scale;
+            draw_sprite(ctx, dm_center_frame_, {cx - half, frame_y, half, half},
+                        width, height, {1.f, 1.f, 1.f, 1.f});
+            draw_sprite(ctx, dm_center_frame_, {cx, frame_y, half, half},
+                        width, height, {1.f, 1.f, 1.f, 1.f}, 0.f, true);
         }
-    };
-    draw_team_portraits(data.ally_portraits, -1.0f);
-    draw_team_portraits(data.enemy_portraits, 1.0f);
+        if (!data.hide_round_timer) {
+            draw_sprite(ctx, timer_center_, {cx - 62.f * scale, timer_y, 124.f * scale, timer_h},
+                        width, height, {0.55f, 0.57f, 0.58f, 0.55f});
+            if (dm_timer_bracket_.view) {
+                const std::array<float, 4> tint{1.f, 1.f, 1.f, .35f};
+                draw_sprite(ctx, dm_timer_bracket_, {cx - 62.f * scale, timer_y, 32.f * scale, timer_h},
+                            width, height, tint);
+                draw_sprite(ctx, dm_timer_bracket_, {cx + 30.f * scale, timer_y, 32.f * scale, timer_h},
+                            width, height, tint, 0.f, true);
+            }
+        }
+        const float card_w = layout.card_width();
+        const float card_h = layout.card_height();
+        const float bar_h = 10.f * layout.unit;
+        const float body_h = card_h - bar_h;
+        const auto& progress = dm_score_progress_.view ? dm_score_progress_ : bottom_separator_;
+        for (std::size_t i = 0; i < data.deathmatch_cards.size(); ++i) {
+            const auto& card = data.deathmatch_cards[i];
+            const float card_x = layout.card_x(i);
+            const auto card_y = layout.y;
+            const std::array<float, 4> team_color = card.self
+                ? std::array<float, 4>{102.f / 255.f, 194.f / 255.f, 169.f / 255.f, 1.f}
+                : std::array<float, 4>{240.f / 255.f, 92.f / 255.f, 86.f / 255.f, 1.f};
+            const std::array<float, 4> tint{team_color[0], team_color[1], team_color[2], card.self ? .42f : .32f};
+            if (dm_card_background_.view) {
+                draw_sprite(ctx, dm_card_background_, {card_x, card_y, card_w, card_h},
+                            width, height, {0.f, 0.f, 0.f, .3f});
+            } else {
+                draw_sprite(ctx, bottom_separator_, {card_x, card_y, card_w, card_h},
+                            width, height, {0.07f, 0.09f, 0.12f, 0.78f});
+            }
+            if (dm_card_gradient_.view) {
+                draw_sprite(ctx, dm_card_gradient_, {card_x, card_y, card_w, body_h},
+                            width, height, team_color, 0.f, true);
+            } else {
+                draw_sprite(ctx, bottom_separator_, {card_x, card_y, card_w, body_h},
+                            width, height, tint);
+            }
+            if (const auto* portrait = scoreboard_portrait(card.agent_id, card.color);
+                portrait && portrait->view) {
+                draw_sprite(ctx, *portrait, {card_x, card_y, body_h, body_h},
+                            width, height, {1.f, 1.f, 1.f, 1.f});
+            }
+            draw_sprite(ctx, progress, {card_x, card_y + body_h, card_w, bar_h},
+                        width, height, {0.04f, 0.05f, 0.07f, 0.85f});
+            const float pct = std::clamp(
+                static_cast<float>(card.kills) / static_cast<float>(std::max(1, data.deathmatch_goal)),
+                0.f, 1.f);
+            if (pct > 0.f) {
+                draw_sprite(ctx, progress, {card_x, card_y + body_h, card_w * pct, bar_h},
+                            width, height, team_color);
+            }
+            draw_sprite(ctx, bottom_separator_, {card_x, card_y + card_h - 3.f * layout.unit,
+                                                 card_w, 3.f * layout.unit},
+                        width, height, team_color);
+        }
+    } else if (data.show_round_status) {
+        // Top-center timer plate, team score boxes, team portrait bars, ornaments, and wing lines.
+        const float top_y0 = 15.0f * scale;
+        const float top_line_y = top_y0 + 2.2f * scale;
+        const float wing_len = 445.0f * scale;
+        draw_sprite(ctx, top_ornament_, {cx - 128.0f * scale, top_y0, 128.0f * scale, 128.0f * scale},
+                    width, height, {0.92f, 0.94f, 0.96f, 0.34f}, 0.f, false);
+        draw_sprite(ctx, top_ornament_, {cx, top_y0, 128.0f * scale, 128.0f * scale},
+                    width, height, {0.92f, 0.94f, 0.96f, 0.34f}, 0.f, true);
+        draw_sprite(ctx, bottom_separator_,
+                    {cx - 128.0f * scale - wing_len, top_line_y, wing_len, 1.1f * scale},
+                    width, height, {0.96f, 0.97f, 0.98f, 0.50f});
+        draw_sprite(ctx, bottom_separator_,
+                    {cx + 128.0f * scale, top_line_y, wing_len, 1.1f * scale},
+                    width, height, {0.96f, 0.97f, 0.98f, 0.50f});
+        draw_sprite(ctx, bottom_separator_,
+                    {cx - 573.0f * scale, top_line_y, 6.0f * scale, 2.2f * scale},
+                    width, height, {0.96f, 0.97f, 0.98f, 0.72f});
+        draw_sprite(ctx, bottom_separator_,
+                    {cx + 567.0f * scale, top_line_y, 6.0f * scale, 2.2f * scale},
+                    width, height, {0.96f, 0.97f, 0.98f, 0.72f});
+
+        const float timer_y = 20.0f * scale;
+        const float timer_h = 44.5f * scale;
+        const float bar_h = 38.0f * scale;
+        const float bar_y = timer_y + (timer_h - bar_h) * 0.5f;
+        if (!data.hide_round_timer) draw_sprite(ctx, timer_center_, {cx - 62.0f * scale, timer_y, 124.0f * scale, timer_h},
+                    width, height, {0.55f, 0.57f, 0.58f, 0.55f});
+
+        static constexpr std::array<float, 4> score_tint{0.55f, 0.58f, 0.60f, 0.35f};
+        // Preserve the opacity of the old bar interior (separator alpha 128/255).
+        static constexpr float bar_opacity = 0.38f * (128.f / 255.f);
+        static constexpr std::array<float, 4> ally_tint{0.337f, 0.910f, 0.722f, bar_opacity};
+        static constexpr std::array<float, 4> enemy_tint{1.0f, 0.275f, 0.333f, bar_opacity};
+        if (data.show_scores) {
+            draw_sprite(ctx, score_backing_, {cx - 189.0f * scale, bar_y, 88.0f * scale, bar_h},
+                        width, height, score_tint, 0.f, false);
+            draw_sprite(ctx, score_backing_, {cx + 101.0f * scale, bar_y, 88.0f * scale, bar_h},
+                        width, height, score_tint, 0.f, true);
+        }
+
+        const float bar_inner_x = 205.0f * scale;
+        const float bar_center_w = 336.0f * scale;
+        const float endcap_w = 32.0f * scale;
+        // Left (ally) team bar.
+        draw_sprite(ctx, top_endpoint_, {cx - bar_inner_x, bar_y, endcap_w, bar_h},
+                    width, height, ally_tint, 0.f, true);
+        draw_sprite(ctx, top_endpoint_, {cx - bar_inner_x - bar_center_w, bar_y, bar_center_w, bar_h},
+                    width, height, ally_tint, 0.f, false, true);
+        draw_sprite(ctx, top_endpoint_, {cx - bar_inner_x - bar_center_w - endcap_w, bar_y, endcap_w, bar_h},
+                    width, height, ally_tint, 0.f, false);
+        // Right (enemy) team bar.
+        draw_sprite(ctx, top_endpoint_, {cx + bar_inner_x - endcap_w, bar_y, endcap_w, bar_h},
+                    width, height, enemy_tint, 0.f, false);
+        draw_sprite(ctx, top_endpoint_, {cx + bar_inner_x, bar_y, bar_center_w, bar_h},
+                    width, height, enemy_tint, 0.f, false, true);
+        draw_sprite(ctx, top_endpoint_, {cx + bar_inner_x + bar_center_w, bar_y, endcap_w, bar_h},
+                    width, height, enemy_tint, 0.f, true);
+
+        // TeamParticipantsWidget_v2: a 20 x 20 team objective symbol sits on each outer endcap, vertically
+        // centered, right aligned on the left (Defenders) and left aligned on the right (Attackers).
+        // The widget has them hidden until the game assigns sides; Duels have no sides, so the default
+        // textures are shown (provisional: the white tint and the side per bar are not in the export).
+        {
+            const float symbol = 20.0f * scale;
+            const float symbol_y = bar_y + (bar_h - symbol) * 0.5f;
+            const std::array<float, 4> symbol_tint{1.0f, 1.0f, 1.0f, 0.9f};
+            const float left_cap_x = cx - bar_inner_x - bar_center_w - endcap_w;
+            draw_sprite(ctx, symbol_defenders_, {left_cap_x + endcap_w - symbol, symbol_y, symbol, symbol},
+                        width, height, symbol_tint);
+            draw_sprite(ctx, symbol_attackers_, {cx + bar_inner_x + bar_center_w, symbol_y, symbol, symbol},
+                        width, height, symbol_tint);
+        }
+
+        const auto portrait_sprite = [&](const HudPortrait& p) -> const Sprite* {
+            if (!p.agent_id.empty()) {
+                return scoreboard_portrait(p.agent_id, p.color);
+            }
+            const auto idx = static_cast<std::size_t>(p.kind);
+            if (!idx || idx > portraits_.size()) return nullptr;
+            if (p.kind == HudPortraitKind::kayo && p.color >= 0 &&
+                static_cast<std::size_t>(p.color) < kayo_colors_.size() && kayo_colors_[p.color].view)
+                return &kayo_colors_[p.color];
+            return &portraits_[idx - 1];
+        };
+        const auto draw_team_portraits = [&](const std::vector<HudPortrait>& list, float dir) {
+            const float slot_pitch = (336.0f / 5.0f) * scale;
+            const float portrait_size = 34.0f * scale;
+            const float status_w = 34.0f * scale;
+            const float status_h = 3.5f * scale;
+            const std::size_t count = std::min<std::size_t>(list.size(), 5);
+            for (std::size_t i = 0; i < count; ++i) {
+                const auto& p = list[i];
+                const float slot_cx = cx + dir * (bar_inner_x + (static_cast<float>(i) + 0.5f) * slot_pitch);
+                if (const auto* portrait = portrait_sprite(p); portrait && portrait->view) {
+                    const std::array<float, 4> ptint = p.alive
+                        ? std::array<float, 4>{1.0f, 1.0f, 1.0f, 1.0f}
+                        : std::array<float, 4>{0.42f, 0.44f, 0.48f, 0.55f};
+                    draw_sprite(ctx, *portrait,
+                                {slot_cx - portrait_size * 0.5f, bar_y + 1.0f * scale, portrait_size, portrait_size},
+                            width, height, ptint, 0.f, dir > 0.f);
+                }
+                const std::array<float, 4> stint = p.alive
+                    ? std::array<float, 4>{0.96f, 0.98f, 1.0f, 0.95f}
+                    : std::array<float, 4>{0.18f, 0.20f, 0.24f, 0.55f};
+                draw_sprite(ctx, healthbar_,
+                            {slot_cx - status_w * 0.5f, bar_y + bar_h - 2.5f * scale, status_w, status_h},
+                            width, height, stint);
+            }
+        };
+        draw_team_portraits(data.ally_portraits, -1.0f);
+        draw_team_portraits(data.enemy_portraits, 1.0f);
+    }
 
     if (!data.dead) {
-        int agent_idx = -1;
-        if (data.agent == av::sim::AgentId::jett) agent_idx = 0;
-        else if (data.agent == av::sim::AgentId::reyna) agent_idx = 3;
-        else if (data.agent == av::sim::AgentId::neon) agent_idx = 1;
-        else if (data.agent == av::sim::AgentId::chamber) agent_idx = 2;
-        else if (data.agent == av::sim::AgentId::iso) agent_idx = 4;
-        else if (data.agent == av::sim::AgentId::raze) agent_idx = 5;
+        const std::string icon_agent = !data.ability_icon_agent.empty()
+            ? data.ability_icon_agent
+            : data.agent != av::sim::AgentId::none ? std::string(av::sim::agent_name(data.agent)) : data.self_agent;
+        const auto icons = ability_icons_.find(icon_agent);
 
         for (int i = 0; i < 4; ++i) {
             const auto& slot = data.abilities[i];
@@ -1258,19 +1616,19 @@ void IngameHud::draw(ID3D11DeviceContext* ctx, ID3D11RenderTargetView* target,
                     : abilities.pitch - abilities.slot;
                 draw_sprite(ctx, bottom_separator_,
                             {slot_cx + abilities.slot * .5f - (legacy_ability_layout ? scale : 0.f),
-                             abilities.charge_top, separator_width, scale},
-                            width, height, {0.90f, 0.93f, 0.95f, 0.64f});
+                             abilities.divider_y, separator_width, scale},
+                            width, height, ability_white);
             }
 
-            if (agent_idx >= 0) {
+            if (icons != ability_icons_.end() && icons->second[i].view) {
                 const float icon_sz = abilities.icon_size;
                 std::array<float, 4> tint{0.62f, 0.66f, 0.70f, 0.38f};
-                if (slot.active || slot.primed) {
-                    tint = {0.34f, 0.94f, 0.72f, 1.0f};
-                } else if (slot.available && slot.charges > 0) {
-                    tint = {0.96f, 0.97f, 0.98f, 0.96f};
+                if (data.abilities_enabled && (slot.active || slot.primed)) {
+                    tint = ability_mint;
+                } else if (data.abilities_enabled && slot.available && slot.charges > 0) {
+                    tint = ability_white;
                 }
-                draw_sprite(ctx, ability_icons_[agent_idx][i],
+                draw_sprite(ctx, icons->second[i],
                             {slot_cx - icon_sz * 0.5f, abilities.icon_cy - icon_sz * 0.5f, icon_sz, icon_sz},
                             width, height, tint);
             }
@@ -1288,12 +1646,7 @@ void IngameHud::draw(ID3D11DeviceContext* ctx, ID3D11RenderTargetView* target,
             const int segs = std::clamp(i == 3 ? 1 : slot.max_charges, 1, 4);
             for (int s = 0; s < segs; ++s) {
                 const bool filled = slot.available && (i == 3 ? slot.charges > 0 : s < slot.charges);
-                std::array<float, 4> scol{0.62f, 0.66f, 0.70f, 0.30f};
-                if (slot.active || slot.primed) {
-                    scol = {0.34f, 0.94f, 0.72f, 0.96f};
-                } else if (filled) {
-                    scol = {0.94f, 0.96f, 0.98f, 0.92f};
-                }
+                const auto& scol = (slot.active || slot.primed || filled) ? ability_mint : ability_blank;
                 draw_sprite(ctx, charge_segs_[segs - 1][s],
                             {slot_cx - abilities.charge_width * .5f, abilities.charge_top,
                              abilities.charge_width, abilities.charge_height},
@@ -1301,24 +1654,27 @@ void IngameHud::draw(ID3D11DeviceContext* ctx, ID3D11RenderTargetView* target,
             }
         }
 
-        if (!data.is_melee) {
+        if (!data.hide_ammo && !data.is_melee) {
             draw_sprite(ctx, ammo_icon_,
-                        {cx + 366.f * scale, readout_y - 12.f * scale,
+                        {cx + 367.7f * scale, bottom - 66.f * scale,
                          24.f * scale, 24.f * scale},
-                        width, height, {0.92f, 0.94f, 0.97f, 0.92f});
+                        width, height,
+                        std::array<float, 4>{0.92f, 0.94f, 0.97f, 0.92f});
         }
         if (data.health || data.armor) {
             // ArmorHUDElement_CharacterHUD_Standard: the icon sits in a 38 x 38 SizeBox.
             const float shield_sz = 38.f * scale;
             const std::array<float, 4> shield_rect{
-                cx - 400.f * scale - shield_sz * .5f,
-                readout_y - shield_sz * .5f,
+                cx - 404.f * scale - shield_sz * .5f,
+                bottom - 53.f * scale - shield_sz * .5f,
                 shield_sz,
                 shield_sz};
             const int armor_val = data.armor.value_or(0);
             const auto type = data.armor ? data.armor_type : IngameHudData::ArmorType::none;
             const bool has_shield_sprites = armor_shield_outline_.view && armor_shield_fill_.view;
-            if (has_shield_sprites) {
+            constexpr bool drains = false;
+            if (has_shield_sprites && drains) {
+            } else if (has_shield_sprites) {
                 std::array<float, 4> fill_col{0.925f, 0.914f, 0.886f, 0.0f};
                 std::array<float, 4> stroke_col{0.925f, 0.914f, 0.886f, 0.25f};
                 // MI_UI_Temp_FillableArmor keeps its green fill and outline while any armor
@@ -1361,7 +1717,7 @@ void IngameHud::draw(ID3D11DeviceContext* ctx, ID3D11RenderTargetView* target,
                             {wcol.ornament_left, content_top, wcol.ornament_w, row.content_h},
                             width, height, {1.f, 1.f, 1.f, row_alpha});
             }
-            if (const auto* icon = find_weapon_icon(slot.weapon_id)) {
+            if (const auto* icon = wheel_icons_[i]) {
                 const float iw = static_cast<float>(icon->width);
                 const float ih = static_cast<float>(icon->height);
                 const float k = wheel_icon_scale(iw, ih) * scale;
@@ -1375,14 +1731,10 @@ void IngameHud::draw(ID3D11DeviceContext* ctx, ID3D11RenderTargetView* target,
         }
     }
 
+    flush_sprites(ctx);
+
     // 2. ImGui DrawList pass: crisp chamfered frames, pips, markers, and Bahnschrift readouts.
-    auto* previous = ImGui::GetCurrentContext();
-    ImGui::SetCurrentContext(imgui_);
-    auto& io = ImGui::GetIO();
-    io.DisplaySize = ImVec2(static_cast<float>(width), static_cast<float>(height));
-    io.DeltaTime = 1.f / 60.f;
-    ImGui_ImplDX11_NewFrame();
-    ImGui::NewFrame();
+    auto* previous = begin_imgui();
 
     auto* dl = ImGui::GetForegroundDrawList();
     if (!data.dead) {
@@ -1395,15 +1747,117 @@ void IngameHud::draw(ID3D11DeviceContext* ctx, ID3D11RenderTargetView* target,
     draw_shot_error(*dl, f_small, data, static_cast<float>(width), scale);
     draw_movement_hud(*dl, f_small, data, static_cast<float>(width), static_cast<float>(height), scale);
     draw_angle_aids(*dl, data, {width * .5f, height * .5f}, scale);
-    draw_special(*dl, f_big, f_small, data, {width * .5f, height * .5f}, scale);
-    draw_killfeed(dl, f_small, data, width, height, scale);
-    draw_chat(*dl, f_small, data, static_cast<float>(height), scale);
-    if (!data.rope_action.empty()) {
-        const ImVec2 prompt_at{static_cast<float>(width) * .5f, static_cast<float>(height) * .58f};
-        const std::string text = data.rope_key.empty() ? data.rope_action
-            : "[" + data.rope_key + "]  " + data.rope_action;
-        draw_centered_text(dl, f_small, 15.f * scale, prompt_at,
-                           hud_color(theme::text), text.c_str());
+    const auto to_pixel = [width, height](const std::array<float, 2>& ndc) {
+        return ImVec2{(ndc[0] + 1) * width * .5f, (1 - ndc[1]) * height * .5f};
+    };
+    for (std::size_t i = 1; i < data.practice_path.size(); ++i) {
+        const auto& from = data.practice_path[i - 1];
+        const auto& to = data.practice_path[i];
+        if (from && to) dl->AddLine(to_pixel(*from), to_pixel(*to), hud_color(theme::amber), 2 * scale);
+    }
+    draw_hold_dot(*dl, data, {width * .5f, height * .5f});
+    draw_killfeed(dl, roster_medium_ ? roster_medium_ : f_small, data, width, height, scale);
+    if (data.round_reaction_ms) {
+        const auto label = std::format("{} ms", *data.round_reaction_ms);
+        const ImVec2 at{width * .5f, 103.f * scale};
+        const float half_w = f_med->CalcTextSizeA(18.f * scale, FLT_MAX, 0.f, label.c_str()).x * .5f
+            + 14.f * scale;
+        dl->AddRectFilled({at.x - half_w, at.y - 15.f * scale},
+                          {at.x + half_w, at.y + 15.f * scale},
+                          hud_color(theme::panel), 4.f * scale);
+        draw_centered_text(dl, f_med, 18.f * scale, at, hud_color(theme::text), label.c_str());
+    }
+    const float chat_min_top = data.spectator
+        ? 8.f * scale + spectator_card_height(scale) + spectator_chat_gap(scale) : 8.f * scale;
+    auto& history_font = chat_history_font_ ? *chat_history_font_ : *f_small;
+    const float chat_top = draw_chat(*dl, *f_small, history_font, chat_emoji_glyphs_, data,
+        static_cast<float>(width), static_cast<float>(height), scale, chat_min_top, chat_render_);
+    if (data.practice_keys && !data.chat_open && !data.dead) {
+        const auto& keys = *data.practice_keys;
+        const float font_size = 16.f * scale;
+        float y = chat_top - 25.f * scale;
+        const auto hint = [&](std::string_view action, std::string_view key) {
+            if (key.empty()) return;
+            const auto label = std::format("{}  [{}]", action, key);
+            const float x = 18.f * scale;
+            dl->AddText(f_small, font_size, {x + scale, y + scale}, IM_COL32(0, 0, 0, 230), label.c_str());
+            dl->AddText(f_small, font_size, {x, y}, hud_color(theme::text), label.c_str());
+            y -= 22.f * scale;
+        };
+        if (keys.can_hide) hint("Hide key hints", "F10");
+        if (keys.can_show_landing) hint(keys.showing_landing ? "Hide Incendiary landing" : "Show Incendiary landing", "F7");
+        hint("Save position", keys.save);
+        hint("Find Incendiary lineup", keys.find);
+    }
+    if (data.spectator) {
+        const auto& target = *data.spectator;
+        const auto box = spectator_card_layout(static_cast<float>(height), scale, chat_top);
+        const auto image = [](const Sprite& sprite) {
+            return static_cast<ImTextureID>(reinterpret_cast<std::uintptr_t>(sprite.view.Get()));
+        };
+        const auto* portrait = target.agent_id == "vulcan" && target.color < 0
+            ? nullptr : scoreboard_portrait(target.agent_id, target.color);
+        if (portrait) {
+            const ImVec2 min{box.left, box.top};
+            const ImVec2 max{box.left + box.portrait, box.top + box.portrait};
+            dl->AddRectFilled(min, max, hud_color(theme::muted, 72));
+            dl->AddImage(image(*portrait), min, max);
+            dl->AddRect(min, max, hud_color(theme::border, 155));
+        }
+        const float x = portrait ? box.label_x : box.left;
+        const float y = box.top + 20.f * scale;
+        const float right = std::min(static_cast<float>(width) - box.left, x + 260.f * scale);
+        const auto draw = [&](ImFont* font, float size, ImVec2 at, ImU32 tint, std::string_view value) {
+            if (value.empty()) return;
+            const auto* end = value.data() + value.size();
+            dl->AddText(font, size, {at.x + scale, at.y + scale}, IM_COL32(0, 0, 0, 200), value.data(), end);
+            dl->AddText(font, size, at, tint, value.data(), end);
+        };
+        constexpr auto white = IM_COL32(255, 255, 255, 255);
+        constexpr auto muted = IM_COL32(225, 233, 230, 255);
+        if (right > x) {
+            dl->PushClipRect({x, box.top}, {right, box.top + box.portrait}, true);
+            draw(f_med, 18.f * scale, {x, y}, white, target.player_name);
+            if (target.can_switch) {
+                const float g = scale, gy = y + 22.f * g;
+                draw(f_small, 13.f * g, {x, gy - 1.f * g}, muted, "<");
+                dl->AddRect({x + 11.f * g, gy}, {x + 20.f * g, gy + 13.f * g},
+                            muted, 4.f * g, 0, g);
+                dl->AddLine({x + 15.5f * g, gy + 2.f * g},
+                            {x + 15.5f * g, gy + 6.f * g}, IM_COL32(120, 239, 217, 255), 1.5f * g);
+                draw(f_small, 13.f * g, {x + 23.f * g, gy - 1.f * g}, muted, ">");
+                draw(f_small, 11.f * g, {x + 36.f * g, gy}, white, "SWITCH PLAYER");
+            }
+            dl->PopClipRect();
+        }
+    }
+    if (!data.use_action.empty()) {
+        namespace p = use_prompt;
+        auto* key_font = use_key_font_ ? use_key_font_ : f_med;
+        auto* action_font = roster_medium_ ? roster_medium_ : f_med;
+        const float key_px = p::key_font * scale, action_px = p::action_font * scale;
+        const auto key_dim = key_font->CalcTextSizeA(key_px, FLT_MAX, 0.f, data.use_key.c_str());
+        const auto action_dim = action_font->CalcTextSizeA(action_px, FLT_MAX, 0.f, data.use_action.c_str());
+        const auto at = use_prompt_layout(static_cast<float>(width), scale, key_dim.x, action_dim.x);
+        const float y = at.center_y, half = p::height * scale * .5f;
+        const float side = p::side_width * scale, side_half = p::side_height * scale * .5f;
+        const auto ink = rgba_u32(p::ink[0], p::ink[1], p::ink[2], 1);
+        const auto bar = rgba_u32(p::ink[0], p::ink[1], p::ink[2], p::side_alpha);
+        dl->AddRectFilled({at.left, y - half}, {at.right, y + half},
+                          rgba_u32(p::panel[0], p::panel[1], p::panel[2], p::panel_alpha));
+        dl->AddRectFilled({at.left, y - side_half}, {at.left + side, y + side_half}, bar);
+        dl->AddRectFilled({at.right - side, y - side_half}, {at.right, y + side_half}, bar);
+        if (!data.use_key.empty()) {
+            const float key_half = p::key_size * scale * .5f, shift = p::key_shift * scale;
+            const ImVec2 low{at.key_left, y - key_half}, high{at.key_right, y + key_half};
+            dl->AddRectFilled(low, high, rgba_u32(1, 1, 1, p::key_fill_alpha));
+            // AddRect centers its stroke, the source border lies inside the key.
+            dl->AddRect({low.x + scale * .5f, low.y + scale * .5f}, {high.x - scale * .5f, high.y - scale * .5f},
+                        rgba_u32(1, 1, 1, 1), 0.f, 0, scale);
+            dl->AddText(key_font, key_px, {(low.x + high.x - key_dim.x) * .5f + shift, y - key_dim.y * .5f + shift},
+                        ink, data.use_key.c_str());
+        }
+        dl->AddText(action_font, action_px, {at.text_left, y - action_dim.y * .5f}, ink, data.use_action.c_str());
     }
 
     // Minimap markers: agent portraits for the local player and visible enemies.
@@ -1450,10 +1904,10 @@ void IngameHud::draw(ID3D11DeviceContext* ctx, ID3D11RenderTargetView* target,
                                IM_COL32(77, 79, 75, 255), callout.site.data());
         }
         if (current_callout) {
-            const ImVec2 at(mm_cx, mm_cy - radius_px - 9.f * scale);
-            draw_centered_text(dl, f_med, 20.f * mm_scale, {at.x + scale, at.y + scale},
+            const ImVec2 at(mm_cx, (minimap_top() - 11.f) * scale);
+            draw_centered_text(dl, f_med, 16.f * scale, {at.x + scale, at.y + scale},
                                IM_COL32(12, 16, 22, 235), current_callout->name.c_str());
-            draw_centered_text(dl, f_med, 20.f * mm_scale, at,
+            draw_centered_text(dl, f_med, 16.f * scale, at,
                                IM_COL32(246, 250, 252, 250), current_callout->name.c_str());
         }
         // ShooterCharacterMinimapWidget: TX_Minimap_CharacterContainer (34x43, circle center at (17,26),
@@ -1574,6 +2028,13 @@ void IngameHud::draw(ID3D11DeviceContext* ctx, ID3D11RenderTargetView* target,
                 dl->AddCircle(pt, (4.f + 12.f * phase) * scale, col, 24, 1.6f * scale);
             }
         }
+        if (data.practice_landing_xz) {
+            const auto [x, z] = *data.practice_landing_xz;
+            const auto point = project(x, z);
+            const ImVec2 at(mm_cx + point.x, mm_cy + point.y);
+            dl->AddCircleFilled(at, 5.5f * mm_scale, IM_COL32(10, 12, 16, 200));
+            dl->AddCircle(at, 4.f * mm_scale, hud_color(theme::amber), 0, 1.6f * scale);
+        }
         for (const auto& m : data.markers) {
             const auto point = project(m.x, m.z);
             const bool clamped = point.clamped;
@@ -1593,7 +2054,9 @@ void IngameHud::draw(ID3D11DeviceContext* ctx, ID3D11RenderTargetView* target,
                 dl->AddTriangleFilled(tip, left, right, col);
                 dl->AddTriangle(tip, left, right, IM_COL32(23, 36, 43, 255), 1.5f * scale);
             } else if (m.enemy) {
-                draw_portrait_marker(pt, 9.5f * mm_scale, data.enemy_agent, data.enemy_color,
+                const auto& agent = m.agent_id.empty() ? data.enemy_agent : m.agent_id;
+                const auto color = m.agent_id.empty() ? data.enemy_color : m.agent_color;
+                draw_portrait_marker(pt, 9.5f * mm_scale, agent, color,
                                      highlight_u32(245), IM_COL32(15, 25, 35, 230), 245);
             } else {
                 dl->AddCircleFilled(pt, r_dot + 1.2f * scale, IM_COL32(10, 12, 16, 200), 16);
@@ -1609,50 +2072,78 @@ void IngameHud::draw(ID3D11DeviceContext* ctx, ID3D11RenderTargetView* target,
 
     // Top-center timer and score readouts, 22/28 pt in the UMG reference.
     const float top_center_y = 42.25f * scale;
-    const int total_sec = std::max(0, static_cast<int>(std::floor(data.timer_seconds)));
-    const auto timer_str = std::format("{}:{:02d}", total_sec / 60, total_sec % 60);
-    draw_centered_text(dl, f_med, 28.f * scale, {cx, top_center_y}, IM_COL32(250, 251, 252, 250),
-                       timer_str.c_str());
+    if (!data.hide_round_timer) {
+        const int total_sec = std::max(0, static_cast<int>(std::floor(data.timer_seconds)));
+        draw_cached_text(dl, f_med, 28.f * scale, {cx, top_center_y}, IM_COL32(250, 251, 252, 250),
+                         false, timer_label_, total_sec,
+                         [](int sec) { return std::format("{}:{:02d}", sec / 60, sec % 60); }, work_stats_);
+    }
 
-    if (data.waves) {
-        const auto text = wave_hud_text(*data.waves);
-        const bool done = data.waves->phase == av::sim::DrillWaves::Phase::done;
-        const bool gap = data.waves->phase == av::sim::DrillWaves::Phase::gap;
-        const float top = 100.f * scale, half = 70.f * scale;
-        dl->AddRectFilled({cx - half, top}, {cx + half, top + 65.f * scale}, IM_COL32(9, 11, 15, 209));
-        dl->AddRectFilled({cx - half, top}, {cx + half, top + 3.f * scale},
-            done ? IM_COL32(93, 252, 176, 255) : gap ? IM_COL32(255, 255, 255, 128) : IM_COL32(255, 70, 85, 255));
-        draw_centered_text(dl, f_small, 12.f * scale, {cx, top + 17.f * scale},
-                           gap ? IM_COL32(255, 255, 255, 255) : IM_COL32(152, 161, 169, 255), text.label.c_str());
-        draw_centered_text(dl, f_med, 26.f * scale, {cx, top + 43.f * scale},
-                           done ? IM_COL32(93, 252, 176, 255) : IM_COL32(255, 255, 255, gap ? 179 : 255), text.value.c_str());
-        if (!text.sub.empty()) draw_centered_text(dl, f_small, 11.f * scale,
-            {cx, top + 76.f * scale}, IM_COL32(214, 217, 223, 255), text.sub.c_str());
+    draw_title(*dl);
+
+    if (data.deathmatch_mode) {
+        const auto layout = deathmatch_top_bar_layout(width, height, data.deathmatch_cards.size());
+        const float unit = layout.unit;
+        const float body_h = layout.card_height() - 10.f * unit;
+        for (std::size_t i = 0; i < data.deathmatch_cards.size(); ++i) {
+            const auto& card = data.deathmatch_cards[i];
+            const float card_x = layout.card_x(i);
+            const float card_y = layout.y;
+            const auto score_text = std::to_string(card.kills);
+            draw_centered_text(dl, f_med, 30.f * unit,
+                               {card_x + (97.f + 48.22299f * .5f) * unit, card_y + body_h * .5f},
+                               IM_COL32(246, 248, 250, 245), score_text.c_str());
+            if (card.place >= 1 && card.place <= 3) {
+                const ImVec2 center{card_x + layout.card_width() + 4.f * unit, card_y - 8.f * unit};
+                const float radius = 10.f * std::sqrt(2.f) * unit;
+                dl->AddQuadFilled({center.x, center.y - radius}, {center.x + radius, center.y},
+                                  {center.x, center.y + radius}, {center.x - radius, center.y},
+                                  IM_COL32(245, 209, 87, 191));
+                for (const float x : {-9.f, 9.f}) {
+                    for (const float y : {-9.f, 9.f}) {
+                        const ImVec2 dot{center.x + x * unit, center.y + y * unit};
+                        dl->AddRectFilled({dot.x - unit, dot.y - unit}, {dot.x + unit, dot.y + unit},
+                                          IM_COL32(245, 209, 87, 255));
+                    }
+                }
+                const auto place_text = std::to_string(card.place);
+                draw_centered_text(dl, title_font_ ? title_font_ : f_med, 14.f * unit,
+                                   {center.x, center.y - unit}, IM_COL32(246, 248, 250, 245),
+                                   place_text.c_str());
+            }
+        }
     }
 
     if (data.show_scores) {
-        const auto left_str = std::format("{}", data.left_score);
-        draw_centered_text(dl, f_med, 22.f * scale, {cx - 145.0f * scale, top_center_y},
-                           IM_COL32(246, 248, 250, 245), left_str.c_str());
-        const auto right_str = std::format("{}", data.right_score);
-        draw_centered_text(dl, f_med, 22.f * scale, {cx + 145.0f * scale, top_center_y},
-                           IM_COL32(246, 248, 250, 245), right_str.c_str());
+        draw_cached_text(dl, f_med, 22.f * scale, {cx - 145.0f * scale, top_center_y},
+                         IM_COL32(246, 248, 250, 245), false, left_score_label_, data.left_score,
+                         integer_label, work_stats_);
+        draw_cached_text(dl, f_med, 22.f * scale, {cx + 145.0f * scale, top_center_y},
+                         IM_COL32(246, 248, 250, 245), false, right_score_label_, data.right_score,
+                         integer_label, work_stats_);
     }
 
     if (!data.dead) {
-        // Bottom readouts: health right edge, armor shield left, ammo right edge.
+        // Bottom readouts. UMG points are 4/3 px at 1080p; DIN Next's ascent - descent is one em,
+        // so that is also the ImGui size. y values put the baselines where Widget_BottomHUD does.
+        constexpr float pt = 4.f / 3.f;
+        auto* f_vitals = vitals_big_ ? vitals_big_ : f_big;
+        auto* f_armor = vitals_small_ ? vitals_small_ : f_small;
+        auto* f_reserve = vitals_reserve_ ? vitals_reserve_ : f_small;
+        const float vitals_y = bottom - 50.5f * scale;
         if (data.health) {
-            const auto hp_str = std::format("{}", std::max(0, *data.health));
-            draw_right_text(dl, f_big, 36.f * scale, {cx - 320.f * scale, readout_y},
-                            *data.health <= 25 ? IM_COL32(255, 86, 98, 255) : IM_COL32(246, 248, 250, 250),
-                            hp_str.c_str());
+            const ImU32 hp_col = *data.health <= 25 ? IM_COL32(255, 86, 98, 255)
+                                                    : IM_COL32(246, 248, 250, 250);
+            draw_cached_text(dl, f_vitals, 36.f * pt * scale, {cx - 344.f * scale, vitals_y}, hp_col,
+                             false, health_label_, std::max(0, *data.health), integer_label, work_stats_);
         }
         // Reyna overheal: health above 100, drawn as a magenta bonus beside the HP value
-        // (reyna-hud.mjs .rh-hp b uses #ecc4ff on the same readout).
+        // (reyna-hud.mjs .rh-hp b uses #ecc4ff on the same readout). The widget puts it past the shield.
         if (data.overheal > 0.5f) {
-            const auto oh_str = std::format("+{}", static_cast<int>(std::lround(data.overheal)));
-            draw_right_text(dl, f_med, 22.f * scale, {cx - 372.f * scale, readout_y},
-                            IM_COL32(236, 196, 255, 245), oh_str.c_str());
+            draw_cached_text(dl, f_armor, 14.f * pt * scale, {cx - 440.f * scale, vitals_y},
+                             IM_COL32(236, 196, 255, 245), true, overheal_label_,
+                             static_cast<int>(std::lround(data.overheal)),
+                             [](int value) { return std::format("+{}", value); }, work_stats_);
         }
         // Soul orb count and the soonest expiry, above the ability bar.
         if (data.soul_orbs > 0) {
@@ -1660,7 +2151,7 @@ void IngameHud::draw(ID3D11DeviceContext* ctx, ID3D11RenderTargetView* target,
                                           data.soul_orbs == 1 ? "" : "S",
                                           data.soul_soonest_seconds);
             draw_centered_text(dl, f_small, 12.f * scale,
-                               {cx, abilities.charge_top - 26.f * scale},
+                               {cx, abilities.icon_cy - (legacy_ability_layout ? 1.f : 2.f) * scale},
                                IM_COL32(236, 196, 255, 245), orbs.c_str());
         }
         const float iso_top = abilities.icon_cy - abilities.icon_size * .5f;
@@ -1679,17 +2170,13 @@ void IngameHud::draw(ID3D11DeviceContext* ctx, ID3D11RenderTargetView* target,
         }
         if (data.health || data.armor) {
             const int armor_val = data.armor.value_or(0);
-            const auto ar_str = std::format("{}", armor_val);
             const ImU32 ar_col = data.armor && armor_val > 0
                 ? IM_COL32(236, 240, 244, 245)
                 : IM_COL32(236, 233, 226, 110);
-            // ArmorValue: DIN Next Medium 14, centered, padding left 0.4 and top -3 in an overlay
-            // (a centered slot shifts by half of that). DIN Next is not shipped, so Bahnschrift is
-            // drawn twice a third of a unit apart to get the Medium weight.
-            const ImVec2 ar_pos{cx - 400.f * scale + 0.2f * scale, readout_y - 1.5f * scale};
-            draw_centered_text(dl, f_small, 14.f * scale, ar_pos, ar_col, ar_str.c_str());
-            draw_centered_text(dl, f_small, 14.f * scale, {ar_pos.x + 0.35f * scale, ar_pos.y}, ar_col,
-                               ar_str.c_str());
+            // ArmorValue: DIN Next Medium 14, centered, padding left 0.4 and top -3 in an overlay.
+            draw_cached_text(dl, f_armor, 14.f * pt * scale,
+                             {cx - 404.f * scale + 0.2f * scale, bottom - 52.6f * scale}, ar_col, false,
+                             armor_label_, armor_val, integer_label, work_stats_);
         }
 
         // Ability key labels and ult points.
@@ -1705,36 +2192,41 @@ void IngameHud::draw(ID3D11DeviceContext* ctx, ID3D11RenderTargetView* target,
                 const float pr = 2.6f * scale;
                 for (int p = 0; p < count; ++p) {
                     const float px = pip_x0 + p * pip_step;
-                    const bool lit = slot.available && p < slot.charges;
-                    const ImU32 pcol = slot.active ? IM_COL32(86, 232, 184, 245)
-                                     : lit ? IM_COL32(236, 242, 246, 235)
-                                           : IM_COL32(120, 128, 138, 90);
+                    const ImU32 pcol = ultimate_pip_color(slot, p);
                     const ImVec2 d[4] = {{px, pip_y - pr}, {px + pr, pip_y}, {px, pip_y + pr}, {px - pr, pip_y}};
                     dl->AddConvexPolyFilled(d, 4, pcol);
                 }
             }
 
-            draw_centered_text(dl, f_small, 10.f * scale,
-                               {slot_cx, abilities.key_cy},
-                               slot.available ? IM_COL32(230, 236, 242, 230) : IM_COL32(160, 168, 178, 120),
-                               slot.key.c_str());
+            draw_cached_text(dl, f_small, 10.f * scale, {slot_cx, abilities.key_cy},
+                             slot.available ? IM_COL32(230, 236, 242, 230) : IM_COL32(160, 168, 178, 120),
+                             false, ability_key_labels_[i], slot.key,
+                             [](const std::string& key) { return key; }, work_stats_);
         }
 
         // Right ammo readout.
-        if (data.is_melee) {
+        if (data.hide_ammo) {
+            // A sandboxed HUD owns the ammo readout.
+        } else if (data.is_melee) {
             draw_centered_text(dl, f_med, 28.f * scale,
                                {cx + 374.f * scale, readout_y},
                                IM_COL32(220, 226, 232, 210), "--");
         } else {
-            const auto mag_str = std::format("{}", std::max(0, data.magazine));
-            draw_right_text(dl, f_big, 36.f * scale,
-                            {cx + 361.f * scale, readout_y},
-                            IM_COL32(246, 248, 250, 250),
-                            mag_str.c_str());
-            const auto res_str = std::format("{}", std::max(0, data.reserve));
-            draw_right_text(dl, f_small, 16.f * scale,
-                            {cx + 416.f * scale, readout_y},
-                            IM_COL32(220, 226, 234, 220), res_str.c_str());
+            const ImU32 mag_col = IM_COL32(246, 248, 250, 250);
+            const ImU32 reserve_col = IM_COL32(220, 226, 234, 220);
+            // Right aligned in a 70 unit box. Three digits spill both ways to clear the outline and icon.
+            const float mag_w = f_vitals->CalcTextSizeA(36.f * pt * scale, FLT_MAX, 0.f,
+                                                        std::to_string(std::max(0, data.magazine)).c_str()).x;
+            const float mag_right = cx + 367.7f * scale + .5f * std::max(0.f, mag_w - 70.f * scale);
+            draw_cached_text(dl, f_vitals, 36.f * pt * scale, {mag_right, vitals_y}, mag_col,
+                             true, magazine_label_, std::max(0, data.magazine), integer_label, work_stats_);
+            // ReserveAmmo is left aligned after the icon, so it draws without the centring helper.
+            const auto reserve = std::to_string(std::max(0, data.reserve));
+            const float reserve_px = 16.f * pt * scale;
+            const ImVec2 reserve_pos{cx + 392.7f * scale, bottom - 52.3f * scale - reserve_px * .5f};
+            dl->AddText(f_reserve, reserve_px, {reserve_pos.x + 1.f, reserve_pos.y + 1.f},
+                        IM_COL32(0, 0, 0, 175), reserve.c_str());
+            dl->AddText(f_reserve, reserve_px, reserve_pos, reserve_col, reserve.c_str());
         }
 
         // Right-edge weapon inventory column text, ornament fallback, keybind and diamond.
@@ -1748,9 +2240,11 @@ void IngameHud::draw(ID3D11DeviceContext* ctx, ID3D11RenderTargetView* target,
                 dl->AddLine({wcol.line_x, content_top}, {wcol.line_x, content_top + row.content_h},
                             IM_COL32(240, 244, 248, line_a), 1.5f * scale);
             }
-            const auto* icon = find_weapon_icon(slot.weapon_id);
-            const auto name_upper = upper_ascii(
-                slot.display_name.empty() ? slot.weapon_id : slot.display_name);
+            const auto* icon = wheel_icons_[i];
+            // Unequipped slots with a silhouette don't display their name.
+            const auto name_upper = !icon || slot.equipped
+                ? upper_ascii(slot.display_name.empty() ? slot.weapon_id : slot.display_name)
+                : std::string{};
             if (!icon) {
                 const int text_a = static_cast<int>(235.f * row_alpha);
                 draw_right_text(dl, f_med, wheel::name_px * scale,
@@ -1807,6 +2301,8 @@ void IngameHud::draw(ID3D11DeviceContext* ctx, ID3D11RenderTargetView* target,
         // Enemy DefaultTeamColor: F05B57 at 55%. Header: 1E2328 60% over 1px white 50% bottomline
         // with 4x1 full-white LeftOverlay/RightOverlay end-caps.
         const auto& board = data.scoreboard;
+        std::vector<ScoreboardHits::Name> names;
+        std::string_view rank_tooltip;
         constexpr float panel_w = 775.f;
         constexpr float header_h = 26.f, team_h = 24.f, row_h = 40.f, row_gap = 1.f, gap_h = 8.f;
         constexpr float info_h = 24.f, info_row_h = 24.f, footer_h = 24.f;
@@ -1861,7 +2357,7 @@ void IngameHud::draw(ID3D11DeviceContext* ctx, ID3D11RenderTargetView* target,
             dl->AddRectFilled({right - 4.f * unit, line_y}, {right, line_y + 1.f}, IM_COL32(255, 255, 255, 255));
         };
         // Column coordinates aligned to UI_ScoreboardBacker2 (775px) baked bands.
-        constexpr float name_x = 76.f, name_end = 238.f;
+        constexpr float name_x = 84.f, name_end = 238.f;
         constexpr float status_cx = 300.f;
         constexpr float kda_k = 384.f, kda_d = 420.f, kda_a = 456.f;
         constexpr float loadout_cx = 555.f, weapon_cx = 541.f, armor_cx = 615.f;
@@ -1921,6 +2417,24 @@ void IngameHud::draw(ID3D11DeviceContext* ctx, ID3D11RenderTargetView* target,
                     const int shade = row.alive ? 255 : 120;
                     dl->AddImage(image(*sprite), {left, y}, {left + rh, y + rh},
                                  {0.f, 0.f}, {1.f, 1.f}, IM_COL32(shade, shade, shade, 255));
+                    if (const auto* rank = player_rank_icon(row.rank)) {
+                        auto [badge, inserted] = scoreboard_rank_icons_.try_emplace(rank->texture);
+                        if (inserted)
+                            (void)load_sprite(std::format("ui/hud/player-ranks/TX_CompetitiveTier_Large_{}.png",
+                                                          rank->texture), badge->second);
+                        const auto& icon = badge->second;
+                        if (icon.view) {
+                            const auto box = player_rank_bounds(left + rh, cy, 34.f * unit, unit,
+                                                                icon.width, icon.height);
+                            dl->AddImage(image(icon), {box.x, box.y}, {box.x + box.width, box.y + box.height});
+                            if (board.pointer) {
+                                const float x = board.pointer->x - board.offset_x;
+                                const float y = board.pointer->y - board.offset_y;
+                                if (x >= box.x && x < box.x + box.width && y >= box.y && y < box.y + box.height)
+                                    rank_tooltip = rank->label;
+                            }
+                        }
+                    }
                 }
                 if (row.self)
                     dl->AddRect({left, y}, {right, y + rh}, rgba(self_gold, 1.f), 0.f, 0, 1.f);
@@ -1930,6 +2444,8 @@ void IngameHud::draw(ID3D11DeviceContext* ctx, ID3D11RenderTargetView* target,
                 const float alpha = row.alive ? 1.f : .8f;
                 const ImU32 row_text = rgba(ink, alpha);
                 const float name_size = 11.5f * pt * unit;
+                if (board.hits && !row.self && row.session)
+                    names.push_back({px(name_x), y, px(name_end), y + rh, row.session, row.name});
                 clipped_left(medium, name_size, px(name_x), cy, px(name_end), row_text, row.name);
                 if (!row.status.empty())
                     draw_centered_text(dl, regular, 9.5f * pt * unit, {px(status_cx), cy},
@@ -1942,7 +2458,8 @@ void IngameHud::draw(ID3D11DeviceContext* ctx, ID3D11RenderTargetView* target,
                                                std::pair{kda_d, cell(row.deaths)},
                                                std::pair{kda_a, cell(row.assists)}})
                     draw_centered_text(dl, medium, stat_size, {px(x), cy}, row_text, value.c_str());
-                draw_centered_text(dl, medium, stat_size, {px(stat_cx), cy}, row_text, row.stat.c_str());
+                if (!board.stat_label.empty())
+                    draw_centered_text(dl, medium, stat_size, {px(stat_cx), cy}, row_text, row.stat.c_str());
 
                 std::string weapon_id = row.loadout;
                 std::ranges::transform(weapon_id, weapon_id.begin(),
@@ -1981,6 +2498,12 @@ void IngameHud::draw(ID3D11DeviceContext* ctx, ID3D11RenderTargetView* target,
                 y += gap_h * unit;
         }
 
+        if (board.hits) {
+            std::scoped_lock lock(board.hits->mutex);
+            board.hits->names = std::move(names);
+            board.hits->offset_x = board.offset_x;
+            board.hits->offset_y = board.offset_y;
+        }
         if (!board.info.empty()) {
             const float ih = info_h * unit;
             dl->AddRectFilled({left, y}, {right, y + ih}, rgba(slate, .6f));
@@ -2005,10 +2528,20 @@ void IngameHud::draw(ID3D11DeviceContext* ctx, ID3D11RenderTargetView* target,
                                board.footer.c_str());
             y += fh;
         }
+        if (!rank_tooltip.empty()) {
+            const float size = 14.f * scale;
+            const float pad = 6.f * scale;
+            const char* start = rank_tooltip.data();
+            const char* end = start + rank_tooltip.size();
+            const float w = regular->CalcTextSizeA(size, FLT_MAX, 0.f, start, end).x + pad * 2.f;
+            const float h = size + pad * 2.f;
+            const float x = std::clamp(board.pointer->x - board.offset_x + pad, 0.f, std::max(0.f, width - w));
+            const float y = std::clamp(board.pointer->y - board.offset_y + pad, 0.f, std::max(0.f, height - h));
+            dl->AddRectFilled({x, y}, {x + w, y + h}, rgba(slate, 1.f));
+            dl->AddText(regular, size, {x + pad, y + pad}, text, start, end);
+        }
     }
-    ImGui::Render();
-    ImGui_ImplDX11_RenderDrawData(ImGui::GetDrawData());
-    ImGui::SetCurrentContext(previous);
+    finish_imgui(previous);
 }
 
 } // namespace aimval

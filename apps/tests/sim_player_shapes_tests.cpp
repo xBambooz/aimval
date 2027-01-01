@@ -1,10 +1,12 @@
 #include "av/sim/drill_body.hpp"
 
 #include <doctest/doctest.h>
+#include <glm/gtc/matrix_transform.hpp>
 
 #include <algorithm>
 #include <cmath>
 #include <filesystem>
+#include <fstream>
 #include <numbers>
 
 namespace {
@@ -33,6 +35,100 @@ Vec3 head_offset(const DrillBodies::Pose& pose)
 }
 
 }  // namespace
+
+TEST_CASE("DrillBodies keep their rig after a same-size rules edit replaces the cache")
+{
+    namespace fs = std::filesystem;
+    const auto path = fs::path(AV_TEST_SCRATCH) / "body-reload.json";
+    fs::create_directories(path.parent_path());
+    auto rules = nlohmann::json::parse(std::ifstream(
+        fs::path(AV_TEST_SOURCE_ROOT) / "data/rulesets/upstream-drills.json"));
+    const auto write = [&](double radius) {
+        rules.at("hitboxes").at("sphereRadius") = radius;
+        std::ofstream(path) << rules;
+    };
+    write(0.41);
+    const auto stamp = fs::last_write_time(path);
+    const auto size = fs::file_size(path);
+    DrillBodies::Shapes before, after;
+    const DrillBodies::Pose walk{.walkTime = 0.3, .moving = true};
+    REQUIRE(DrillBodies::load(path).place({}, walk, before).size() == before.size());
+    const auto repeat = DrillBodies::load(path);
+    const auto original = DrillBodies::load_round_rules(path);
+    auto expected = rules;
+    expected.erase("hitboxes");
+    CHECK(original == expected);
+    rules.at("combat").at("playerHealth") = 123;
+    write(0.42);
+    REQUIRE(fs::file_size(path) == size);
+    fs::last_write_time(path, stamp);
+    const auto updated = DrillBodies::load_round_rules(path);
+    CHECK(updated.at("combat").at("playerHealth") == 123);
+    const auto changed = DrillBodies::load(path);
+    CHECK(DrillBodies::load_round_rules(path) == updated);
+    CHECK(original == expected);
+    fs::remove(path);
+    CHECK_THROWS_AS(DrillBodies::load_round_rules(path), fs::filesystem_error);
+    CHECK_THROWS_AS(DrillBodies::load(path), fs::filesystem_error);
+    REQUIRE(repeat.place({}, walk, after).size() == before.size());
+    for (std::size_t i = 0; i < before.size(); ++i) {
+        CHECK(before[i].center == after[i].center);
+    }
+    const ActorBody sphere{.shape = BodyShape::sphere};
+    CHECK(repeat.place(sphere, {}, after).front().radius == 0.41);
+    CHECK(changed.place(sphere, {}, after).front().radius == 0.42);
+}
+
+TEST_CASE("Hitboxes follow new attachment chains and other bones remain queryable")
+{
+    namespace fs = std::filesystem;
+    const auto path = fs::path(AV_TEST_SCRATCH) / "finger-hitbox.json";
+    fs::create_directories(path.parent_path());
+    auto rules = nlohmann::json::parse(std::ifstream(
+        fs::path(AV_TEST_SOURCE_ROOT) / "data/rulesets/upstream-drills.json"));
+    auto& attachment = rules.at("hitboxes").at("attachments").at(0);
+    attachment.at("bone") = "L_Index3";
+    attachment.at("centerCm") = {0, 0, 0};
+    std::ofstream(path) << rules;
+    const auto changed = DrillBodies::load(path);
+    fs::remove(path);
+
+    DrillBodies::Shapes shapes;
+    for (double time : {0.0, 0.35}) {
+        const DrillBodies::Pose pose{.pitch = 0.2, .walkTime = time, .moving = true};
+        const auto finger = bodies().bone_center({}, pose, "L_Index3");
+        REQUIRE(finger.has_value());
+        CHECK(changed.place({}, pose, shapes).front().center == *finger);
+    }
+}
+
+TEST_CASE("Repeated stances preserve exact pitch and apply the current world transform")
+{
+    ActorBody body{.weapon = "vandal"};
+    DrillBodies::Shapes initial, repeated, fresh;
+    DrillBodies::Pose pose{.pitch = 0.2};
+    REQUIRE(bodies().place(body, pose, initial).size() == initial.size());
+    pose.position = {1, 2, -4};
+    pose.yaw = 0.75;
+    pose.scale = 1.25;
+    pose.walkTime = 0.8;
+    body.headSize = 0.9;
+    // Unknown motions use the same stand clip through the full skeleton path.
+    auto fallback = body;
+    fallback.motion = "unknown";
+    for (double pitch : {0.2, 0.200001, 0.2}) {
+        pose.pitch = pitch;
+        REQUIRE(bodies().place(body, pose, repeated).size() == repeated.size());
+        REQUIRE(bodies().place(fallback, pose, fresh).size() == fresh.size());
+        for (std::size_t i = 0; i < repeated.size(); ++i) {
+            CHECK(repeated[i].center == fresh[i].center);
+            CHECK(repeated[i].orientation == fresh[i].orientation);
+            CHECK(repeated[i].radius == fresh[i].radius);
+            CHECK(repeated[i].halfLength == fresh[i].halfLength);
+            CHECK(repeated[i].halfExtents == fresh[i].halfExtents);
+        }
+    }
+}
 
 TEST_CASE("Head capsule offset turns with the actor yaw")
 {
@@ -269,4 +365,123 @@ TEST_CASE("DrillBodies scratch reuse matches fresh place output across pose vari
             check_equal(fresh[i], fallback[i]);
         }
     }
+}
+
+TEST_CASE("Player pitch tilts head and upper body while clamping and keeping pelvis stationary")
+{
+    DrillBodies::PlayerMotion flat{};
+    const auto flatPose = DrillBodies::player_pose(flat);
+    CHECK(flatPose.pitch == 0.0);
+
+    auto down = flat;
+    down.pitch = -0.8;
+    const auto downPose = DrillBodies::player_pose(down);
+    CHECK(downPose.pitch == doctest::Approx(-0.8));
+
+    auto extreme = flat;
+    extreme.pitch = -2.5;
+    CHECK(DrillBodies::player_pose(extreme).pitch == doctest::Approx(-1.35));
+
+    const ActorBody body{.weapon = std::string("vandal")};
+    const auto flatHead = bodies().bone_center(body, flatPose, "Head");
+    const auto downHead = bodies().bone_center(body, downPose, "Head");
+    const auto flatHand = bodies().bone_center(body, flatPose, "R_Hand");
+    const auto downHand = bodies().bone_center(body, downPose, "R_Hand");
+    const auto flatPelvis = bodies().bone_center(body, flatPose, "Pelvis");
+    const auto downPelvis = bodies().bone_center(body, downPose, "Pelvis");
+    REQUIRE(flatHead.has_value());
+    REQUIRE(downHead.has_value());
+    REQUIRE(flatHand.has_value());
+    REQUIRE(downHand.has_value());
+    REQUIRE(flatPelvis.has_value());
+    REQUIRE(downPelvis.has_value());
+
+    // At viewYaw 0 the player looks along -Z, so looking down pitches the head toward -Z.
+    CHECK(downHand->y < flatHand->y);
+    CHECK(downHead->z < flatHead->z);
+    CHECK(downPelvis->x == doctest::Approx(flatPelvis->x).epsilon(1e-6));
+    CHECK(downPelvis->y == doctest::Approx(flatPelvis->y).epsilon(1e-6));
+    CHECK(downPelvis->z == doctest::Approx(flatPelvis->z).epsilon(1e-6));
+}
+
+TEST_CASE("Compact rendered skulls match corresponding full analytical shapes")
+{
+    const auto compare = [](const ActorBody& body, const DrillBodies::Pose& pose, bool subsetFirst) {
+        DrillBodies::Shapes full, compact;
+        const auto skull = [&] { return bodies().place_skulls(body, pose, compact); };
+        const auto all = [&] { return bodies().place(body, pose, full); };
+        std::span<const HitShape> a, b;
+        if (subsetFirst) { b = skull(); a = all(); }
+        else { a = all(); b = skull(); }
+        REQUIRE(a.size() == DrillBodies::shapeCount);
+        std::size_t n = 0;
+        for (std::size_t i = 0; i < a.size(); ++i) {
+            if (a[i].zone != HitZone::head || !bodies().is_skull(i)) continue;
+            REQUIRE(n < b.size());
+            const auto& x = a[i];
+            const auto& y = b[n++];
+            CHECK(x.zone == y.zone);
+            CHECK(x.kind == y.kind);
+            CHECK(x.center == y.center);
+            CHECK(x.orientation == y.orientation);
+            CHECK(x.radius == y.radius);
+            CHECK(x.halfLength == y.halfLength);
+            CHECK(x.halfExtents == y.halfExtents);
+        }
+        CHECK(n == b.size());
+        CHECK(n > 0);
+        CHECK(n < DrillBodies::shapeCount);
+    };
+    for (int variant = 0; variant < 3; ++variant) {
+        ActorBody body;
+        body.headSize = 1.17;
+        if (variant) body.weapon = "vandal";
+        if (variant == 2) body.weaponPose = "ads";
+        for (int i = 0; i < 96; ++i) {
+            DrillBodies::Pose pose;
+            pose.position = {i * .13, -.7, 2.3};
+            pose.yaw = i * .037;
+            pose.scale = 1.23;
+            pose.pitch = (i % 7 - 3) * .13;
+            pose.crouch = (i % 4 == 0) ? 0 : (i % 4 == 1) ? 1 : .4;
+            pose.moving = i % 3 != 0;
+            pose.running = i % 2 == 0;
+            pose.walkTime = i * .041;
+            pose.moveDir = i % 2 ? "forward" : "left";
+            if (i % 11 == 0) { pose.airPhase = 1; pose.airTime = .12; }
+            compare(body, pose, i % 2 == 0);
+            compare(body, pose, i % 2 != 0); // exercise separate warm cache and both call orders.
+        }
+    }
+    ActorBody sphere;
+    sphere.shape = BodyShape::sphere;
+    DrillBodies::Shapes output;
+    CHECK(bodies().place_skulls(sphere, {}, output).empty());
+    CHECK(bodies().place(sphere, {}, output).size() == 1);
+}
+
+TEST_CASE("place_from_bones maps by bone name and scales hit shapes")
+{
+    DrillBodies::Shapes baseOut, movedOut;
+    std::vector<std::string> names = {"Other", "Head", "R_Hand"};
+    std::vector<glm::mat4> joints(3, glm::mat4(1.f));
+    joints[1][3] = glm::vec4(0.f, 0.f, 150.f, 1.f);
+    joints[2][3] = glm::vec4(25.f, 10.f, 110.f, 1.f);
+    const glm::mat4 model = glm::scale(glm::mat4(1.f), glm::vec3(0.01f));
+    const auto baseShapes = bodies().place_from_bones(joints, model, 1.0, baseOut, names);
+    joints[1][3] += glm::vec4(10.f, 20.f, 30.f, 0.f);
+    const auto movedShapes = bodies().place_from_bones(joints, model, 1.5, movedOut, names);
+    REQUIRE(movedShapes.size() == DrillBodies::shapeCount);
+    bool foundSkull = false;
+    for (std::size_t i = 0; i < movedShapes.size(); ++i) {
+        if (bodies().is_skull(i)) {
+            CHECK(movedShapes[i].center.x - baseShapes[i].center.x == doctest::Approx(0.10).epsilon(1e-5));
+            CHECK(movedShapes[i].center.y - baseShapes[i].center.y == doctest::Approx(0.20).epsilon(1e-5));
+            CHECK(movedShapes[i].center.z - baseShapes[i].center.z == doctest::Approx(0.30).epsilon(1e-5));
+            CHECK(movedShapes[i].radius == doctest::Approx(baseShapes[i].radius * 1.5).epsilon(1e-5));
+            foundSkull = true;
+            break;
+        }
+    }
+    CHECK(foundSkull);
 }

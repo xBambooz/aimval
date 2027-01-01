@@ -1,13 +1,17 @@
 #include "av/sim/collision.hpp"
 #include "av/sim/studio.hpp"
 #include "collision_math.hpp"
+#include "parallel_build.hpp"
 
 #include <glm/common.hpp>
+#include <glm/geometric.hpp>
 #include <glm/vec2.hpp>
 
+#include <functional>
 #include <limits>
 #include <memory>
 #include <numeric>
+#include <ranges>
 #include <stdexcept>
 #include <utility>
 
@@ -28,6 +32,8 @@ constexpr double stepWallNormal = 0.05;
 constexpr double maxSlopeContactRadius = 0.75;
 constexpr int depenetrationAttempts = 4;
 constexpr int snapAttempts = 10;
+constexpr double levelNormal = 0.9986;
+constexpr double edgeTolerance = 0.0015;
 // Room for the depenetration pushes after a ground snap. A probe outside the box searches the tree.
 constexpr double nearbyPadding = 0.03;
 // Far above rounding error, so the triangle box test never rejects a contact.
@@ -76,7 +82,7 @@ CollisionWorld::Tree::Tree(std::vector<Triangle> source) : triangles(std::move(s
         }
         centroids.push_back((Vec3(tri[0]) + Vec3(tri[1]) + Vec3(tri[2])) / 3.0);
     }
-    build(0, triangles.size(), centroids);
+    build(nodes, 0, triangles.size(), centroids);
     std::vector<Triangle> sorted;
     sorted.reserve(triangles.size());
     for (const auto i : order) sorted.push_back(triangles[i]);
@@ -84,8 +90,8 @@ CollisionWorld::Tree::Tree(std::vector<Triangle> source) : triangles(std::move(s
 }
 
 // port: app/site/next/js/BiMsX6Xn.js (beautified 3579-3634) @f74986c
-std::size_t CollisionWorld::Tree::build(std::size_t first, std::size_t end,
-                                        std::span<const Vec3> centroids)
+void CollisionWorld::Tree::build(std::vector<Node>& output, std::size_t first, std::size_t end,
+                                 std::span<const Vec3> centroids)
 {
     const auto& vertex = triangles[order[first]][0];
     Bounds bounds{vertex, vertex};
@@ -97,8 +103,8 @@ std::size_t CollisionWorld::Tree::build(std::size_t first, std::size_t end,
             }
         }
     }
-    const std::size_t index = nodes.size();
-    nodes.push_back({bounds, static_cast<std::uint32_t>(first), static_cast<std::uint32_t>(end)});
+    const std::size_t index = output.size();
+    output.push_back({bounds, static_cast<std::uint32_t>(first), static_cast<std::uint32_t>(end)});
     constexpr std::size_t leafLimit = 4;
     if (end - first > leafLimit) {
         const Vec3 width = Vec3(bounds.max) - Vec3(bounds.min);
@@ -118,11 +124,16 @@ std::size_t CollisionWorld::Tree::build(std::size_t first, std::size_t end,
         if (split == first || split == end) {
             split = first + (end - first) / 2;
         }
-        build(first, split, centroids);
-        const auto rightChild = build(split, end, centroids);
-        nodes[index].right = static_cast<std::uint32_t>(rightChild);
+        if (end - first > parallelSubtree) {
+            output[index].right = build_halves(output,
+                [&](auto& half) { build(half, first, split, centroids); },
+                [&](auto& half) { build(half, split, end, centroids); });
+            return;
+        }
+        build(output, first, split, centroids);
+        output[index].right = static_cast<std::uint32_t>(output.size());
+        build(output, split, end, centroids);
     }
-    return index;
 }
 
 // port: app/site/next/js/BiMsX6Xn.js (beautified 3698-3790, 4410-4479) @f74986c
@@ -164,6 +175,13 @@ CollisionWorld::CollisionWorld(std::span<const Triangle> blocks)
 {
 }
 
+CollisionWorld CollisionWorld::with_blocks(std::span<const Triangle> blocks) const
+{
+    auto world = *this;
+    world.blocks_ = std::make_shared<const Tree>(std::vector<Triangle>(blocks.begin(), blocks.end()));
+    return world;
+}
+
 void CollisionWorld::set_dynamic_triangles(std::vector<Triangle> triangles)
 {
     dynamic_ = Tree(std::move(triangles));
@@ -174,11 +192,37 @@ std::size_t CollisionWorld::triangle_count() const
     return blocks_->triangles.size() + terrain_->triangles.size() + dynamic_.triangles.size();
 }
 
-std::vector<Triangle> CollisionWorld::terrain_triangles() const
+std::vector<Triangle> CollisionWorld::terrain_triangles(bool walkableOnly) const
 {
     std::vector<Triangle> source(terrain_->triangles.size());
     for (std::size_t i = 0; i < source.size(); ++i) source[terrain_->order[i]] = terrain_->triangles[i];
+    if (walkableOnly && unwalkable_) {
+        std::size_t kept = 0;
+        for (std::size_t i = 0; i < source.size(); ++i) {
+            if (i < unwalkable_->size() && (*unwalkable_)[i]) continue;
+            if (kept != i) source[kept] = source[i];
+            ++kept;
+        }
+        source.resize(kept);
+    }
     return source;
+}
+
+void CollisionWorld::set_terrain_unwalkable(std::span<const std::uint8_t> flags)
+{
+    const auto source = flags.first(std::min(flags.size(), terrain_->triangles.size()));
+    unwalkable_ = source.empty() ? nullptr
+        : std::make_shared<const std::vector<std::uint8_t>>(source.begin(), source.end());
+}
+
+bool CollisionWorld::unwalkable(const Triangle& triangle) const
+{
+    if (!unwalkable_) return false;
+    const auto* first = terrain_->triangles.data();
+    const std::less<const Triangle*> before;
+    if (before(&triangle, first) || !before(&triangle, first + terrain_->triangles.size())) return false;
+    const auto source = terrain_->order[static_cast<std::size_t>(&triangle - first)];
+    return source < unwalkable_->size() && (*unwalkable_)[source] != 0;
 }
 
 void CollisionWorld::cover(Vec3 min, Vec3 max, Nearby& nearby) const
@@ -326,7 +370,6 @@ bool CollisionWorld::query_capsule(Vec3 center, double radius, double halfSegmen
     const Vec3 top = center + up * halfSegment;
     const Vec3 min = bottom - Vec3(radius);
     const Vec3 max = top + Vec3(radius);
-    const FloatBox overlaps(min, max);
     const auto visit = [&](const Triangle& tri) {
         const Vec3 a(tri[0]);
         const Vec3 face = cross(Vec3(tri[1]) - a, Vec3(tri[2]) - a);
@@ -351,7 +394,7 @@ bool CollisionWorld::query_capsule(Vec3 center, double radius, double halfSegmen
         (*contacts)[count++] = {
             normal, radius - (distance > 1e-9 ? distance : 0), std::abs(faceNormal.y),
             std::sqrt(delta.x * delta.x + delta.z * delta.z),
-            closest.segmentPoint.y - bottom.y <= 1e-6
+            closest.segmentPoint.y - bottom.y <= 1e-6, closest.trianglePoint.y, unwalkable(tri)
         };
         return count == contacts->size();
     };
@@ -366,18 +409,20 @@ bool CollisionWorld::query_capsule(Vec3 center, double radius, double halfSegmen
         }
         return false;
     }
+    const FloatBox overlaps(min, max);
     return blocks_->traverse(overlaps, visit) || terrain_->traverse(overlaps, visit) ||
         dynamic_.traverse(overlaps, visit);
 }
 
 // port: app/site/next/js/BiMsX6Xn.js (beautified 3660-3790) @f74986c
-double CollisionWorld::floor_hit(Vec3 origin, double reach, double minNormal) const
+double CollisionWorld::floor_hit(Vec3 origin, double reach, double minNormal, bool flatFoot, bool* slope) const
 {
     const auto overlaps = [&](const Bounds& b) {
         return b.min.x < origin.x && origin.x < b.max.x && b.min.z < origin.z
             && origin.z < b.max.z && b.min.y <= origin.y && origin.y - b.max.y < reach;
     };
     const auto visit = [&](const Triangle& tri) {
+        if (flatFoot && unwalkable(tri)) return false;
         const double t = collision_math::ray_triangle(origin, -up, tri, 1e-12);
         if (t > 1e-7 && t < reach) {
             const Vec3 a(tri[0]);
@@ -385,6 +430,7 @@ double CollisionWorld::floor_hit(Vec3 origin, double reach, double minNormal) co
             const double length = std::sqrt(square_length(face));
             if (length >= 1e-18 && std::abs(face.y) / length >= minNormal) {
                 reach = t;
+                if (slope) *slope = std::abs(face.y) < length * levelNormal;
             }
         }
         return false;
@@ -499,6 +545,117 @@ bool CollisionWorld::overlaps_capsule(Vec3 center, double radius, double halfSeg
     return query_capsule(center, radius, halfSegment, nullptr, unused);
 }
 
+bool CollisionWorld::sweep_wall_capsule(Vec3 center, Vec3 horizontal, double radius,
+                                        double halfSegment, double walkableNormal) const
+{
+    horizontal.y = 0;
+    const Vec3 end = center + horizontal;
+    const Vec3 extent{radius, radius + halfSegment, radius};
+    const FloatBox overlaps(glm::min(center, end) - extent, glm::max(center, end) + extent);
+    const Vec3 bottom = center - up * halfSegment, top = center + up * halfSegment;
+    const std::array<Vec3, 4> corners{bottom, top, top + horizontal, bottom + horizontal};
+    const Triangle first{glm::vec3(corners[0]), glm::vec3(corners[1]), glm::vec3(corners[2])};
+    const Triangle second{glm::vec3(corners[0]), glm::vec3(corners[2]), glm::vec3(corners[3])};
+    const double limit = radius * radius;
+    const auto visit = [&](const Triangle& tri) {
+        const Vec3 a(tri[0]), b(tri[1]), c(tri[2]);
+        const Vec3 normal = cross(b - a, c - a);
+        const double normalSquared = square_length(normal);
+        if (normalSquared <= 1e-24 || normal.y * normal.y >=
+            walkableNormal * walkableNormal * normalSquared) return false;
+        // A sweep of the capsule's axis is a quad. Its distance to the
+        // wall triangle is found by testing the edges of both polygons.
+        for (std::size_t i = 0; i < corners.size(); ++i) {
+            if (collision_math::closest_segment_triangle(corners[i], corners[(i + 1) % corners.size()],
+                                                          tri, limit).squared <= limit) return true;
+        }
+        for (std::size_t i = 0; i < tri.size(); ++i) {
+            const Vec3 from(tri[i]), to(tri[(i + 1) % tri.size()]);
+            if (collision_math::closest_segment_triangle(from, to, first, limit).squared <= limit ||
+                collision_math::closest_segment_triangle(from, to, second, limit).squared <= limit) return true;
+        }
+        return false;
+    };
+    return blocks_->traverse(overlaps, visit) || terrain_->traverse(overlaps, visit) ||
+        dynamic_.traverse(overlaps, visit);
+}
+
+std::optional<double> CollisionWorld::flat_floor(Vec3 feet, double low, double high,
+                                                const Capsule& capsule, Nearby& nearby,
+                                                bool inclined) const
+{
+    const Vec3 min(feet.x - capsule.radius, low, feet.z - capsule.radius);
+    const Vec3 max(feet.x + capsule.radius, high, feet.z + capsule.radius);
+    const FloatBox overlaps(min, max);
+    constexpr double diagonal = 0.7071067811865476;
+    const double halfWidth = std::max(0.0, capsule.radius - (capsule.flatFoot ? edgeTolerance : 0)) * diagonal;
+    std::optional<double> floor;
+    // Unreal's flat-base floor check tries an inscribed box at 45 degrees, then axis aligned.
+    for (const bool rotated : {true, false}) {
+        const auto visit = [&](const Triangle& tri) {
+            if (capsule.flatFoot && unwalkable(tri)) return false;
+            if (!capsule.flatFoot && !inclined) {
+                const auto [bottom, top] = std::ranges::minmax(tri, {}, &glm::vec3::y);
+                if (top.y - bottom.y > separation) return false;
+            }
+            const Vec3 normal = cross(Vec3(tri[1]) - Vec3(tri[0]), Vec3(tri[2]) - Vec3(tri[0]));
+            if (square_length(normal) <= 1e-24 ||
+                std::abs(normal.y) < std::sqrt(square_length(normal)) * (inclined || !capsule.flatFoot ? capsule.walkableNormal : levelNormal)) {
+                return false;
+            }
+
+            std::array<Vec3, 7> points;
+            std::size_t count = 3;
+            for (std::size_t i = 0; i < count; ++i) {
+                const Vec3 point = Vec3(tri[i]) - Vec3(feet.x, 0, feet.z);
+                points[i] = rotated ? Vec3((point.x + point.z) * diagonal, point.y,
+                                          (point.z - point.x) * diagonal) : point;
+            }
+            // Use the height inside the footprint so distant ramp vertices cannot set the rise.
+            for (const int axis : {0, 2}) {
+                for (const double side : {-1., 1.}) {
+                    std::array<Vec3, 7> clipped;
+                    std::size_t clippedCount = 0;
+                    for (std::size_t i = 0; i < count; ++i) {
+                        const Vec3 a = points[i];
+                        const Vec3 b = points[(i + 1) % count];
+                        const double from = halfWidth - side * a[axis];
+                        const double to = halfWidth - side * b[axis];
+                        if (from >= 0) clipped[clippedCount++] = a;
+                        if ((from < 0 && to > 0) || (from > 0 && to < 0)) {
+                            clipped[clippedCount++] = a + (b - a) * (from / (from - to));
+                        }
+                    }
+                    if (clippedCount == 0) return false;
+                    std::copy_n(clipped.begin(), clippedCount, points.begin());
+                    count = clippedCount;
+                }
+            }
+            const double height = std::ranges::max(std::span(points).first(count), {}, &Vec3::y).y;
+            if (height >= low && height <= high && (!floor || height > *floor)) floor = height;
+            return false;
+        };
+        if (nearby.contains(min, max)) {
+            for (const auto& item : std::span(nearby.items).first(nearby.count)) {
+                if (overlaps(item.bounds)) visit(*item.triangle);
+            }
+        } else {
+            blocks_->traverse(overlaps, visit);
+            terrain_->traverse(overlaps, visit);
+            dynamic_.traverse(overlaps, visit);
+        }
+        if (floor && !capsule.flatFoot) break;
+    }
+    return floor;
+}
+
+bool CollisionWorld::Contact::supports(const Capsule& capsule) const
+{
+    if (!atFoot || faceY < capsule.walkableNormal || normal.y <= 0) return false;
+    return (!capsule.flatFoot || !unwalkable) && normal.y >= capsule.walkableNormal
+        && faceDistance <= capsule.radius * maxSlopeContactRadius;
+}
+
 // port: app/site/next/js/BiMsX6Xn.js (beautified 4523-4569) @f74986c
 CollisionResult CollisionWorld::depenetrate(Vec3 center, const Capsule& capsule,
                                             Nearby* nearby) const
@@ -511,9 +668,10 @@ CollisionResult CollisionWorld::depenetrate(Vec3 center, const Capsule& capsule,
                       &contacts, count, nearby);
         const Contact* deepest = nullptr;
         for (const auto& c : std::span(contacts).first(count)) {
-            result.grounded |= c.faceY >= capsule.walkableNormal && c.atFoot && c.normal.y > 0;
-            if (c.normal.y < 0) {
-                result.hitCeiling = true;
+            result.grounded |= capsule.flatFoot ? c.supports(capsule)
+                : c.faceY >= capsule.walkableNormal && c.atFoot && c.normal.y > 0;
+            if (capsule.flatFoot && c.unwalkable && c.atFoot && c.normal.y > stepWallNormal) {
+                result.slideNormal += c.normal * c.depth;
             }
             if (c.normal.y < capsule.walkableNormal) {
                 result.hitWall = true;
@@ -528,7 +686,14 @@ CollisionResult CollisionWorld::depenetrate(Vec3 center, const Capsule& capsule,
         }
         const double push = deepest->depth + separation;
         const Vec3 normal = deepest->normal;
-        if (normal.y >= capsule.walkableNormal && deepest->atFoot
+        // Only a downward correction can stop a jump. Ignore rounding at wall seams.
+        if (!capsule.flatFoot) result.hitCeiling |= normal.y < -1e-6;
+        else if (!deepest->atFoot && normal.y < -stepWallNormal) {
+            result.ceilingNormal += normal * deepest->depth;
+        }
+        if (capsule.flatFoot && deepest->unwalkable && deepest->atFoot && normal.y > stepWallNormal) {
+            result.center += normal * push;
+        } else if (normal.y >= capsule.walkableNormal && deepest->atFoot
             && deepest->faceDistance <= capsule.radius * maxSlopeContactRadius) {
             result.center.y += push / normal.y;
         } else {
@@ -537,6 +702,13 @@ CollisionResult CollisionWorld::depenetrate(Vec3 center, const Capsule& capsule,
     }
     const double length = std::sqrt(square_length(result.wallNormal));
     result.wallNormal = length > 1e-9 ? result.wallNormal / length : Vec3(0);
+    const double ceilingLength = std::sqrt(square_length(result.ceilingNormal));
+    if (ceilingLength > 1e-9) {
+        result.ceilingNormal /= ceilingLength;
+        result.hitCeiling = true;
+    }
+    const double slideLength = std::sqrt(square_length(result.slideNormal));
+    if (slideLength > 1e-9) result.slideNormal /= slideLength;
     return result;
 }
 
@@ -576,31 +748,107 @@ CollisionResult CollisionWorld::move(Vec3 center, Vec3 displacement, const Capsu
     Nearby nearby;
     cover(target - extent - up * (snapToGround && !rising ? capsule.stepHeight : 0.0),
           target + extent, nearby);
+    // Resolve a falling foot against a level ledge before the rounded cap pushes it sideways.
+    const auto slope_under = [&](Vec3 at) {
+        bool slope = false;
+        floor_hit(at, capsule.halfHeight + capsule.stepHeight, capsule.walkableNormal, true, &slope);
+        return slope;
+    };
+    if (capsule.flatFoot && !rising) {
+        const double segment = capsule.halfHeight - capsule.radius;
+        Contacts contacts;
+        std::size_t count = 0;
+        query_capsule(target, capsule.radius, segment, &contacts, count, &nearby);
+        std::optional<double> top;
+        const bool slope = count && slope_under(target);
+        for (const auto& c : std::span(contacts).first(count)) {
+            if (!c.atFoot || c.unwalkable || c.faceY < levelNormal || c.normal.y <= 1e-4
+                || c.faceDistance > capsule.radius - edgeTolerance
+                || (slope && c.normal.y >= capsule.walkableNormal)) continue;
+            top = std::max(top.value_or(c.pointY), c.pointY);
+        }
+        if (top) {
+            // Crossing a riser sideways is a step, not a landing.
+            if (*top > center.y - capsule.halfHeight + supportPadding &&
+                (displacement.x != 0 || displacement.z != 0) &&
+                !flat_floor(center - up * capsule.halfHeight, *top - supportPadding,
+                            *top + supportPadding, capsule, nearby, false)) top.reset();
+        }
+        if (top) {
+            auto landed = depenetrate({target.x, *top + capsule.halfHeight + separation, target.z}, capsule);
+            const Vec3 feet = landed.center - up * capsule.halfHeight;
+            const auto floor = flat_floor(feet, *top - supportPadding, *top + supportPadding,
+                                          capsule, nearby, false);
+            if (floor && !landed.hitCeiling) {
+                landed.center.y = *floor + capsule.halfHeight + separation;
+                if (!overlaps_capsule(landed.center, capsule.radius, segment)) {
+                    landed.grounded = true;
+                    landed.slideNormal = Vec3(0);
+                    return landed;
+                }
+            }
+        }
+    }
     auto result = depenetrate(target, capsule, &nearby);
     const auto initial = result;
+    const auto has_support = [&](Vec3 position, bool allowSlopeEdges = false) {
+        Contacts contacts;
+        std::size_t count = 0;
+        query_capsule(position, capsule.radius + supportPadding, capsule.halfHeight - capsule.radius,
+                      &contacts, count, &nearby);
+        const auto touching = std::span(contacts).first(count);
+        if (std::ranges::any_of(touching, [&](const Contact& c) { return c.supports(capsule); })) {
+            return true;
+        }
+        // A sloped seam carries the foot while a walkable surface remains underneath.
+        if (!capsule.flatFoot || !allowSlopeEdges || !std::ranges::any_of(touching, [&](const Contact& c) {
+                return c.atFoot && !c.unwalkable && c.normal.y > 0
+                    && c.faceY >= capsule.walkableNormal && c.faceY < levelNormal;
+            })) return false;
+        const double reach = capsule.halfHeight + capsule.stepHeight;
+        return floor_hit(position, reach, capsule.walkableNormal, true) < reach;
+    };
     const Vec3 horizontal(displacement.x, 0, displacement.z);
     const double distance = std::sqrt(square_length(horizontal));
     const auto floor_ahead = [&] {
-        if (distance < 1e-12) {
-            return false;
-        }
-        const double feet = center.y - (capsule.halfHeight - capsule.radius) - capsule.radius;
         Vec3 origin = center + (horizontal / distance) * (capsule.radius + stepProbeAhead);
+        const double feet = center.y - capsule.halfHeight;
         origin.y = feet + capsule.stepHeight;
         const double reach = capsule.stepHeight + stepProbeBelow;
-        const double hit = floor_hit(origin, reach, capsule.walkableNormal);
+        const double hit = floor_hit(origin, reach, capsule.walkableNormal, capsule.flatFoot);
         return hit < reach && origin.y - hit > feet + separation;
     };
+    const double progress = dot(result.center - center, horizontal);
     bool stepped = false;
-    if (!rising && result.hitWall && distance > 0
-        && (floor_ahead() || result.wallNormal.y > stepWallNormal)) {
+    // Try the lifted route when a narrow tread stops the capsule between floor probes.
+    if (snapToGround && !rising && result.hitWall && distance > 1e-12
+        && (progress < 0.25 * distance * distance
+            || floor_ahead() || result.wallNormal.y > stepWallNormal)) {
         const auto lifted = depenetrate(center + up * capsule.stepHeight, capsule);
         if (!lifted.hitWall) {
             const auto advanced = depenetrate(lifted.center + horizontal, capsule);
-            const auto landed = snap_down(advanced.center, capsule,
-                                           capsule.stepHeight + std::max(0.0, -displacement.y), nearby);
-            if (landed.grounded && dot(landed.center - center, horizontal)
-                    > dot(result.center - center, horizontal)) {
+            auto landed = snap_down(advanced.center, capsule, capsule.stepHeight, nearby);
+            bool supported = landed.grounded && has_support(landed.center);
+            // The rounded capsule can meet a tread before its foot contact can support it.
+            // Rock beside the route is not a tread to climb.
+            if (!supported && !advanced.hitWall && !advanced.hitCeiling && !landed.hitCeiling
+                && floor_ahead()) {
+                const Vec3 feet = advanced.center - up * capsule.halfHeight;
+                const double low = center.y - capsule.halfHeight + separation;
+                const double high = center.y - capsule.halfHeight + capsule.stepHeight;
+                if (const auto floor = flat_floor(feet, low, high, capsule, nearby, true)) {
+                    Vec3 flat = advanced.center;
+                    flat.y = *floor + capsule.halfHeight + separation;
+                    if (!overlaps_capsule(flat, capsule.radius, capsule.halfHeight - capsule.radius)) {
+                        landed.center = flat;
+                        supported = true;
+                    }
+                }
+            }
+            if (!advanced.hitCeiling && !landed.hitCeiling && supported
+                && landed.center.y > center.y + separation
+                && landed.center.y <= center.y + capsule.stepHeight + separation
+                && dot(landed.center - center, horizontal) > progress) {
                 result = landed;
                 stepped = true;
             }
@@ -608,19 +856,28 @@ CollisionResult CollisionWorld::move(Vec3 center, Vec3 displacement, const Capsu
     }
     if (!result.grounded && snapToGround && !rising) {
         const auto snapped = snap_down(result.center, capsule, capsule.stepHeight, nearby);
-        if (snapped.grounded) {
+        if ((capsule.flatFoot ? !snapped.hitCeiling : snapped.grounded) && has_support(snapped.center, true)) {
             result = snapped;
         }
     }
-    if (rising) {
-        result.grounded = false;
-    } else if (!result.grounded) {
-        Contacts contacts;
-        std::size_t count = 0;
-        query_capsule(result.center, capsule.radius + supportPadding,
-                      capsule.halfHeight - capsule.radius, &contacts, count, &nearby);
-        for (const auto& c : std::span(contacts).first(count)) {
-            result.grounded |= c.faceY >= capsule.walkableNormal && c.atFoot && c.normal.y > 0;
+    // Contacts used to resolve walls may no longer touch the settled capsule.
+    result.grounded = stepped || (!rising && has_support(result.center, snapToGround));
+    if (!rising && !stepped) {
+        const Vec3 feet = result.center - up * capsule.halfHeight;
+        const double low = snapToGround ? target.y - capsule.halfHeight - capsule.stepHeight
+                                       : target.y - capsule.halfHeight;
+        const double high = center.y - capsule.halfHeight + supportPadding;
+        if (!result.grounded || (feet.y < high - supportPadding && (!capsule.flatFoot || !slope_under(result.center)))) {
+            // A capsule already resting on a slope keeps its rounded contact height.
+            if (const auto floor = flat_floor(feet, low, high, capsule, nearby, !capsule.flatFoot && !result.grounded)) {
+                Vec3 supported = result.center;
+                supported.y = *floor + capsule.halfHeight + separation;
+                if ((!result.grounded || supported.y > result.center.y + separation) &&
+                    !overlaps_capsule(supported, capsule.radius, capsule.halfHeight - capsule.radius)) {
+                    result.center = supported;
+                    result.grounded = true;
+                }
+            }
         }
     }
     if (stepped) {
@@ -630,6 +887,7 @@ CollisionResult CollisionWorld::move(Vec3 center, Vec3 displacement, const Capsu
         result.hitWall = initial.hitWall;
         result.wallNormal = initial.wallNormal;
     }
+    if (result.grounded) result.slideNormal = Vec3(0);
     return result;
 }
 

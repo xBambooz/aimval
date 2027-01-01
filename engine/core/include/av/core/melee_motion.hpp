@@ -16,6 +16,17 @@ enum class NaruForm : std::uint8_t { katana, kunai };
     return id.starts_with("naru-kami");
 }
 
+[[nodiscard]] inline bool is_kuronami_no_yaiba(std::string_view id) noexcept
+{
+    return id == "kuronami" || id == "kuronami-jettview" ||
+        id == "kuronami-no-yaiba" || id.starts_with("kuronami-no-yaiba-");
+}
+
+[[nodiscard]] inline bool melee_inspect_can_start(std::string_view id, bool already_inspecting) noexcept
+{
+    return !already_inspecting || !is_kuronami_no_yaiba(id);
+}
+
 // port: app/site/next/js/DXHU7cEs.js:5 (Nt, melee motion pack selection) @91eb5be
 // The base knife and every melee skin with authored first-person motion loads a montage
 // manifest beside its viewmodel. Damascus Karambit is the one skin upstream skips.
@@ -43,6 +54,9 @@ enum class NaruForm : std::uint8_t { katana, kunai };
     if (id == "kuronami" || id == "kuronami-jettview") {
         return "kuronami.motions";
     }
+    if (id == "soulstrife-scythe-standard") {
+        return {};
+    }
     if (id.starts_with("soulstrife")) {
         return "soulstrife.motions";
     }
@@ -65,10 +79,12 @@ enum class NaruForm : std::uint8_t { katana, kunai };
 [[nodiscard]] inline unsigned swing_count(std::string_view id, bool naru_kunai = false) noexcept
 {
     if (id == "xenohunter-knife") return 7;
+    if (id == "soulstrife-scythe-standard") return 4;
     if (id.starts_with("vct-2026-sigil-") || id.starts_with("phaseguard-splitter")) return 5;
     if (id.starts_with("naru-kami")) return naru_kunai ? 3 : 4;
     if (id.starts_with("vct-2025-karambit-") || id.starts_with("prime-kunai") ||
-        id == "silkleaf-fan" || id == "damascus-karambit" ||
+        id.starts_with("suit-of-aeris-") || id == "silkleaf-fan" ||
+        id == "silkleaf-fan-standard" || id == "damascus-karambit" ||
         id == "champions-2021-karambit-mvp") return 4;
     return 3;
 }

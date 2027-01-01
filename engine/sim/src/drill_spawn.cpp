@@ -73,7 +73,7 @@ bool gate_open(SpawnGate& gate, std::span<const Bot> bots, std::string_view id,
         if (std::ranges::any_of(bots, [&](const Bot& b) {
                 return b.view.spawnerId == id && b.view.alive;
             })) return false;
-        if (!step_crosshair_sensor(*gate.crosshairTrigger, gate.crosshairSensor, rng, bots, frame)) return false;
+        if (!step_crosshair_sensor(*gate.crosshairTrigger, gate.crosshairSensor, rng, bots, frame, id)) return false;
         if (gate.afterKill.empty()) {
             nextAt = frame.elapsed;
             return gate.ready = true;

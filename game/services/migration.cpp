@@ -447,7 +447,6 @@ constexpr VideoPreference video_preferences[] = {
     {map_lamps_key, "map_lamps", "all", "few"},
     {map_textures_key, "map_textures", "normal", "flat"},
     {map_culling_key, "map_culling", "on", "off"},
-    {smooth_aim_key, "smooth_aim", "on", "off"},
     {bot_ragdoll_key, "bot_ragdoll", "on", "off"},
     {sky_background_key, nullptr, "original", "autumn"},
 };

@@ -3,11 +3,22 @@
 #include "av_net_codec.h"
 
 #include <algorithm>
+#include <bit>
 #include <cstring>
 #include <stdexcept>
 
 namespace av::net {
 namespace {
+
+// A marked batch ends with packed shot angles and a mask of the occupied shot slots.
+constexpr std::size_t moveCountOffset = sizeof(std::uint64_t) + sizeof(std::uint8_t);
+constexpr unsigned char shotAimMarker = 0x80;
+
+constexpr std::uint16_t shot_aim_bit(std::size_t move, std::size_t shot)
+{
+    static_assert(moveRedundancy * sim::PlayerInput{}.shots.size() == 16);
+    return static_cast<std::uint16_t>(1u << (move * sim::PlayerInput{}.shots.size() + shot));
+}
 
 template <typename AvStr>
 void copy_to_av_str(std::string_view src, AvStr& dst)
@@ -26,12 +37,32 @@ std::string from_av_str(const AvStr& src)
 
 } // namespace
 
+void write_observed_input(Writer& out, const ObservedViewInput& input)
+{
+    out.put<std::uint8_t>(input.slot | (input.leftHanded ? 4 : 0) | (input.inspectTicks ? 8 : 0));
+    if (input.inspectTicks) out.put(*input.inspectTicks);
+}
+
+bool read_observed_input(Reader& in, ObservedViewInput& input)
+{
+    std::uint8_t flags;
+    if (!in.get(flags) || flags > 15 || ((flags & 8) && !(flags & 3))) return false;
+    input.slot = flags & 3;
+    input.leftHanded = (flags & 4) != 0;
+    if (flags & 8) return in.get(input.inspectTicks.emplace());
+    return true;
+}
+
+static constexpr std::string_view observedInputMarker = "AVOBSIN1";
+
 std::string encode_moves(const MoveBatch& batch)
 {
     if (batch.count == 0 || batch.count > moveRedundancy) {
         throw std::invalid_argument("Invalid move batch count");
     }
     AvMoveBatch avBatch{};
+    Writer shotAims;
+    std::uint16_t aimMask = 0;
     avBatch.count = batch.count;
     avBatch.event_ack = batch.eventAck;
     avBatch.control = static_cast<std::uint8_t>(batch.control);
@@ -69,6 +100,11 @@ std::string encode_moves(const MoveBatch& batch)
         dst.shot_count = m.shotCount;
         for (std::size_t shot = 0; shot < m.shotCount; ++shot) {
             dst.shot_fractions[shot] = m.shots[shot].fraction;
+            if (const auto& aim = m.shots[shot].aim) {
+                aimMask |= shot_aim_bit(i, shot);
+                shotAims.put(aim->yaw);
+                shotAims.put(aim->pitch);
+            }
             if (const auto& view = batch.views[i][shot]) {
                 avBatch.views[i][shot] = {
                     view->tick, view->fraction, view->snapshotSequence,
@@ -86,19 +122,53 @@ std::string encode_moves(const MoveBatch& batch)
         out.assign(reinterpret_cast<const char*>(encoded.data), encoded.len);
     }
     av_net_bytes_free(encoded);
+    if (aimMask) {
+        shotAims.put(aimMask);
+        out[moveCountOffset] = static_cast<char>(batch.count | shotAimMarker);
+        out += shotAims.data;
+    }
+    if (batch.observedInput) {
+        Writer input;
+        input.data.append(observedInputMarker);
+        write_observed_input(input, *batch.observedInput);
+        out.insert(0, input.data);
+    }
     return out;
 }
 
 std::optional<MoveBatch> decode_moves(Reader& body)
 {
+    MoveBatch batch;
+    if (body.rest.starts_with(observedInputMarker)) {
+        body.rest.remove_prefix(observedInputMarker.size());
+        if (!read_observed_input(body, batch.observedInput.emplace())) return std::nullopt;
+    }
     AvMoveBatch avBatch{};
     std::size_t consumed = 0;
-    const AvSlice slice{reinterpret_cast<const std::uint8_t*>(body.rest.data()), body.rest.size()};
+    std::string legacy;
+    Reader shotAims("");
+    std::uint16_t aimMask = 0;
+    auto payload = body.rest;
+    const bool hasShotAim = payload.size() > moveCountOffset &&
+        (static_cast<unsigned char>(payload[moveCountOffset]) & shotAimMarker);
+    if (hasShotAim) {
+        const auto maskOffset = payload.size() - sizeof(aimMask);
+        Reader mask(payload.substr(maskOffset));
+        if (!mask.get(aimMask) || !aimMask) return std::nullopt;
+        const auto length = std::popcount(aimMask) *
+            (sizeof(sim::ShotAim::yaw) + sizeof(sim::ShotAim::pitch));
+        if (maskOffset <= moveCountOffset || length >= maskOffset - moveCountOffset) return std::nullopt;
+        const auto end = maskOffset - length;
+        shotAims.rest = payload.substr(end, length);
+        legacy = payload.substr(0, end);
+        legacy[moveCountOffset] = static_cast<char>(
+            static_cast<unsigned char>(legacy[moveCountOffset]) & ~shotAimMarker);
+        payload = legacy;
+    }
+    const AvSlice slice{reinterpret_cast<const std::uint8_t*>(payload.data()), payload.size()};
     if (!av_net_decode_moves(slice, &avBatch, &consumed)) {
         return std::nullopt;
     }
-    body.rest.remove_prefix(consumed);
-    MoveBatch batch;
     batch.eventAck = avBatch.event_ack;
     batch.control = static_cast<DuelControl>(avBatch.control);
     batch.count = avBatch.count;
@@ -126,6 +196,10 @@ std::optional<MoveBatch> decode_moves(Reader& body)
         dst.shotCount = src.shot_count;
         for (std::size_t shot = 0; shot < dst.shotCount; ++shot) {
             dst.shots[shot].fraction = src.shot_fractions[shot];
+            if (aimMask & shot_aim_bit(i, shot)) {
+                auto& aim = dst.shots[shot].aim.emplace();
+                if (!shotAims.get(aim.yaw) || !shotAims.get(aim.pitch)) return std::nullopt;
+            }
             const auto& v = avBatch.views[i][shot];
             if (v.present) {
                 batch.views[i][shot] = ShotView{
@@ -134,37 +208,56 @@ std::optional<MoveBatch> decode_moves(Reader& body)
             }
         }
     }
+    if (!shotAims.rest.empty()) return std::nullopt;
+    body.rest.remove_prefix(hasShotAim ? body.rest.size() : consumed);
     return batch;
 }
 
-void MoveQueue::insert(Tick now, const MoveBatch& batch)
+void MoveQueue::insert(Tick now, const MoveBatch& batch, MoveQueueTiming* timing)
 {
     for (std::size_t i = 0; i < batch.count; ++i) {
         const auto& move = batch.moves[i];
         if (move.tick >= now && move.tick - now < maxMoveLead) {
             auto& slot = future_[move.tick % future_.size()];
             if (!slot || slot->input.tick != move.tick) {
-                slot = QueuedMove{move, batch.views[i]};
+                slot = QueuedMove{move, batch.views[i], now};
+                if (timing) timing->accepted(now, move.tick);
+            } else if (timing) {
+                ++timing->duplicateCommands;
             }
+        } else if (timing) {
+            if (move.tick < now) ++timing->lateCommands;
+            else ++timing->tooEarlyCommands;
         }
     }
 }
 
-sim::PlayerInput MoveQueue::take(Tick now, ShotViews* views, bool* fresh)
+sim::PlayerInput held_move(sim::PlayerInput input)
+{
+    // Keep held controls, but don't replay one-tick requests.
+    constexpr auto abilityKeys = 0x0fu << 16;
+    input.buttons &= ~(static_cast<std::uint32_t>(sim::MoveButton::jump) | reloadButton |
+                       alternateButton | (kitButtons & ~abilityKeys));
+    if (primary_held(input)) input.shots.front().fraction = primaryHeldFraction;
+    else if (primary_pressed(input)) input.shots.front().fraction = 0;
+    input.shotCount = 0;
+    return input;
+}
+
+sim::PlayerInput MoveQueue::take(Tick now, ShotViews* views, bool* fresh, MoveQueueTiming* timing)
 {
     auto& slot = future_[now % future_.size()];
     if (fresh) *fresh = slot && slot->input.tick == now;
     if (slot && slot->input.tick == now) {
         const auto input = slot->input;
-        held_ = input;
-        held_.buttons &= ~(static_cast<std::uint32_t>(sim::MoveButton::jump) | reloadButton |
-                           alternateButton | kitButtons);
-        held_.shotCount = 0;
+        held_ = held_move(input);
         if (views) *views = slot->views;
+        if (timing) timing->applied(slot->acceptedAt, now);
         slot.reset();
         return input;
     }
     held_.tick = now;
+    if (timing) ++timing->heldTicks;
     if (views) *views = {};
     return held_;
 }

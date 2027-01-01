@@ -1,4 +1,5 @@
 #include "agents/pose_batch.hpp"
+#include "agents/carried_body_pose.hpp"
 #include <array>
 #include <cstdlib>
 #include <iostream>
@@ -25,7 +26,26 @@ struct Dispatch {
         return {stop.stop_requested()};
     }
 };
+// The real key's contents are irrelevant to the presentation policy.
+namespace av::agents { struct BodyPoseKey {}; }
 int main() {
+    {
+        av::agents::CarriedBodyPosePolicy policy;
+        auto first = std::make_shared<av::agents::BodyPoseKey>();
+        auto second = std::make_shared<av::agents::BodyPoseKey>();
+        CHECK(policy.allow_shared(false, true, first)); // fresh authoritative action
+        CHECK(policy.allow_shared(true, false, first)); // held planted idle
+        CHECK(!policy.allow_shared(true, true, first)); // held reload/fire/equip
+        CHECK(!policy.allow_shared(true, false, first)); // no stale action pose after fade
+        CHECK(!policy.allow_shared(true, false, {})); // temporary movement/local fallback
+        CHECK(!policy.allow_shared(true, false, first)); // same held key still invalid
+        CHECK(policy.allow_shared(false, true, second)); // fresh authority restores
+        CHECK(policy.allow_shared(true, false, second)); // normal idle hold
+        CHECK(!policy.allow_shared(true, true, second));
+        CHECK(policy.allow_shared(false, false, second)); // death/result hold
+        policy.reset();
+        CHECK(policy.allow_shared(true, false, second)); // actor life reset
+    }
     av::agents::PoseBatch<Key, Input, Output> serial(16), parallel(16);
     std::array<Input, 5> inputs{{{1,1,.5f,true},{2,2,1.f,true},
         {3,1,3.f,false},{4,2,-1.f,true},{5,1,0.f,true}}};

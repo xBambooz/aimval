@@ -4,7 +4,8 @@
  "defaultSurface": "Concrete",
  "gain": 0.50118723,
  "gainSource": "SB_Weapons_Base event 853738186: SurfaceType containers 218411019, 180759194 and 915630718 have -6 dB make-up gain (p6)",
- "provisional": "The Wwise attenuation curve and inherited bus gain are unavailable; AimVal uses its existing falloff shape.",
+ "attenuation": "SB_Weapons_Base: actor mixer 751591171 uses attenuation 57456866, applied through data/audio/spatial-reference.json",
+ "provisional": "Inherited bus gain remains unverified.",
  "unnamedSurfaceValues": [
   "1669548410"
  ],
@@ -69,7 +70,8 @@
       "path": "media/impacts/concrete/987220570.wav"
      }
     ]
-   ]
+   ],
+   "knife": "hard"
   },
   "CFabric": {
    "layers": [
@@ -78,7 +80,8 @@
       "path": "media/impacts/cfabric/689620707.wav"
      }
     ]
-   ]
+   ],
+   "knife": ""
   },
   "CarpetOnConcrete": {
    "layers": [
@@ -99,7 +102,8 @@
       "path": "media/impacts/carpetonconcrete/566123855.wav"
      }
     ]
-   ]
+   ],
+   "knife": "soft"
   },
   "CarpetOnWood": {
    "layers": [
@@ -120,7 +124,8 @@
       "path": "media/impacts/carpetonwood/566123855.wav"
      }
     ]
-   ]
+   ],
+   "knife": "soft"
   },
   "CeramicTile": {
    "layers": [
@@ -182,7 +187,8 @@
       "path": "media/impacts/ceramictile/989576665.wav"
      }
     ]
-   ]
+   ],
+   "knife": "hard"
   },
   "Cloth": {
    "layers": [
@@ -203,7 +209,8 @@
       "path": "media/impacts/cloth/566123855.wav"
      }
     ]
-   ]
+   ],
+   "knife": "soft"
   },
   "Cobblestone": {
    "layers": [
@@ -265,7 +272,8 @@
       "path": "media/impacts/cobblestone/989576665.wav"
      }
     ]
-   ]
+   ],
+   "knife": "hard"
   },
   "ConcretePuddle": {
    "layers": [
@@ -324,7 +332,8 @@
       "path": "media/impacts/concretepuddle/773521214.wav"
      }
     ]
-   ]
+   ],
+   "knife": "hard"
   },
   "CrunchyLeaves": {
    "layers": [
@@ -354,7 +363,8 @@
       "path": "media/impacts/crunchyleaves/1072050683.wav"
      }
     ]
-   ]
+   ],
+   "knife": ""
   },
   "Dirt": {
    "layers": [
@@ -378,7 +388,8 @@
       "path": "media/impacts/dirt/815504562.wav"
      }
     ]
-   ]
+   ],
+   "knife": "soft"
   },
   "Glass": {
    "layers": [
@@ -405,7 +416,8 @@
       "path": "media/impacts/glass/1045640179.wav"
      }
     ]
-   ]
+   ],
+   "knife": "hard"
   },
   "GlassFloor": {
    "layers": [
@@ -458,7 +470,8 @@
       "path": "media/impacts/glassfloor/1045640179.wav"
      }
     ]
-   ]
+   ],
+   "knife": ""
   },
   "Grass": {
    "layers": [
@@ -482,7 +495,8 @@
       "path": "media/impacts/grass/831609888.wav"
      }
     ]
-   ]
+   ],
+   "knife": "soft"
   },
   "Gravel": {
    "layers": [
@@ -538,7 +552,8 @@
       "path": "media/impacts/gravel/1046464262.wav"
      }
     ]
-   ]
+   ],
+   "knife": "soft"
   },
   "Ice": {
    "layers": [
@@ -600,7 +615,8 @@
       "path": "media/impacts/ice/989576665.wav"
      }
     ]
-   ]
+   ],
+   "knife": "hard"
   },
   "Impenetrable": {
    "layers": [
@@ -621,7 +637,8 @@
       "path": "media/impacts/impenetrable/777471784.wav"
      }
     ]
-   ]
+   ],
+   "knife": "hard"
   },
   "Linoleum": {
    "layers": [
@@ -654,7 +671,8 @@
       "path": "media/impacts/linoleum/987220570.wav"
      }
     ]
-   ]
+   ],
+   "knife": "hard"
   },
   "Metal": {
    "layers": [
@@ -684,7 +702,8 @@
       "path": "media/impacts/metal/985035294.wav"
      }
     ]
-   ]
+   ],
+   "knife": "hard"
   },
   "MetalNonResonant": {
    "layers": [
@@ -717,7 +736,8 @@
       "path": "media/impacts/metalnonresonant/1048636747.wav"
      }
     ]
-   ]
+   ],
+   "knife": "hard"
   },
   "MetalPipe": {
    "layers": [
@@ -744,7 +764,8 @@
       "path": "media/impacts/metalpipe/846368556.wav"
      }
     ]
-   ]
+   ],
+   "knife": "hard"
   },
   "MetalThin": {
    "layers": [
@@ -774,7 +795,8 @@
       "path": "media/impacts/metalthin/985035294.wav"
      }
     ]
-   ]
+   ],
+   "knife": "hard"
   },
   "Mud": {
    "layers": [
@@ -804,7 +826,8 @@
       "path": "media/impacts/mud/994134384.wav"
      }
     ]
-   ]
+   ],
+   "knife": "soft"
   },
   "PlasticHollow": {
    "layers": [
@@ -834,7 +857,8 @@
       "path": "media/impacts/plastichollow/789541639.wav"
      }
     ]
-   ]
+   ],
+   "knife": ""
   },
   "Sand": {
    "layers": [
@@ -858,7 +882,8 @@
       "path": "media/impacts/sand/678934477.wav"
      }
     ]
-   ]
+   ],
+   "knife": "soft"
   },
   "Snow": {
    "layers": [
@@ -882,7 +907,8 @@
       "path": "media/impacts/snow/678934477.wav"
      }
     ]
-   ]
+   ],
+   "knife": "soft"
   },
   "Tree": {
    "layers": [
@@ -926,7 +952,8 @@
       "path": "media/impacts/tree/944332405.wav"
      }
     ]
-   ]
+   ],
+   "knife": "hard"
   },
   "Water": {
    "layers": [
@@ -947,7 +974,8 @@
       "path": "media/impacts/water/994541043.wav"
      }
     ]
-   ]
+   ],
+   "knife": ""
   },
   "Wood": {
    "layers": [
@@ -991,7 +1019,8 @@
       "path": "media/impacts/wood/944332405.wav"
      }
     ]
-   ]
+   ],
+   "knife": "hard"
   },
   "WoodPuddle": {
    "layers": [
@@ -1041,7 +1070,23 @@
       "path": "media/impacts/woodpuddle/773521214.wav"
      }
     ]
-   ]
+   ],
+   "knife": ""
   }
+ },
+ "knife": {
+  "source": "FXC_Impact_Melee also posts Play_Wp_Melee_Knife_Hit (SB_Weapons_Base, attenuation 57456866) by SurfaceType; a surface with an empty group plays no knife layer",
+  "hard": [
+   "media/impacts/knife/635130886.wav",
+   "media/impacts/knife/837414794.wav",
+   "media/impacts/knife/75938098.wav",
+   "media/impacts/knife/623684939.wav"
+  ],
+  "soft": [
+   "media/impacts/knife/1047317866.wav",
+   "media/impacts/knife/779790628.wav",
+   "media/impacts/knife/370266010.wav",
+   "media/impacts/knife/879568375.wav"
+  ]
  }
 }

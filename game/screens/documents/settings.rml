@@ -7,9 +7,8 @@
 <body class="tb-page es-bg es-text es-head">
     <!-- port: app/lobby-bar.js and app/theme-esports.css .hall-tabs @ e2f5531 -->
     <div class="tb es-chrome es-red-bottom">
-        <div class="tb-brand">
-            <img id="brand-logo" class="brand-logo"/>
-            <span id="brand-title" class="tb-word">AimVal</span>
+        <div id="title-brand" class="tb-brand" role="img" aria-label="AimVal">
+            <span class="tb-word">AimVal</span>
         </div>
         <div class="tb-tabs">
             <button id="nav-lobby" action="leave" class="tb-tab"><div class="tb-slant"></div><span id="nav-lobby-l">VALORANT Training</span></button>
@@ -23,9 +22,11 @@
             <button id="nav-back" action="settings-back" class="es-primary">Back</button>
             <div class="tb-sens es-bg es-line">
                 <span class="tb-sens-label es-muted">Sens</span>
+                <div class="tb-stepper">
                 <button action="bar-sens" step="-0.01" class="tb-step es-muted">-</button>
                 <span id="tb-sens-val" class="tb-sens-val es-red"></span>
                 <button action="bar-sens" step="0.01" class="tb-step es-muted">+</button>
+                </div>
             </div>
         </div>
     </div>
@@ -37,6 +38,15 @@
         <div class="st-main">
             <div id="error" class="error-banner es-red-2"></div>
             <div id="st-body" class="st-scroll es-panel es-line"></div>
+        </div>
+    </div>
+    <div id="ov-dialog" class="st-import-dialog es-scrim">
+        <div class="vi-panel es-panel es-line" role="dialog" aria-label="Import OpenVAIM settings">
+            <div class="vi-head">
+                <h2 id="ov-title"></h2>
+                <button id="ov-close" action="ov-cancel" class="es-control">Close</button>
+            </div>
+            <div id="ov-body" class="vi-body"></div>
         </div>
     </div>
 </body>

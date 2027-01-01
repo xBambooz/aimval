@@ -1,4 +1,5 @@
 #include "av/input/raw_input.hpp"
+#include "av/input/retime_sample.hpp"
 
 #include "av/core/clock.hpp"
 
@@ -12,6 +13,21 @@
 
 namespace av {
 namespace {
+
+constexpr std::pair<unsigned, unsigned> typing_keys[]{
+    {0x02, '1'}, {0x03, '2'}, {0x04, '3'}, {0x05, '4'}, {0x06, '5'},
+    {0x07, '6'}, {0x08, '7'}, {0x09, '8'}, {0x0A, '9'}, {0x0B, '0'},
+    {0x0C, VK_OEM_MINUS}, {0x0D, VK_OEM_PLUS},
+    {0x10, 'Q'}, {0x11, 'W'}, {0x12, 'E'}, {0x13, 'R'}, {0x14, 'T'},
+    {0x15, 'Y'}, {0x16, 'U'}, {0x17, 'I'}, {0x18, 'O'}, {0x19, 'P'},
+    {0x1A, VK_OEM_4}, {0x1B, VK_OEM_6},
+    {0x1E, 'A'}, {0x1F, 'S'}, {0x20, 'D'}, {0x21, 'F'}, {0x22, 'G'},
+    {0x23, 'H'}, {0x24, 'J'}, {0x25, 'K'}, {0x26, 'L'},
+    {0x27, VK_OEM_1}, {0x28, VK_OEM_7}, {0x29, VK_OEM_3}, {0x2B, VK_OEM_5},
+    {0x2C, 'Z'}, {0x2D, 'X'}, {0x2E, 'C'}, {0x2F, 'V'}, {0x30, 'B'},
+    {0x31, 'N'}, {0x32, 'M'}, {0x33, VK_OEM_COMMA}, {0x34, VK_OEM_PERIOD}, {0x35, VK_OEM_2},
+    {0x56, VK_OEM_102}, {0x73, 0xC1}, {0x7D, 0xC2},
+};
 
 bool register_devices(HWND window)
 {
@@ -53,6 +69,48 @@ void add_angle(double& angle, double& error, double delta)
 
 }
 
+unsigned physical_key(unsigned scan, bool extended, unsigned fallback) noexcept
+{
+    if (!extended) {
+        for (const auto& [position, key] : typing_keys) {
+            if (position == scan) return key;
+        }
+    }
+    return fallback;
+}
+
+unsigned physical_key_scan(unsigned key) noexcept
+{
+    for (const auto& [position, code] : typing_keys) {
+        if (code == key) return position;
+    }
+    return 0;
+}
+
+unsigned window_physical_key(unsigned key, LPARAM data) noexcept
+{
+    const auto scan = static_cast<unsigned>(data >> 16) & 0xff;
+    const bool extended = (data & (1 << 24)) != 0;
+    if (scan && (key == VK_SHIFT || key == VK_CONTROL || key == VK_MENU))
+        key = MapVirtualKeyW(scan | (extended ? 0xe000 : 0), MAPVK_VSC_TO_VK_EX);
+    return physical_key(scan, extended, key);
+}
+
+unsigned physical_key_from_layout(unsigned key) noexcept
+{
+    if (!physical_key_scan(key)) return key;
+    const auto scan = MapVirtualKeyW(key, MAPVK_VK_TO_VSC_EX);
+    return physical_key(scan & 0xff, (scan & 0xff00) != 0, key);
+}
+
+bool physical_key_down(unsigned key) noexcept
+{
+    if (const auto scan = physical_key_scan(key)) {
+        if (const auto mapped = MapVirtualKeyW(scan, MAPVK_VSC_TO_VK)) key = mapped;
+    }
+    return (GetAsyncKeyState(static_cast<int>(key)) & 0x8000) != 0;
+}
+
 bool detail::MouseClip::on_window_message(UINT message, WPARAM state,
                                           decltype(&ClipCursor) apply,
                                           decltype(&GetClipCursor) query) noexcept
@@ -60,11 +118,12 @@ bool detail::MouseClip::on_window_message(UINT message, WPARAM state,
     const bool lost_focus = (message == WM_ACTIVATE && LOWORD(state) == WA_INACTIVE) ||
         (message == WM_ACTIVATEAPP && !state) ||
         (message == WM_SIZE && state == SIZE_MINIMIZED) || message == WM_KILLFOCUS;
-    if (lost_focus || message == WM_CAPTURECHANGED || message == WM_ENTERMENULOOP ||
-        message == WM_ENTERSIZEMOVE) {
+    const bool interrupted = lost_focus || message == WM_CAPTURECHANGED ||
+        message == WM_ENTERMENULOOP || message == WM_ENTERSIZEMOVE;
+    if (interrupted) {
         update(nullptr, apply, query);
     }
-    return lost_focus;
+    return interrupted;
 }
 
 void detail::MouseClip::update(const RECT* bounds, decltype(&ClipCursor) apply,
@@ -109,6 +168,11 @@ LRESULT CALLBACK RawInput::window_message(HWND window, UINT message, WPARAM stat
         // Losing and regaining focus can both happen between two frame drains.
         input.capture_interrupted_ = true;
     }
+    if (const auto button = detail::window_side_button(message, state);
+        button && input.captured_ && !input.capture_interrupted_ && input.window_->focused()) {
+        input.window_side_edges_.push_back({button, message != WM_XBUTTONUP, qpc_now()});
+        return TRUE;
+    }
     return DefSubclassProc(window, message, state, data);
 }
 
@@ -129,6 +193,15 @@ void RawInput::set_capture(bool capture)
 {
     if (!capture) clip_.update(nullptr);
     if (capture != captured_) {
+        if (capture) {
+            // A repeated keydown after closing settings or refocusing must not
+            // start an action with a key that was already held outside capture.
+            std::bitset<256> held;
+            for (unsigned key = 1; key < 255; ++key) {
+                if (physical_key_down(key)) held.set(key);
+            }
+            block_held_keys(held);
+        }
         if (!register_devices(capture ? window_->handle() : nullptr)) {
             input_error("RegisterRawInputDevices");
         }
@@ -181,7 +254,7 @@ bool RawInput::drain_buffered()
             return true;
         }
         note_batch(count);
-        if (captured_) {
+        if (captured_ && !capture_interrupted_) {
             consume(std::as_bytes(std::span{buffer_}), count, qpc_now());
         } else {
             stats_.discarded_reports += count;
@@ -198,19 +271,33 @@ void RawInput::drain_messages()
     while (PeekMessageW(&message, nullptr, WM_INPUT, WM_INPUT, PM_REMOVE)) {
         // GetRawInputData needs the same alignment the buffered path keeps.
         UINT size = static_cast<UINT>(buffer_.size() * sizeof(std::uint64_t));
-        const UINT bytes = GetRawInputData(reinterpret_cast<HRAWINPUT>(message.lParam), RID_INPUT,
-                                           buffer_.data(), &size, sizeof(RAWINPUTHEADER));
+        const auto handle = reinterpret_cast<HRAWINPUT>(message.lParam);
+        UINT bytes = GetRawInputData(handle, RID_INPUT, buffer_.data(), &size, sizeof(RAWINPUTHEADER));
+        DWORD error = bytes == UINT(-1) ? GetLastError() : ERROR_SUCCESS;
+        if (error == ERROR_INSUFFICIENT_BUFFER &&
+            GetRawInputData(handle, RID_INPUT, nullptr, &size, sizeof(RAWINPUTHEADER)) == 0) {
+            const std::size_t needed = (std::size_t{size} + 7) / 8;
+            if (needed > buffer_.size() && needed <= max_buffer_words) {
+                buffer_.resize(needed);
+                ++stats_.buffer_grows;
+                bytes = GetRawInputData(handle, RID_INPUT, buffer_.data(), &size, sizeof(RAWINPUTHEADER));
+                if (bytes == UINT(-1)) error = GetLastError();
+            }
+        }
+        if (bytes == UINT(-1)) {
+            ++stats_.api_errors;
+            stats_.last_error_code = error;
+        }
         // We removed WM_INPUT ourselves. Windows still needs to clean up the
         // original foreground message, including on a skipped or stale report.
         if (GET_RAWINPUT_CODE_WPARAM(message.wParam) == RIM_INPUT) {
             DefWindowProcW(message.hwnd, message.message, message.wParam, message.lParam);
         }
-        // A report whose data is already gone (device removed) is skipped, not an error.
         if (bytes == UINT(-1) || bytes == 0) {
             continue;
         }
         ++batch;
-        if (!captured_) {
+        if (!captured_ || capture_interrupted_) {
             ++stats_.discarded_reports;
             continue;
         }
@@ -253,52 +340,66 @@ InputAgeSummary RawInput::age_summary() const
 const InputSample& RawInput::drain(bool capture)
 {
     begin_sample();
+    // If capture ended during the late drain, hand its remaining releases to gameplay.
+    if (!captured_) std::swap(sample_, late_sample_);
     const bool interrupted = std::exchange(capture_interrupted_, false);
-    set_capture(!interrupted && capture && window_ && window_->focused());
+    const bool acquire = !interrupted && capture && window_ && window_->focused();
+    // Queued reports from before capture belong to the previous input owner.
+    if (acquire && !captured_) read_queued_reports();
+    if (!acquire && !captured_ && held_.any()) release_state(qpc_now());
+    set_capture(acquire && window_->focused());
+    read_queued_reports();
+    if (captured_) finish_sample();
+    return sample_;
+}
+
+const InputSample* RawInput::drain_late()
+{
+    if (!captured_ || capture_interrupted_ || smooth_aim() || !window_->focused()) {
+        return nullptr;
+    }
+    begin_sample();
+    read_queued_reports();
+    if (captured_) finish_sample();
+    finish_late_sample();
+    return captured_ ? &late_sample_ : nullptr;
+}
+
+void RawInput::read_queued_reports()
+{
     if (standard_ || !drain_buffered()) {
         if (!standard_) ++stats_.fallback_drains;
         drain_messages();
     }
     // PeekMessageW can deliver a sent focus change while draining WM_INPUT.
     // Cancel this sample before any of it reaches smoothing or the simulation.
-    if (std::exchange(capture_interrupted_, false) && captured_) {
+    const bool interrupted = std::exchange(capture_interrupted_, false);
+    if (captured_ && (interrupted || !window_->focused())) {
         set_capture(false);
     }
-    if (captured_) finish_sample();
-    return sample_;
+    if (captured_) finish_side_buttons(window_side_edges_);
+    window_side_edges_.clear();
+}
+
+void RawInput::finish_side_buttons(std::span<const KeyEdge> window_edges)
+{
+    if (window_edges.empty()) return;
+    unsigned raw_buttons = 0;
+    for (const auto& event : sample_.edges) {
+        if (event.key == VK_XBUTTON1 || event.key == VK_XBUTTON2)
+            raw_buttons |= 1u << (event.key - VK_XBUTTON1);
+    }
+    for (const auto& event : window_edges) {
+        if ((event.key == VK_XBUTTON1 || event.key == VK_XBUTTON2) &&
+            !(raw_buttons & (1u << (event.key - VK_XBUTTON1))))
+            edge(event.key, event.down, event.qpc);
+    }
 }
 
 void RawInput::finish_sample()
 {
-    // Always consume the immediate path too: switching smoothing off flushes
-    // the previous frame's pending counts into it.
-    const bool smooth = retimer_.enabled();
-    const bool mouse_press = smooth && std::ranges::any_of(sample_.edges, [](const auto& edge) {
-        return edge.down && edge.key >= VK_LBUTTON && edge.key <= VK_XBUTTON2;
-    });
-    const double now_ms = smooth ? static_cast<double>(monotonic_ns()) / 1'000'000.0 : 0;
-    const auto raw_dx = sample_.dx;
-    const auto raw_dy = sample_.dy;
-    retimer_.feed(sample_.dx, sample_.dy, now_ms);
-    const auto delta = retimer_.take(now_ms - MouseRetimer::delay_ms, mouse_press);
-    sample_.dx = delta.dx;
-    sample_.dy = delta.dy;
-    if (smooth || delta.dx != raw_dx || delta.dy != raw_dy) {
-        // Parity mode never gets here. Smooth aim, or the flush that follows turning it off,
-        // moves motion in time, so click-time orientation no longer exists. Replace the motion
-        // with one event holding the retimed counts, ahead of the key events.
-        std::erase_if(sample_.events, [](const InputEvent& event) {
-            return event.kind == InputEvent::Kind::motion;
-        });
-        if (delta.dx || delta.dy) {
-            InputEvent merged;
-            merged.dx = delta.dx;
-            merged.dy = delta.dy;
-            merged.qpc = qpc_now();
-            merged.sequence = next_sequence_++;
-            sample_.events.insert(sample_.events.begin(), merged);
-        }
-    }
+    const double now_ms = retimer_.enabled() ? static_cast<double>(monotonic_ns()) / 1'000'000.0 : 0;
+    detail::retime_sample(sample_, retimer_, now_ms, next_sequence_, qpc_now);
     stats_.max_events_in_sample = std::max<std::uint64_t>(stats_.max_events_in_sample,
                                                          sample_.events.size());
     if (diagnostics_) {
@@ -318,7 +419,7 @@ void RawInput::begin_sample()
 {
     sample_.dx = 0;
     sample_.dy = 0;
-    sample_.wheel = 0;
+    sample_.clear_wheel();
     sample_.edges.clear();
     sample_.events.clear();
     has_motion_ = false;
@@ -326,14 +427,16 @@ void RawInput::begin_sample()
 
 void RawInput::release_state(std::int64_t qpc)
 {
+    // Late edges already changed held_, even though gameplay has not seen them yet.
+    sample_.prepend(late_sample_);
+    late_sample_ = {};
     sample_.dx = 0;
     sample_.dy = 0;
-    sample_.wheel = 0;
-    wheel_rest_ = 0;
+    discard_wheel();
     retimer_.clear();
     has_motion_ = false;
-    // edge() only records transitions. A first up releases an already published
-    // press. A first down and any subsequent changes belong to the canceled sample.
+    // Keep first releases, including keys held by the simulation across an overlay.
+    // A first down and any subsequent changes belong to the canceled sample.
     decltype(held_) changed;
     std::size_t kept = 0;
     for (const auto event : sample_.edges) {
@@ -358,7 +461,12 @@ void RawInput::release_state(std::int64_t qpc)
 
 void RawInput::edge(unsigned key, bool down, std::int64_t qpc)
 {
-    if (key >= 255 || held_[key] == down) {
+    // The simulation can have seen an overlay press while raw capture was off.
+    if (key >= 255 || (down && held_[key])) {
+        return;
+    }
+    if (blocked_until_release_[key]) {
+        if (!down) blocked_until_release_.reset(key);
         return;
     }
     held_[key] = down;
@@ -423,7 +531,9 @@ void RawInput::consume(std::span<const std::byte> bytes, unsigned count, std::in
         const auto* data = bytes.data() + payload_offset;
         const auto payload_size = header.dwSize - payload_offset;
 
-        if (header.dwType == RIM_TYPEKEYBOARD && payload_size >= sizeof(RAWKEYBOARD)) {
+        if (GET_RAWINPUT_CODE_WPARAM(header.wParam) != RIM_INPUT) {
+            ++stats_.discarded_reports;
+        } else if (header.dwType == RIM_TYPEKEYBOARD && payload_size >= sizeof(RAWKEYBOARD)) {
             RAWKEYBOARD key{};
             std::memcpy(&key, data, sizeof(key));
             unsigned code = key.VKey;
@@ -435,6 +545,7 @@ void RawInput::consume(std::span<const std::byte> bytes, unsigned count, std::in
             } else if (code == VK_MENU) {
                 code = extended ? VK_RMENU : VK_LMENU;
             }
+            if (!(key.Flags & RI_KEY_E1)) code = physical_key(key.MakeCode, extended, code);
             if (code != 0) {
                 edge(code, (key.Flags & RI_KEY_BREAK) == 0, qpc);
             }
@@ -467,8 +578,18 @@ void RawInput::consume(std::span<const std::byte> bytes, unsigned count, std::in
                 const int delta = static_cast<short>(mouse.usButtonData);
                 if ((delta > 0) != (wheel_rest_ > 0)) wheel_rest_ = 0;
                 wheel_rest_ += delta;
-                sample_.wheel += wheel_rest_ / WHEEL_DELTA;
+                if (const int notches = wheel_rest_ / WHEEL_DELTA; notches != 0) {
+                    sample_.wheel += notches;
+                    sample_.wheel_runs.push_back(notches);
+                }
                 wheel_rest_ %= WHEEL_DELTA;
+            }
+            if (mouse.usButtonFlags & RI_MOUSE_HWHEEL) {
+                const int delta = static_cast<short>(mouse.usButtonData);
+                if ((delta > 0) != (hwheel_rest_ > 0)) hwheel_rest_ = 0;
+                hwheel_rest_ += delta;
+                sample_.hwheel += hwheel_rest_ / WHEEL_DELTA;
+                hwheel_rest_ %= WHEEL_DELTA;
             }
         }
         if (i + 1 < count) {
@@ -518,7 +639,14 @@ void InputSample::prepend(const InputSample& earlier)
     }
     dx += earlier.dx;
     dy += earlier.dy;
+    if (wheel_runs.empty() && wheel) wheel_runs.push_back(wheel);
+    if (earlier.wheel_runs.empty()) {
+        if (earlier.wheel) wheel_runs.insert(wheel_runs.begin(), earlier.wheel);
+    } else {
+        wheel_runs.insert(wheel_runs.begin(), earlier.wheel_runs.begin(), earlier.wheel_runs.end());
+    }
     wheel += earlier.wheel;
+    hwheel += earlier.hwheel;
     edges.insert(edges.begin(), earlier.edges.begin(), earlier.edges.end());
     if (earlier.events.empty() && (earlier.dx || earlier.dy)) {
         InputEvent motion_event;

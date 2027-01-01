@@ -1,5 +1,6 @@
 #include "drill_runtime.hpp"
 #include "weapon_model.hpp"
+#include <av/sim/weapon_fire_sound.hpp>
 
 #include <algorithm>
 #include <numbers>
@@ -22,16 +23,15 @@ bool shot_hits(double yaw, double pitch, double distance, const Settings& rules)
     return x * x + y * y <= 1;
 }
 
-bool can_see(const Frame& frame, Vec3 origin, Vec3 delta, double distance)
+bool can_see(const Frame& frame, Vec3 origin, Vec3 delta, double distance,
+             std::uint32_t* blocker = nullptr)
 {
     const double limit = distance - frame.settings.minTargetDistance;
     if (limit <= 0) {
         return true;
     }
-    const auto walls = frame.projectiles.crossings(origin, delta / distance, limit);
-    return std::ranges::none_of(walls, [](const SurfaceCrossing& crossing) {
-        return crossing.surface != ShotSurface::ignored && crossing.surface != ShotSurface::free;
-    }) && (!frame.botSmokes || !smoke_blocks(origin, origin + delta, frame));
+    return !frame.projectiles.opaque_crossing(origin, delta / distance, limit, blocker, ShotSurface::free)
+        && (!frame.botSmokes || !smoke_blocks(origin, origin + delta, frame));
 }
 
 }
@@ -45,12 +45,16 @@ bool sight_clear(const Frame& frame, Vec3 origin)
 // port: app/site/next/js/BiMsX6Xn.js (beautified 46860-46950, 47007-47179) @f74986c
 void update_shooter(Bot& bot, const ShooterBehavior& behavior, const Frame& frame)
 {
+    if (static_cast<std::int64_t>(frame.tick) < bot.hush.noFireUntil) return;
     const auto& s = frame.settings;
     if (!bot.view.alive) {
         bot.readyTick = bot.seenTick = bot.resumeTick = bot.reloadTick = -1;
         bot.magazine = -1;
         bot.shooterPosition.reset();
         bot.shooterWeapon = {};
+        bot.view.heldWeapon = {};
+        bot.view.reloadStartTick = -1;
+        bot.view.scoped = false;
         bot.combatHold = false;
         return;
     }
@@ -65,6 +69,8 @@ void update_shooter(Bot& bot, const ShooterBehavior& behavior, const Frame& fram
     const bool cadence = behavior.cadence == "weapon";
     const bool zoom = !weapon.levels.empty()
         && (bot.actor->body.weaponPose == "ads" || weapon.levels.front().scoped);
+    bot.view.heldWeapon = weapon.id;
+    bot.view.scoped = zoom && weapon.levels.front().scoped;
     if (bot.magazine < 0) {
         bot.magazine = weapon.magazineSize;
         bot.shooterWeapon = equip_weapon(weapon);
@@ -73,6 +79,7 @@ void update_shooter(Bot& bot, const ShooterBehavior& behavior, const Frame& fram
     if (bot.reloadTick >= 0 && frame.tick >= bot.reloadTick) {
         bot.magazine = weapon.magazineSize;
         bot.reloadTick = -1;
+        bot.view.reloadStartTick = -1;
     }
     const auto& model = *weapon.model;
     const auto& fire = zoom && model.zoom ? *model.zoom : model.hip;
@@ -95,7 +102,8 @@ void update_shooter(Bot& bot, const ShooterBehavior& behavior, const Frame& fram
     const Vec3 origin = position + Vec3{0, eye, 0};
     const auto delta = frame.eye - origin;
     const double distance = glm::length(delta);
-    const bool sees = distance <= behavior.maxRangeM && can_see(frame, origin, delta, distance);
+    const bool sees = distance <= behavior.maxRangeM
+        && can_see(frame, origin, delta, distance, &bot.sightBlocker);
     if (sees) {
         if (bot.readyTick < 0 || frame.tick - bot.seenTick > s.sightGraceTicks) {
             const auto reaction = bot.peeked ? behavior.rePeekReaction.value_or(behavior.reaction)
@@ -172,11 +180,22 @@ void update_shooter(Bot& bot, const ShooterBehavior& behavior, const Frame& fram
     bot.pendingShot = DrillEnemyShot{bot.view.id, hits > 0, zone,
         hits * weapon_damage(weapon, zone, distance), distance, 0, origin,
         {-std::sin(aimYaw) * horizontal, std::sin(aimPitch), -std::cos(aimYaw) * horizontal}};
-    if (cadence && --bot.magazine <= 0) {
-        bot.reloadTick = frame.tick + ticks(weapon.reloadSeconds);
+    bot.pendingShot->weaponAction = true;
+    if (cadence) {
+        if (--bot.magazine <= 0) {
+            bot.pendingShot->last = true;
+            bot.reloadTick = frame.tick + ticks(weapon.reloadSeconds);
+            bot.view.reloadStartTick = frame.tick;
+        }
+        if (weapon.id == "stinger" || weapon.id == "outlaw") {
+            bot.pendingShot->fireSound = weapon_fire_sound(weapon.id, bot.magazine, zoom, -1, false);
+        }
     }
-    bot.nextFireTick = frame.tick + (cadence ? interval
-        : ticks(bot.rng.range(behavior.fireInterval.value_or(s.fireInterval))));
+    const auto pause = cadence ? interval
+        : ticks(bot.rng.range(behavior.fireInterval.value_or(s.fireInterval)));
+    // hush-kit-v2: a concussed bot fires slower.
+    bot.nextFireTick = frame.tick + (bot.hush.fireScale < 1
+        ? static_cast<std::int64_t>(static_cast<double>(pause) / bot.hush.fireScale) : pause);
 }
 
 }

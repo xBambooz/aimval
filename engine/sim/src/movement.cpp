@@ -290,9 +290,13 @@ void MovementRules::ground_velocity(PlayerState& player, Vec3 wish, bool moving,
         z += wish.z * accel * tick_seconds;
     }
     const double nextSpeed = length(x, z);
-    const double excess = nextSpeed - speed_cap(mode, multiplier, modifiers);
+    const double capMultiplier = tagCapOnly_ ? multiplier * tag_scale(player) : multiplier;
+    const double excess = nextSpeed - speed_cap(mode, capMultiplier, modifiers);
     if (excess > 0) {
-        const double decay = modifiers.aboveMaxDecayOverride.value_or(aboveMaxDecay_);
+        const double baseDecay = player.landSlowIntensity > 0
+            ? std::max(aboveMaxDecay_, landSlowAboveMaxDecay_) : aboveMaxDecay_;
+        const double decay = modifiers.aboveMaxDecayOverride.value_or(
+            baseDecay * tag_above_max_braking(player));
         const double keep = std::max(0.0, nextSpeed - std::min(decay * tick_seconds, excess));
         x *= keep / nextSpeed;
         z *= keep / nextSpeed;
@@ -305,7 +309,8 @@ void MovementRules::ground_velocity(PlayerState& player, Vec3 wish, bool moving,
 void MovementRules::air_velocity(PlayerState& player, Vec3 wish, bool moving, bool diagonal,
                                   double multiplier, const MovementModifiers& modifiers) const
 {
-    const double accel = base_.accel * air_.accel * multiplier * modifiers.accelMultiplier;
+    const double speedLimit = modifiers.airSpeedLimit.value_or(airSpeedLimit_);
+    const double accel = modifiers.airAccel.value_or(air_accel()) * multiplier * modifiers.accelMultiplier;
     double x = player.velocity.x;
     double z = player.velocity.z;
     const double speed = length(x, z);
@@ -323,7 +328,7 @@ void MovementRules::air_velocity(PlayerState& player, Vec3 wish, bool moving, bo
         if (cosine <= counterSteerCos_) {
             gain *= counterSteerMult_;
         }
-        if (diagonal && speed > airSpeedLimit_ && cosine < diagonalAngleCos_ && cosine > 0) {
+        if (diagonal && speed > speedLimit && cosine < diagonalAngleCos_ && cosine > 0) {
             wish.x -= dirX * cosine;
             wish.z -= dirZ * cosine;
             const double perpendicular = length(wish.x, wish.z);
@@ -333,8 +338,8 @@ void MovementRules::air_velocity(PlayerState& player, Vec3 wish, bool moving, bo
             }
         }
         const double projected = x * wish.x + z * wish.z;
-        if (projected + gain > airSpeedLimit_) {
-            gain = std::max(airSpeedLimit_ - projected, 0.0);
+        if (projected + gain > speedLimit) {
+            gain = std::max(speedLimit - projected, 0.0);
         }
         x += wish.x * gain;
         z += wish.z * gain;
@@ -342,10 +347,18 @@ void MovementRules::air_velocity(PlayerState& player, Vec3 wish, bool moving, bo
     const double nextSpeed = length(x, z);
     const double excess = nextSpeed - speed_cap(air_, multiplier, modifiers);
     if (excess > 0) {
-        const double decay = modifiers.aboveMaxDecayOverride.value_or(aboveMaxDecay_);
+        const double baseDecay = player.landSlowIntensity > 0
+            ? std::max(aboveMaxDecay_, landSlowAboveMaxDecay_) : aboveMaxDecay_;
+        const double decay = modifiers.aboveMaxDecayOverride.value_or(
+            baseDecay * tag_above_max_braking(player));
         const double keep = std::max(0.0, nextSpeed - std::min(decay * tick_seconds, excess));
         x *= keep / nextSpeed;
         z *= keep / nextSpeed;
+    }
+    if (player.hitTagPostJump && player.hitTagType >= 0) {
+        const double drag = std::max(0.0, 1.0 - tag_post_jump_drag(player) * tick_seconds);
+        x *= drag;
+        z *= drag;
     }
     player.velocity.x = x;
     player.velocity.z = z;
@@ -363,24 +376,58 @@ ViewAngles MovementRules::mouse_look(ViewAngles view, double dx, double dy,
 void MovementRules::step(PlayerState& player, const MovementInput& input, const CollisionWorld& world,
                           MovementModifiers modifiers) const
 {
+    const Capsule& shape = modifiers.shape ? *modifiers.shape : capsule_;
     player.view = input.view;
     // Rope traversal replaces ordinary movement while attached; a detach this tick falls
     // through to the normal step so the jump keeps its air control.
-    if (player.ropeIndex >= 0 || input.use) {
+    if (player.ropeIndex >= 0 || input.use || player.ropeTicks < (1 << 24)) {
         if (rope_step(player, input, world)) return;
     }
+    const bool wasGrounded = player.grounded;
+    const double oldHalf = shape.half_height(player.crouchAmount);
+    bool stuckUncrouching = false;
     const double crouchDelta = tick_seconds / crouchTransition_;
-    player.crouchAmount = input.crouch ? std::min(1.0, player.crouchAmount + crouchDelta)
-                                       : std::max(0.0, player.crouchAmount - crouchDelta);
+    if (input.crouch) {
+        player.crouchAmount = std::min(1.0, player.crouchAmount + crouchDelta);
+    } else if (player.crouchAmount > 0) {
+        const double next = std::max(0.0, player.crouchAmount - crouchDelta);
+        // On the ground require full headroom. In flight extend down one tick at a time.
+        const double half = wasGrounded ? shape.halfHeight : shape.half_height(next);
+        const double center = wasGrounded ? half : 2 * oldHalf - half;
+        if (world.overlaps_capsule(player.position + Vec3(0, center, 0),
+                                   shape.radius, half - shape.radius)) {
+            stuckUncrouching = true;
+        } else {
+            player.crouchAmount = next;
+        }
+    }
+    Capsule activeCapsule = shape;
+    activeCapsule.halfHeight = shape.half_height(player.crouchAmount);
+    if (!wasGrounded) {
+        // Keep the capsule top fixed. Measure jump and fall distances in the same feet frame.
+        const double lift = 2 * (oldHalf - activeCapsule.halfHeight);
+        player.position.y += lift;
+        player.jumpStartY += lift;
+        player.jumpHighY += lift;
+    }
+    const bool crouched = input.crouch || stuckUncrouching;
     if (input.jump && player.grounded) {
         player.grounded = false;
         player.velocity.y = launch_ * (1 + (crouchHop_ - 1) * player.crouchAmount);
         player.jumpStartY = player.position.y;
         player.jumpHighY = player.position.y;
         player.landSlowIntensity = 0;
+        // Preserve the launch multipliers already applied to this jump.
+        if (modifiers.jumpVelocity) {
+            player.velocity.y = launch_ != 0 ? player.velocity.y * (*modifiers.jumpVelocity / launch_)
+                : *modifiers.jumpVelocity * (1 + (crouchHop_ - 1) * player.crouchAmount);
+        }
     }
 
     const bool airborne = !player.grounded;
+    if (wasGrounded && airborne && player.hitTagType >= 0) {
+        player.hitTagPostJump = true;
+    }
     const double lastVertical = player.velocity.y;
     if (airborne) {
         player.velocity.y -= gravity_ * modifiers.gravityScale * tick_seconds;
@@ -399,33 +446,44 @@ void MovementRules::step(PlayerState& player, const MovementInput& input, const 
     const Vec3 wish(cosine * right - sine * forward, 0, -sine * right - cosine * forward);
 
     const double gunRatio = modifiers.weaponRunSpeed / base_.maxSpeed;
+    const auto limitAirSpeed = [&] {
+        if (!modifiers.airborneRunSpeedOverride || modifiers.forceVelocity || gliding) return;
+        const double ratio = *modifiers.airborneRunSpeedOverride / base_.maxSpeed;
+        const double limit = speed_cap(air_, ratio, modifiers);
+        movement_math::cap_horizontal_speed(player.velocity.x, player.velocity.z, limit);
+    };
     if (modifiers.forceVelocity || gliding) {
         // Forced movement keeps its captured velocity; glide force already ran.
     } else if (airborne) {
         const bool diagonal = std::abs(right) > diagonalAxisMin_
             && std::abs(forward) > diagonalAxisMin_;
-        air_velocity(player, wish, magnitude > 0, diagonal, gunRatio, modifiers);
+        // Jumping changes grounded before this branch, including the launch
+        // tick. Strip inherited sprint bonus before ordinary melee air control.
+        limitAirSpeed();
+        const double airRatio = modifiers.airborneRunSpeedOverride
+            ? *modifiers.airborneRunSpeedOverride / base_.maxSpeed : gunRatio;
+        air_velocity(player, wish, magnitude > 0, diagonal, airRatio, modifiers);
     } else {
-        const auto& mode = input.crouch ? crouch_ : (input.walk ? walk_ : run_);
+        const auto& mode = crouched ? crouch_ : (input.walk ? walk_ : run_);
         double landMultiplier = 1;
         if (player.landSlowIntensity > 0) {
             const double t = player.landSlowElapsed / landSlowDuration_;
             landMultiplier = 1 + (curve(landCurve_, t) - 1) * player.landSlowIntensity;
         }
-        const double tagMultiplier = tag_scale(player);
+        const double tagMultiplier = tagCapOnly_ ? 1.0 : tag_scale(player);
         ground_velocity(player, wish, magnitude > 0, mode,
-                        gunRatio * (modifiers.zoomMoveRatio * landMultiplier * tagMultiplier), input.crouch,
+                        gunRatio * (modifiers.zoomMoveRatio * landMultiplier * tagMultiplier), crouched,
                         modifiers);
     }
 
     // port: BiMsX6Xn.js:48 (__aimBotClip) @91eb5be.
     double pushX = 0, pushZ = 0;
     for (const auto& bot : modifiers.blockers) {
-        const double botHeight = bot.height > 0 ? bot.height : 1.96 * bot.scale;
+        const double botHeight = bot.height > 0 ? bot.height : 2.0 * shape.halfHeight * bot.scale;
         if (player.position.y >= bot.position.y + botHeight
-            || player.position.y + 1.96 - .6 * player.crouchAmount <= bot.position.y) continue;
-        const double radius = bot.radius > 0 ? capsule_.radius + bot.radius
-                                             : capsule_.radius + .2 * bot.scale;
+            || player.position.y + 2.0 * activeCapsule.halfHeight <= bot.position.y) continue;
+        const double radius = bot.radius > 0 ? shape.radius + bot.radius
+                                             : shape.radius + .2 * bot.scale;
         const double dx = player.position.x - bot.position.x;
         const double dz = player.position.z - bot.position.z;
         const double distance2 = dx * dx + dz * dz;
@@ -446,16 +504,19 @@ void MovementRules::step(PlayerState& player, const MovementInput& input, const 
             pushZ += nz * push;
         }
     }
-    const Vec3 offset(0, capsule_.halfHeight, 0);
+    const Vec3 offset(0, activeCapsule.halfHeight, 0);
     const Vec3 displacement(player.velocity.x * tick_seconds + pushX, rise,
                             player.velocity.z * tick_seconds + pushZ);
-    const auto collision = world.move(player.position + offset, displacement, capsule_,
+    const auto collision = world.move(player.position + offset, displacement, activeCapsule,
                                       player.grounded);
     player.position = collision.center - offset;
     player.hitWall = collision.hitWall;
     player.wallNormal = collision.wallNormal;
     if (collision.hitCeiling && player.velocity.y > 0) {
-        player.velocity.y = 0;
+        const auto normal = collision.ceilingNormal;
+        const double into = glm::dot(player.velocity, normal);
+        if (!activeCapsule.flatFoot) player.velocity.y = 0;
+        else if (into < 0) player.velocity.y = std::max(0.0, player.velocity.y - normal.y * into);
     }
     if (collision.hitWall) {
         const Vec3 normal = collision.wallNormal;
@@ -466,7 +527,25 @@ void MovementRules::step(PlayerState& player, const MovementInput& input, const 
         }
     }
 
+    if (!collision.grounded && collision.slideNormal != Vec3(0)) {
+        const double into = glm::dot(player.velocity, collision.slideNormal);
+        if (into < 0) player.velocity -= collision.slideNormal * into;
+    }
     player.grounded = collision.grounded;
+    // Allow a jump out of an unwalkable pocket after half a second of trying to move.
+    if (activeCapsule.flatFoot) {
+        const Vec3 moved = player.position - player.wedgedAt;
+        if (player.grounded || glm::dot(moved, moved) > 0.05 * 0.05 || collision.slideNormal == Vec3(0)) {
+            player.wedgedAt = player.position;
+            player.wedgedTicks = 0;
+        } else if (magnitude > 0) {
+            ++player.wedgedTicks;
+        }
+        player.grounded |= player.wedgedTicks >= tick_rate / 2;
+    }
+    // Walking off a ledge is recognized by collision after ground acceleration.
+    // Start the next airborne tick without retaining the ground sprint bonus.
+    if (!airborne && !player.grounded) limitAirSpeed();
     if (airborne && player.grounded) {
         const double top = std::max(player.jumpHighY, player.position.y);
         const double fall = top - player.position.y;
@@ -482,22 +561,30 @@ void MovementRules::step(PlayerState& player, const MovementInput& input, const 
             player.jumpStartY = player.position.y;
             player.jumpHighY = player.position.y;
             player.landSlowIntensity = 0;
+            if (wasGrounded && player.hitTagType >= 0) {
+                player.hitTagPostJump = true;
+            }
         }
         player.jumpHighY = std::max(player.jumpHighY, player.position.y);
     } else {
         player.velocity.y = 0;
+        player.hitTagPostJump = false;
     }
     if (player.landSlowElapsed >= landSlowDuration_) {
         player.landSlowIntensity = 0;
     }
     if (player.hitTagType >= 0) {
         if (player.grounded) {
+            player.hitTagPostJump = false;
             player.hitTagElapsed += tick_seconds;
+        } else if (!airborne) {
+            player.hitTagPostJump = true;
         }
         if (static_cast<std::size_t>(player.hitTagType) >= hitTagCurves.size()
             || player.hitTagElapsed >= hitTagCurves[player.hitTagType][0]) {
             player.hitTagType = -1;
             player.hitTagElapsed = 0;
+            player.hitTagPostJump = false;
         }
     }
     const bool stationary = length(player.velocity.x, player.velocity.z) == 0
@@ -542,8 +629,13 @@ bool MovementRules::rope_step(PlayerState& player, const MovementInput& input,
                               const CollisionWorld& world) const
 {
     const auto ropes = world.ropes();
+    if (rope_attached(player) && static_cast<std::size_t>(player.ropeIndex) >= ropes.size()) {
+        rope_detach(player, player.velocity, player.velocity.y);
+        return false;
+    }
     if (ropes.empty()) return false;
-    if (!rope_attached(player)) {
+    const bool wasAttached = rope_attached(player);
+    if (!wasAttached) {
         // The unattached counter is the post-detach cooldown; cap it so a long session cannot
         // overflow before the next grab.
         player.ropeTicks = std::min(player.ropeTicks + 1, 1 << 24);
@@ -556,19 +648,13 @@ bool MovementRules::rope_step(PlayerState& player, const MovementInput& input,
         rope_attach(player, target.index, ropes[static_cast<std::size_t>(target.index)]);
     }
     const auto index = static_cast<std::size_t>(player.ropeIndex);
-    if (player.ropeIndex < 0 || index >= ropes.size()) {
-        rope_detach(player, {}, 0);
-        return false;
-    }
     const MapRope& rope = ropes[index];
     player.ropeTicks += 1;
-    player.crouchAmount = std::max(
-        0.0, player.crouchAmount - tick_seconds / std::max(0.01, crouchTransition_));
     const Vec3 tangent = rope_tangent(rope, player.ropeT);
     const double speed = player.ropeSpeed;
-    if (input.jump) {
-        const double forwardX = std::cos(input.view.yaw);
-        const double forwardZ = -std::sin(input.view.yaw);
+    if (wasAttached && input.jump && rope.detachAnywhere) {
+        const double forwardX = -std::sin(input.view.yaw);
+        const double forwardZ = -std::cos(input.view.yaw);
         const double run = rope.runSpeed / 100.0;
         player.jumpStartY = player.position.y;
         player.jumpHighY = player.position.y;
@@ -577,7 +663,7 @@ bool MovementRules::rope_step(PlayerState& player, const MovementInput& input,
                              forwardZ * run + tangent.z * speed}, launch_);
         return false;
     }
-    if (input.use && rope_can_detach(player, rope)) {
+    if (wasAttached && input.use && rope_can_detach(player, rope)) {
         rope_detach(player, tangent * speed, tangent.y * speed);
         return false;
     }
@@ -592,7 +678,7 @@ bool MovementRules::rope_step(PlayerState& player, const MovementInput& input,
     const double drive = along * tangent.x + vertical * tangent.y + sideways * tangent.z
         + ropeClimbForward * input.forward;
     const double run = (input.walk ? rope.walkSpeed : rope.runSpeed) / 100.0;
-    const double target = drive > 1e-12 ? run : drive < -1e-12 ? -run : 0;
+    const double target = rope.automatic || drive > 1e-12 ? run : drive < -1e-12 ? -run : 0;
     const double force = (target == 0 ? rope.braking : rope.accel) / 100.0;
     const double next = speed + std::clamp(target - speed, -force * tick_seconds,
                                            force * tick_seconds);
@@ -626,6 +712,7 @@ bool MovementRules::rope_step(PlayerState& player, const MovementInput& input,
     player.ropeOffsetZ = oz;
     player.ropePull = pull;
     player.stationaryTicks = next != 0 ? 0 : player.stationaryTicks + 1;
+    player.inKillVolume = world.in_kill_volume(player.position);
     if (next > 0 && t >= total - ropeEndEpsilon) {
         rope_detach(player, {end.x * next, 0, end.z * next}, 0);
         return true;
@@ -695,10 +782,29 @@ int TickAccumulator::advance(double seconds)
         return 0;
     }
     remainder_ += seconds;
+    if (remainder_ < tick_seconds) return 0;
     const double ticks = std::floor(remainder_ / tick_seconds);
     remainder_ = std::max(0.0, remainder_ - ticks * tick_seconds);
     constexpr double maxTicks = 8;
     return static_cast<int>(std::min(ticks, maxTicks));
+}
+
+bool TickAccumulator::borrow()
+{
+    if (remainder_ < 0) return false;
+    remainder_ -= tick_seconds;
+    return true;
+}
+
+std::int8_t bullet_hit_tag_type(std::string_view weaponId, bool wallbang, double distanceMeters,
+                                  std::size_t pelletIndex, bool buckyAlternate) noexcept
+{
+    if (wallbang) {
+        return 2;
+    }
+    const bool shotgun = weaponId == "judge" || weaponId == "shorty"
+        || (weaponId == "bucky" && !(buckyAlternate && pelletIndex == 0));
+    return shotgun && distanceMeters > 10.0 ? 1 : 0;
 }
 
 double eval_tag_scale(std::int8_t tagType, double tagTime,
@@ -724,6 +830,24 @@ double tag_scale(const PlayerState& player)
     return eval_tag_scale(player.hitTagType, player.hitTagElapsed);
 }
 
+double tag_above_max_braking(const PlayerState& player)
+{
+    if (player.hitTagType < 0
+        || static_cast<std::size_t>(player.hitTagType) >= hitTagAboveMaxBraking.size()) {
+        return 1.0;
+    }
+    return hitTagAboveMaxBraking[player.hitTagType];
+}
+
+double tag_post_jump_drag(const PlayerState& player)
+{
+    if (player.hitTagType < 0
+        || static_cast<std::size_t>(player.hitTagType) >= hitTagPostJumpDrag.size()) {
+        return 0.0;
+    }
+    return hitTagPostJumpDrag[player.hitTagType];
+}
+
 void apply_hit_tag(PlayerState& player, int type)
 {
     if (type < 0 || static_cast<std::size_t>(type) >= hitTagCurves.size()) {
@@ -732,6 +856,7 @@ void apply_hit_tag(PlayerState& player, int type)
     if (hitTagCurves[type][1] <= tag_scale(player)) {
         player.hitTagType = static_cast<std::int8_t>(type);
         player.hitTagElapsed = 0;
+        player.hitTagPostJump = false;
     }
 }
 

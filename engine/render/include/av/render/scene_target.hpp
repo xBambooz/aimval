@@ -21,7 +21,8 @@ class SceneTarget
     void finish(ID3D11DeviceContext *, ID3D11RenderTargetView *output, float fade = 0);
 
   private:
-    unsigned width_{}, height_{}, samples_{};
+    Microsoft::WRL::ComPtr<ID3D11Device> device_;
+    unsigned width_{}, height_{}, samples_{}, requested_samples_{};
     bool fxaa_{};
     Microsoft::WRL::ComPtr<ID3D11Texture2D> color_, resolved_;
     Microsoft::WRL::ComPtr<ID3D11RenderTargetView> target_;

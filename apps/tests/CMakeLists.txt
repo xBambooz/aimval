@@ -1,8 +1,47 @@
 find_package(doctest CONFIG REQUIRED)
+
+# Only this library knows the checkout path. It keeps the strict cache key.
+add_library(aimval_test_paths STATIC test_paths.cpp)
+target_compile_definitions(aimval_test_paths PRIVATE
+    AV_PATH_ROOT="${PROJECT_SOURCE_DIR}" AV_PATH_CONFIG="${CMAKE_BUILD_TYPE}")
+
+# Test objects may come from another checkout, so they must never contain a path to read files from.
+function(aimval_shared_test_objects target)
+    target_link_libraries(${target} PRIVATE aimval_test_paths)
+    set(header "${PROJECT_SOURCE_DIR}/apps/tests/test_paths.hpp")
+    if(MSVC)
+        target_compile_options(${target} PRIVATE "$<$<COMPILE_LANGUAGE:CXX>:/FI${header}>")
+    else()
+        target_compile_options(${target} PRIVATE "$<$<COMPILE_LANGUAGE:CXX>:SHELL:-include ${header}>")
+    endif()
+    if(MSVC AND AIMVAL_SCCACHE)
+        # sccache reads /d1trimfile as an input file, so this one needs the dash.
+        file(TO_NATIVE_PATH "${PROJECT_SOURCE_DIR}" root)
+        target_compile_options(${target} PRIVATE "$<$<COMPILE_LANGUAGE:CXX>:-d1trimfile:${root}>")
+        set(launcher "${CMAKE_CXX_COMPILER_LAUNCHER}")
+        list(TRANSFORM launcher REPLACE "^SCCACHE_BASEDIRS=.*" "SCCACHE_BASEDIRS=${PROJECT_SOURCE_DIR}")
+        set_target_properties(${target} PROPERTIES CXX_COMPILER_LAUNCHER "${launcher}")
+    endif()
+    cmake_language(EVAL CODE "cmake_language(DEFER CALL aimval_check_shared_test_objects ${target})")
+endfunction()
+function(aimval_check_shared_test_objects target)
+    get_target_property(definitions ${target} COMPILE_DEFINITIONS)
+    get_target_property(sources ${target} SOURCES)
+    foreach(source IN LISTS sources)
+        get_source_file_property(extra "${source}" COMPILE_DEFINITIONS)
+        list(APPEND definitions ${extra})
+    endforeach()
+    string(FIND "${definitions}" "${PROJECT_SOURCE_DIR}" found)
+    if(NOT found EQUAL -1)
+        message(FATAL_ERROR "${target} has a checkout path in a definition. Put it in test_paths.cpp instead.")
+    endif()
+endfunction()
+
 find_package(ZLIB REQUIRED)
 
 add_executable(aimval_tests
     core_tests.cpp
+    import_path_containment_tests.cpp
     minimap_tests.cpp
     rope_visual_tests.cpp
     weapon_wheel_tests.cpp
@@ -19,6 +58,7 @@ add_executable(aimval_tests
     sim_weapon_benchmark.cpp
     sim_scene_doc_tests.cpp
     sim_lobby_tests.cpp
+    practice_lineups_tests.cpp
     sim_playlist_tests.cpp
     sim_studio_tests.cpp
     sim_drill_tests.cpp
@@ -35,6 +75,10 @@ add_executable(aimval_tests
 set_property(SOURCE core_tests.cpp APPEND PROPERTY COMPILE_DEFINITIONS main=aimval_doctest_main)
 set_property(SOURCE sim_trace.cpp APPEND PROPERTY COMPILE_DEFINITIONS main=aimval_movement_main)
 set_property(SOURCE sim_weapon_trace.cpp APPEND PROPERTY COMPILE_DEFINITIONS main=aimval_weapon_main)
+if(WIN32)
+    # The shipped programs use the same manifest.
+    aimval_windows_resources(aimval_tests "AimVal Tests" "aimval_tests" "aimval_tests.exe" "AimVal.Tests")
+endif()
 target_link_libraries(aimval_tests PRIVATE doctest::doctest av_sim av_core av_net unofficial::sqlite3::sqlite3)
 if(MSVC)
     target_link_options(aimval_tests PRIVATE /STACK:8388608)
@@ -49,6 +93,7 @@ if(NOT AIMVAL_HEADLESS)
     target_link_libraries(aimval_tests PRIVATE av_ui)
     target_sources(aimval_tests PRIVATE
         ui_rml_screens2_tests.cpp
+        ui_rml_control_alignment_tests.cpp
         loading_motion_tests.cpp
         ../../game/screens/i18n.cpp
         ../../game/screens/ui_preferences.cpp
@@ -58,79 +103,97 @@ if(NOT AIMVAL_HEADLESS)
     )
     target_include_directories(aimval_tests PRIVATE ../../game/screens ../client)
     target_sources(aimval_tests PRIVATE ui_settings_tests.cpp)
+    target_sources(aimval_tests PRIVATE startup_files_tests.cpp)
     target_sources(aimval_tests PRIVATE update_notify_tests.cpp)
     target_sources(aimval_tests PRIVATE online_launch_tests.cpp)
-    target_link_libraries(aimval_tests PRIVATE av_player_settings)
+    target_link_libraries(aimval_tests PRIVATE av_player_settings av_import_inputs)
     target_sources(aimval_tests PRIVATE
         assets_image_tests.cpp
         assets_pack_tests.cpp
+        import_pvs_decode_tests.cpp
         assets_scene_tests.cpp
-        ${AV_IMPORT_INPUTS}
+        ../import/agent_sources.cpp
         input_tests.cpp
         latency_tests.cpp
         render_free_camera_tests.cpp
         alloc_probe_tests.cpp
+        map_occlusion_tests.cpp
         render_pvs_tests.cpp
         render_agent_tests.cpp
         render_agent_combat_tests.cpp
+        ability_montage_tests.cpp
         render_viewmodel_tests.cpp
         sim_ads_spray.cpp
         render_viewmodel_crosshair_tests.cpp
         ../client/map_session.cpp
     )
-    if(AIMVAL_PRIVATE)
-        aimval_resolve(AV_PRIVATE_RENDER_TESTS
-            apps/tests/render_vfx_tests.cpp
-            apps/tests/render_video_tests.cpp
-            apps/tests/smoke_effect_tests.cpp)
-        target_sources(aimval_tests PRIVATE ${AV_PRIVATE_RENDER_TESTS})
-    else()
-        target_sources(aimval_tests PRIVATE render_fallback_tests.cpp)
-    endif()
+    target_sources(aimval_tests PRIVATE render_fallback_tests.cpp)
     target_include_directories(aimval_tests PRIVATE ../import ../client)
+    target_include_directories(aimval_tests SYSTEM PRIVATE ${Stb_INCLUDE_DIR})
     find_package(imgui CONFIG REQUIRED)
     target_link_libraries(aimval_tests PRIVATE ZLIB::ZLIB av_assets av_input av_latency av_render
         imgui::imgui meshoptimizer::meshoptimizer zstd::libzstd d3d11)
-    target_sources(aimval_tests PRIVATE playfix_tests.cpp ../client/drill_session.cpp
+    target_sources(aimval_tests PRIVATE replay_tests.cpp playfix_tests.cpp ../client/drill_session.cpp
         ../client/impact_emitters.cpp impact_emitters_tests.cpp
-        ../client/drill_audio.cpp ../client/drill_draw.cpp ${AV_SMOKE_DRAW} ../client/contrail_vfx.cpp ../client/bladestorm_vfx.cpp ../client/flash_fx.cpp
-        ../client/raze_vfx.cpp raze_vfx_tests.cpp
+        ../client/drill_audio.cpp ../client/hush_audio.cpp ../client/drill_draw.cpp ${AV_SMOKE_DRAW} ../client/contrail_vfx.cpp ../client/bladestorm_vfx.cpp ../client/flash_fx.cpp
+        ../client/raze_vfx.cpp raze_vfx_tests.cpp ${AV_AGENT_CUES}
         ../../game/screens/creator_map.cpp
         creator_map_tests.cpp ../../game/screens/creator_detailed.cpp player_data_tests.cpp)
-    target_sources(aimval_tests PRIVATE mode_presentation_tests.cpp
+    target_sources(aimval_tests PRIVATE player_rank_tests.cpp mode_presentation_tests.cpp
         ../client/online_session.cpp
-        ../client/ingame_hud.cpp ../client/ability_screen_fx.cpp death_camera_tests.cpp ../client/death_camera.cpp killfeed_tests.cpp lobby_chat_tests.cpp
+        ../client/ingame_hud.cpp ../client/chat_hud.cpp ../client/match_chat_emoji.cpp ../client/ability_screen_fx.cpp death_camera_tests.cpp ../client/death_camera.cpp killfeed_tests.cpp lobby_chat_tests.cpp
         ../client/duel_announcer.cpp ../client/kill_banner.cpp kill_banner_tests.cpp)
+    add_executable(aimval_chat_emoji_test ../client/tests/chat_emoji_portable.cpp)
+    target_include_directories(aimval_chat_emoji_test PRIVATE ../..)
+    if(MSVC)
+        target_compile_options(aimval_chat_emoji_test PRIVATE /UNDEBUG)
+    else()
+        target_compile_options(aimval_chat_emoji_test PRIVATE -UNDEBUG)
+    endif()
+    add_dependencies(aimval_tests aimval_chat_emoji_test)
+    add_test(NAME aimval_chat_emoji_test COMMAND aimval_chat_emoji_test)
+    add_test(NAME aimval_ingame_chat COMMAND aimval_tests "--test-case=*chat*")
     target_link_libraries(aimval_tests PRIVATE av_audio windowscodecs ole32 winhttp wintrust crypt32 advapi32 d3dcompiler)
     if(AIMVAL_ALLOC_PROBE)
         target_sources(aimval_tests PRIVATE ../client/alloc_probe.cpp)
         target_compile_definitions(aimval_tests PRIVATE AIMVAL_ALLOC_PROBE)
     endif()
 endif()
-target_compile_definitions(aimval_tests PRIVATE
-    AV_TEST_SOURCE_ROOT="${PROJECT_SOURCE_DIR}"
-    AV_TEST_SCRATCH="${PROJECT_SOURCE_DIR}/build/tmp/aimval-tests-${CMAKE_BUILD_TYPE}"
-    AV_TEST_SOURCE="${PROJECT_SOURCE_DIR}"
-    AV_UPSTREAM_DIR="${PROJECT_SOURCE_DIR}/.upstream/open-aim"
-)
-add_test(NAME aimval_tests COMMAND aimval_tests --duration)
+aimval_shared_test_objects(aimval_tests)
+if(AIMVAL_HEADLESS)
+    add_test(NAME aimval_tests COMMAND aimval_tests --duration)
+    set_tests_properties(aimval_tests PROPERTIES RESOURCE_LOCK playlist_fixture)
+else()
+    # Keep each file's fixtures together. New files automatically run in the remainder.
+    set(pvs_files "*render_pvs_tests.cpp")
+    set(model_files "*render_agent_tests.cpp,*render_viewmodel_tests.cpp")
+    set(session_files "*playfix_tests.cpp")
+    foreach(group pvs model session)
+        add_test(NAME aimval_tests_${group} COMMAND aimval_tests --duration "--source-file=${${group}_files}")
+    endforeach()
+    add_test(NAME aimval_tests_rest COMMAND aimval_tests --duration
+        "--source-file-exclude=${pvs_files},${model_files},${session_files}")
+    set_tests_properties(aimval_tests_rest PROPERTIES RESOURCE_LOCK playlist_fixture)
+    set_tests_properties(aimval_tests_pvs aimval_tests_model aimval_tests_session aimval_tests_rest
+        PROPERTIES FIXTURES_SETUP client_parts FAIL_REGULAR_EXPRESSION "test cases: +0 +[|]")
+    # Like the audio suite, keep exact CTest selection working without running any case twice.
+    add_test(NAME aimval_tests COMMAND aimval_tests --count)
+    set_tests_properties(aimval_tests PROPERTIES FIXTURES_REQUIRED client_parts)
+endif()
 add_test(NAME aimval_net_movement_snapshot_property
     COMMAND aimval_tests "--test-case=Movement snapshot property round trips")
 set_tests_properties(aimval_net_movement_snapshot_property PROPERTIES LABELS slow)
 add_test(NAME aimval_playlist_fixture COMMAND aimval_tests "--test-case=Playlist capture fixture")
-set_tests_properties(aimval_tests aimval_playlist_fixture PROPERTIES RESOURCE_LOCK playlist_fixture)
+set_tests_properties(aimval_playlist_fixture PROPERTIES RESOURCE_LOCK playlist_fixture)
 if(NOT AIMVAL_HEADLESS)
     add_test(NAME aimval_valorant_file_share
         COMMAND aimval_tests --test-case=VALORANT*settings*file*sharing*)
     add_test(NAME aimval_raw_input_focus_release
         COMMAND aimval_tests --test-case=Raw*input*releases*mouse*clipping*)
-    if(AIMVAL_PRIVATE)
-        add_test(NAME aimval_shadow_rendering
-            COMMAND aimval_tests "--test-case=Map*shadow*shaders*,Map*VFX*cards*,Map*without*visual*sidecar*,Shadow*cascade*projections*,Arena*SSAO*,Agent*shadow*config*,Agent*enemy*highlight*")
-    endif()
     add_test(NAME aimval_online_launch COMMAND aimval_tests --test-case=online_launch)
     add_test(NAME aimval_death_camera COMMAND aimval_tests --test-case=*Death*camera*)
 endif()
+add_test(NAME aimval_practice_lineups COMMAND aimval_tests --test-case=practice_lineups)
 add_test(NAME aimval_map_collision COMMAND aimval_tests --check-map-collision)
 set_tests_properties(aimval_map_collision PROPERTIES SKIP_RETURN_CODE 77 RESOURCE_LOCK map_terrain
     LABELS slow)
@@ -156,12 +219,13 @@ add_executable(aimval_drills sim_scene_doc_cli.cpp sim_drill_cli.cpp)
 set_property(SOURCE sim_scene_doc_cli.cpp APPEND PROPERTY
     COMPILE_DEFINITIONS main=aimval_scene_doc_main)
 target_link_libraries(aimval_drills PRIVATE av_sim av_core)
-target_compile_definitions(aimval_drills PRIVATE AV_TEST_SOURCE_ROOT="${PROJECT_SOURCE_DIR}")
+aimval_shared_test_objects(aimval_drills)
 
 find_program(CARGO_EXECUTABLE cargo REQUIRED)
 add_test(NAME aimval_rust_net_codec_tests
     COMMAND "${CARGO_EXECUTABLE}" test --locked --manifest-path "${PROJECT_SOURCE_DIR}/rust/av_net_codec/Cargo.toml")
-set_tests_properties(aimval_rust_net_codec_tests PROPERTIES TIMEOUT 60)
+# Cargo also builds dependencies on a cold checkout.
+set_tests_properties(aimval_rust_net_codec_tests PROPERTIES TIMEOUT 300)
 
 # Both platforms replay the same checked-in traces. A validation build must
 # fail when the map or drill data needed to exercise those traces is missing.
@@ -208,86 +272,66 @@ aimval_calibration_test(aimval_calibration_session_tests calibration_session_tes
 aimval_calibration_test(aimval_calibration_ui_tests calibration_ui_tests.cpp)
 set_tests_properties(aimval_calibration_ui_tests PROPERTIES LABELS "calibration;ui")
 
+
 if(AIMVAL_HEADLESS)
     return()
 endif()
 
-add_executable(aimval_audio_tests audio_tests.cpp ../client/drill_audio.cpp)
+add_executable(aimval_audio_tests audio_tests.cpp ../client/drill_audio.cpp ../client/hush_audio.cpp)
 target_link_libraries(aimval_audio_tests PRIVATE doctest::doctest av_sim av_audio)
-target_compile_definitions(aimval_audio_tests PRIVATE AV_TEST_SOURCE_ROOT="${PROJECT_SOURCE_DIR}")
-add_test(NAME aimval_audio_tests COMMAND aimval_audio_tests)
+aimval_shared_test_objects(aimval_audio_tests)
+# Four processes share the cases by position, cut where they take about equally long. The last range is
+# open, so a new case always runs. Selecting aimval_audio_tests brings the parts in as its fixtures, and it
+# does not run (a failure) when one of them fails.
+set(audio_part 0)
+foreach(range "--first=1;--last=11" "--first=12;--last=20" "--first=21;--last=29" "--first=30")
+    math(EXPR audio_part "${audio_part} + 1")
+    add_test(NAME aimval_audio_tests_${audio_part} COMMAND aimval_audio_tests ${range})
+    set_tests_properties(aimval_audio_tests_${audio_part} PROPERTIES FIXTURES_SETUP audio_parts)
+endforeach()
+add_test(NAME aimval_audio_tests COMMAND aimval_audio_tests --count)
+set_tests_properties(aimval_audio_tests PROPERTIES FIXTURES_REQUIRED audio_parts)
 add_executable(aimval_audio_local_skin_tests audio_local_skin_tests.cpp)
 target_link_libraries(aimval_audio_local_skin_tests PRIVATE doctest::doctest av_audio)
-target_compile_definitions(aimval_audio_local_skin_tests PRIVATE
-    AV_TEST_SOURCE_ROOT="${PROJECT_SOURCE_DIR}")
+aimval_shared_test_objects(aimval_audio_local_skin_tests)
 add_test(NAME aimval_audio_local_skin_tests COMMAND aimval_audio_local_skin_tests)
 
 find_program(AIMVAL_NODE node REQUIRED)
-if(EXISTS "${PROJECT_SOURCE_DIR}/tools/studio/verify-upstream.mjs")
-    add_test(NAME aimval_studio_upstream
-        COMMAND "${AIMVAL_NODE}" "${PROJECT_SOURCE_DIR}/tools/studio/verify-upstream.mjs"
-            --fixtures "${PROJECT_SOURCE_DIR}/apps/tests/fixtures/studio"
-            --aimval-drills $<TARGET_FILE:aimval_drills>)
-    set_tests_properties(aimval_studio_upstream PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 120)
-endif()
-if(EXISTS "${PROJECT_SOURCE_DIR}/tools/studio/roundtrip.mjs")
-    add_test(NAME aimval_studio_roundtrip
-        COMMAND "${AIMVAL_NODE}" "${PROJECT_SOURCE_DIR}/tools/studio/roundtrip.mjs"
-            --aimval-drills $<TARGET_FILE:aimval_drills>)
-    set_tests_properties(aimval_studio_roundtrip PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 300)
-endif()
 add_test(NAME aimval_fpgraph_reference
     COMMAND "${AIMVAL_NODE}" "${CMAKE_CURRENT_SOURCE_DIR}/render_viewmodel_reference.mjs"
         "$<TARGET_FILE:aimval_tests>"
         "${PROJECT_BINARY_DIR}/../tmp/fpgraph-reference.json" "${PROJECT_SOURCE_DIR}")
 set_tests_properties(aimval_fpgraph_reference PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 30)
-if(EXISTS "${PROJECT_SOURCE_DIR}/tools/skins/lib/viewmodel-pack.cjs")
-    add_test(NAME aimval_viewmodel_packs
-        COMMAND "${AIMVAL_NODE}" "${CMAKE_CURRENT_SOURCE_DIR}/check_viewmodel_packs.mjs")
-    set_tests_properties(aimval_viewmodel_packs PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 300)
-endif()
+add_test(NAME aimval_viewmodel_validator
+    COMMAND "${AIMVAL_NODE}" "${CMAKE_CURRENT_SOURCE_DIR}/check_viewmodel_packs.mjs" --self-test)
+add_test(NAME aimval_viewmodel_packs
+    COMMAND "${AIMVAL_NODE}" "${CMAKE_CURRENT_SOURCE_DIR}/check_viewmodel_packs.mjs")
+set_tests_properties(aimval_viewmodel_packs PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 300)
 add_test(NAME aimval_rust_pack_tests
     COMMAND "${CARGO_EXECUTABLE}" test --manifest-path "${PROJECT_SOURCE_DIR}/rust/Cargo.toml" -p av_pack ${AV_PACK_FEATURES})
-set_tests_properties(aimval_rust_pack_tests PROPERTIES TIMEOUT 60)
+set_tests_properties(aimval_rust_pack_tests PROPERTIES TIMEOUT 300)
 add_executable(aimval_import_test
     ../import/main.cpp
     ../import/agent_sources.cpp
-    ${AV_IMPORT_INPUTS}
 )
-target_include_directories(aimval_import_test PRIVATE ../import)
-target_link_libraries(aimval_import_test PRIVATE ZLIB::ZLIB av_assets av_core av_platform av_audio av_render)
+target_link_libraries(aimval_import_test PRIVATE av_import_inputs av_audio)
 target_compile_definitions(aimval_import_test PRIVATE AIMVAL_TEST_WATCH_OVERRIDES=1)
 
 add_executable(aimval_installer_tests installer_tests.cpp)
 set_property(TARGET aimval_installer_tests PROPERTY MSVC_RUNTIME_LIBRARY
     "MultiThreaded$<$<CONFIG:Debug>:Debug>")
-target_link_libraries(aimval_installer_tests PRIVATE av_installer_common av_distribution av_platform)
+target_link_libraries(aimval_installer_tests PRIVATE av_installer_common av_distribution av_platform
+    nlohmann_json::nlohmann_json ws2_32)
+# The openVaim cases sign their own manifests.
+FetchContent_GetProperties(monocypher)
+target_include_directories(aimval_installer_tests PRIVATE
+    "${monocypher_SOURCE_DIR}/src" "${monocypher_SOURCE_DIR}/src/optional")
 target_compile_definitions(aimval_installer_tests PRIVATE AIMVAL_TEST_WATCH_OVERRIDES=1)
-if(EXISTS "${PROJECT_SOURCE_DIR}/tools/release/test-installer.mjs")
-    add_test(NAME aimval_installer_tests
-        COMMAND "${AIMVAL_NODE}" "${PROJECT_SOURCE_DIR}/tools/release/test-installer.mjs"
-            "$<TARGET_FILE:aimval_installer_tests>" "${PROJECT_SOURCE_DIR}/build/tmp")
-    set_tests_properties(aimval_installer_tests PROPERTIES TIMEOUT 60)
-    set_tests_properties(aimval_installer_tests
-        PROPERTIES RESOURCE_LOCK aimval_installer_processes RUN_SERIAL TRUE)
-endif()
 add_test(NAME aimval_installer_coexistence
     COMMAND aimval_installer_tests --test-coexistence "$<TARGET_FILE:aimval_import_test>")
 set_tests_properties(aimval_installer_coexistence
     PROPERTIES RESOURCE_LOCK aimval_installer_processes RUN_SERIAL TRUE TIMEOUT 15)
 
-if(AIMVAL_PRIVATE)
-    aimval_resolve(AV_PROBE_TEST apps/tests/spatial_lighting_probe_standalone.cpp)
-    add_executable(aimval_spatial_lighting_probe_test ${AV_PROBE_TEST})
-    target_include_directories(aimval_spatial_lighting_probe_test PRIVATE
-        "${PROJECT_SOURCE_DIR}/private/engine/render/include")
-    if(MSVC)
-        target_compile_options(aimval_spatial_lighting_probe_test PRIVATE /UNDEBUG)
-    else()
-        target_compile_options(aimval_spatial_lighting_probe_test PRIVATE -UNDEBUG)
-    endif()
-    add_test(NAME aimval_spatial_lighting_probe_test COMMAND aimval_spatial_lighting_probe_test)
-endif()
 
 # Asset-free render multithreading contracts, also in headless builds.
 add_subdirectory(render_mt)

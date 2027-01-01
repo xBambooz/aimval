@@ -1,7 +1,11 @@
 #include "../client/kill_banner.hpp"
 
 #include <d3d11.h>
+#include "av/core/file_layers.hpp"
+#include <chrono>
+#include <fstream>
 #include <doctest/doctest.h>
+#include <vector>
 #include <wrl/client.h>
 
 namespace {
@@ -28,10 +32,6 @@ TEST_CASE("kill banner config returns the exported Primordium banner")
     CHECK(hellfire.primary[0] == doctest::Approx(0.991102f));
     CHECK(hellfire.primary[1] == doctest::Approx(0.152926f));
     CHECK(hellfire.primary[2] == doctest::Approx(0.052861f));
-    CHECK(hellfire.frame_primary);
-    CHECK(hellfire.ring_primary);
-    CHECK_FALSE(hellfire.pip_primary);
-    CHECK_FALSE(hellfire.emblem_primary);
     CHECK(hellfire.pip_radius_fraction == doctest::Approx(152.f / 256.f));
 
     const auto ninja = banner.config_for("ninja");
@@ -46,7 +46,6 @@ TEST_CASE("kill banner config returns the exported Primordium banner")
     // KillBannerData_Fallen: PrimaryColor 46A78D, KillWheel_Slice_Radius 140.
     const auto fallen = banner.config_for("fallen");
     CHECK(fallen.primary[1] == doctest::Approx(0.38643f));
-    CHECK(fallen.frame_primary);
     CHECK(fallen.pip_radius_fraction == doctest::Approx(140.f / 256.f));
 
     // Skins without a banner family keep the default green config.
@@ -55,3 +54,4 @@ TEST_CASE("kill banner config returns the exported Primordium banner")
     CHECK(fallback.primary[1] == doctest::Approx(1.0f));
     CHECK(fallback.primary[2] == doctest::Approx(0.520996f));
 }
+

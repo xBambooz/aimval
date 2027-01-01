@@ -27,7 +27,13 @@ TEST_CASE("Launcher notes history lists cached versions newest first")
     write("empty.json", R"({"version":"empty","notes":"   "})");
     write("broken.json", "not json");
 
-    const auto entries = load_notes_history(notes);
+    auto pending = pending_notes(notes, {});
+    std::vector<NotesVersion> entries;
+    load_notes_page(notes, pending, entries, 2);
+    REQUIRE(entries.size() == 2);
+    CHECK_FALSE(pending.empty());
+    load_notes_page(notes, pending, entries, 4);
+    CHECK(pending.empty());
     REQUIRE(entries.size() == 3);
     CHECK(entries[0].version == "0.1.0");
     CHECK(entries[1].version == "0.1.0-dev.abc123");
@@ -49,5 +55,13 @@ TEST_CASE("Launcher notes history lists cached versions newest first")
     CHECK(compare_versions("0.1.0", "0.1.0-dev.abc123") > 0);
     CHECK(compare_versions("0.1.0-dev.abc123", "0.1.0-dev.abc122") > 0);
 
+    write("0.0.8.json", R"({"notes":"another release"})");
+    pending = pending_notes(notes, "0.1.0-dev.abc123");
+    fs::remove(notes / "0.0.9.json");
+    entries.clear();
+    load_notes_page(notes, pending, entries, 2);
+    REQUIRE(entries.size() == 1);
+    CHECK(entries.front().version == "0.0.8");
+    CHECK(pending.empty());
     fs::remove_all(root, ignored);
 }

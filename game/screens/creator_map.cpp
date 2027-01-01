@@ -1,4 +1,7 @@
 #include "creator_map.hpp"
+#include "map_turns.hpp"
+#include "ui_map_palette.hpp"
+#include "ui_map_cache.hpp"
 
 #include "av/assets/pack.hpp"
 #include "av/core/file_layers.hpp"
@@ -11,6 +14,7 @@
 #include <cstdint>
 #include <cstdlib>
 #include <fstream>
+#include <format>
 #include <string>
 #include <vector>
 
@@ -129,7 +133,7 @@ bool map_png_current(const fs::path& png, const fs::path& pack)
 
 // Composite the minimap over the editor paper and encode it as a real PNG for
 // the RmlUi image loader. The source minimap has a transparent background.
-bool write_map_png(const fs::path& path, const av::assets::Texture& texture)
+bool write_map_png(const fs::path& path, const av::assets::Texture& texture, const Theme& theme)
 {
     if (texture.format != av::assets::TextureFormat::rgba8 || texture.mips.empty()) {
         return false;
@@ -139,30 +143,31 @@ bool write_map_png(const fs::path& path, const av::assets::Texture& texture)
         || mip.bytes.size() < static_cast<std::size_t>(mip.width) * mip.height * 4) {
         return false;
     }
-    constexpr int paper_r = 11;
-    constexpr int paper_g = 13;
-    constexpr int paper_b = 18;
+    const UiMapPalette palette{ui_map_rgb(theme.raised), ui_map_rgb(theme.text), ui_map_rgb(theme.accent)};
+    const auto paper = ui_map_rgb(theme.ink);
     std::vector<std::uint8_t> bgra(static_cast<std::size_t>(mip.width) * mip.height * 4);
-    for (std::uint32_t row = 0; row < mip.height; ++row) {
-        const auto* source = mip.bytes.data() + static_cast<std::size_t>(row) * mip.width * 4;
-        auto* target = bgra.data() + static_cast<std::size_t>(row) * mip.width * 4;
-        for (std::uint32_t column = 0; column < mip.width; ++column) {
-            const int alpha = source[column * 4 + 3];
-            const int red = (source[column * 4 + 0] * alpha + paper_r * (255 - alpha)) / 255;
-            const int green = (source[column * 4 + 1] * alpha + paper_g * (255 - alpha)) / 255;
-            const int blue = (source[column * 4 + 2] * alpha + paper_b * (255 - alpha)) / 255;
-            target[column * 4 + 0] = static_cast<std::uint8_t>(blue);
-            target[column * 4 + 1] = static_cast<std::uint8_t>(green);
-            target[column * 4 + 2] = static_cast<std::uint8_t>(red);
-            target[column * 4 + 3] = 255;
-        }
+    for (std::size_t i = 0; i < bgra.size(); i += 4) {
+        const auto color = ui_map_over_paper(
+            {mip.bytes[i], mip.bytes[i + 1], mip.bytes[i + 2], mip.bytes[i + 3]}, palette, paper);
+        bgra[i] = color[2];
+        bgra[i + 1] = color[1];
+        bgra[i + 2] = color[0];
+        bgra[i + 3] = color[3];
     }
     std::error_code error;
     fs::create_directories(path.parent_path(), error);
-    // WIC needs the file to not exist yet when InitializeFromFilename opens it for
-    // writing; remove a stale copy first.
-    fs::remove(path, error);
-    return write_png(path, mip.width, mip.height, bgra);
+    auto temp = path;
+    temp += std::format(L".{}.{}.tmp", GetCurrentProcessId(), GetCurrentThreadId());
+    fs::remove(temp, error);
+    if (!write_png(temp, mip.width, mip.height, bgra)) {
+        fs::remove(temp, error);
+        return false;
+    }
+    if (!MoveFileExW(temp.c_str(), path.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) {
+        fs::remove(temp, error);
+        return png_signature_ok(path);
+    }
+    return true;
 }
 
 } // namespace
@@ -207,7 +212,7 @@ nlohmann::json export_creator_scenario(const av::FileLayers& layers, const av::s
     return av::sim::export_scenario(drill, 1, {}, levels);
 }
 
-CreatorMap load_creator_map(const fs::path& data, std::string_view map_id)
+CreatorMap load_creator_map(const fs::path& data, std::string_view map_id, const Theme& theme)
 {
     CreatorMap map;
     if (map_id.empty() || map_id == "range") {
@@ -225,24 +230,31 @@ CreatorMap load_creator_map(const fs::path& data, std::string_view map_id)
         map.note = error.what();
         return map;
     }
-    for (const auto& image : pack.images) {
+    for (auto& image : pack.images) {
         if (image.name.ends_with(".minimap.png")) {
-            // RmlUi reads the backdrop from the data layer; keep the generated
-            // picture beside the other UI documents rather than in the draft
-            // folder.
-            const auto png = data / "ui" / "creator" / (std::string(map_id) + ".png");
-            if (!map_png_current(png, pack_path)) {
-                if (!write_map_png(png, image.texture)) {
-                    map.note = "Minimap texture is not RGBA8.";
-                    break;
-                }
+            if (image.texture.format != av::assets::TextureFormat::rgba8 || image.texture.mips.empty()) {
+                map.note = "Minimap texture is not RGBA8.";
+                break;
+            }
+            auto& mip = image.texture.mips.front();
+            if (mip.bytes.size() != std::size_t{mip.width} * mip.height * 4) {
+                map.note = "Minimap texture has the wrong size.";
+                break;
+            }
+            map.turns = menu_map_quarter_turns(map_id);
+            turn_map_picture(mip, map.turns);
+            const UiMapPalette palette{ui_map_rgb(theme.raised), ui_map_rgb(theme.text), ui_map_rgb(theme.accent)};
+            const auto fingerprint = ui_map_cache_hash(mip.bytes, mip.width, mip.height, palette, ui_map_rgb(theme.ink));
+            const auto name = std::format("creator-map-v3-{}-{:016x}.png", map_id, fingerprint);
+            const auto png = ui_map_cache_dir() / name;
+            if (!png_signature_ok(png) && !write_map_png(png, image.texture, theme)) {
+                map.note = "Could not write the themed minimap.";
+                break;
             }
             map.image = true;
-            map.source = "/ui/creator/" + png.filename().string();
-            if (!image.texture.mips.empty()) {
-                map.image_width = image.texture.mips.front().width;
-                map.image_height = image.texture.mips.front().height;
-            }
+            map.source = "/lobby-cache/" + name;
+            map.image_width = mip.width;
+            map.image_height = mip.height;
             break;
         }
     }
@@ -277,15 +289,15 @@ CreatorMap load_creator_map(const fs::path& data, std::string_view map_id)
     return map;
 }
 
-std::string creator_map_image(const fs::path& data, std::string_view map_id)
+std::string creator_map_image(const fs::path& data, std::string_view map_id, const Theme& theme)
 {
-    const auto map = load_creator_map(data, map_id);
+    const auto map = load_creator_map(data, map_id, theme);
     return map.image ? map.source : std::string();
 }
 
-bool write_creator_map_png(const fs::path& path, const av::assets::Texture& texture)
+bool write_creator_map_png(const fs::path& path, const av::assets::Texture& texture, const Theme& theme)
 {
-    return write_map_png(path, texture);
+    return write_map_png(path, texture, theme);
 }
 
 bool creator_map_png_current(const fs::path& png, const fs::path& pack)

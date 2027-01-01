@@ -2,6 +2,7 @@
 
 #include "av/render/render_mt/visibility.hpp"
 #include <DirectXCollision.h>
+#include <array>
 
 namespace av::map_detail {
 
@@ -11,6 +12,16 @@ struct VisibilityCamera {
     DirectX::BoundingFrustum frustum;
     DirectX::XMFLOAT3 eye;
     DirectX::XMFLOAT3 forward;
+    std::array<DirectX::XMVECTOR, 6> planes{};
+    bool planes_ready{};
+
+    // Same plane rejection/containment fast path used by the serial main
+    // camera loop. Prepare once per frame, not once per batch.
+    void prepare_frustum() noexcept {
+        frustum.GetPlanes(&planes[0], &planes[1], &planes[2],
+                          &planes[3], &planes[4], &planes[5]);
+        planes_ready = true;
+    }
 };
 
 // openVaim tiny-cull-v1 projected size: bounding sphere radius in pixels, where
@@ -39,6 +50,13 @@ struct NativeVisibilityOps {
     }
     bool frustum_intersects(const DirectX::BoundingBox& box,
                             const VisibilityCamera& camera) const {
+        if (camera.planes_ready) {
+            const auto& p = camera.planes;
+            const auto containment = box.ContainedBy(p[0], p[1], p[2], p[3], p[4], p[5]);
+            if (containment == DirectX::DISJOINT) return false;
+            if (containment == DirectX::CONTAINS) return true;
+        }
+        // Exact SAT remains for intersecting boundary boxes and older callers.
         return camera.frustum.Intersects(box);
     }
     float distance(const DirectX::BoundingBox& box, const VisibilityCamera& camera) const {

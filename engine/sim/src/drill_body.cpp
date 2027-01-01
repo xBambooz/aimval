@@ -1,10 +1,13 @@
 #include "av/sim/drill_body.hpp"
+#include "av/sim/selected_shapes.hpp"
+#include "av/core/agent_shoulders.hpp"
+#include "av/core/json.hpp"
 
 #include <algorithm>
 #include <cmath>
 #include <cstring>
-#include <fstream>
 #include <glm/gtc/matrix_transform.hpp>
+#include <mutex>
 #include <numbers>
 #include <stdexcept>
 
@@ -12,6 +15,14 @@ namespace av::sim {
 namespace {
 
 using nlohmann::json;
+
+struct BodyCache {
+    std::string bytes;
+    std::shared_ptr<const DrillBodies> bodies;
+    json roundRules;
+};
+std::mutex cacheMutex;
+BodyCache cached;
 
 Vec3 vector(const json& value)
 {
@@ -82,14 +93,10 @@ bool is_loop_seam_track(std::string_view name)
     return name.starts_with("walk") || name.starts_with("run") || name.starts_with("crouchWalk");
 }
 
-bool is_native_motion(std::string_view motion)
+std::string_view weapon_suffix(const ActorBody& body)
 {
-    for (std::string_view prefix : {"stand", "crouch", "walk", "run", "jump", "fall", "land"}) {
-        if (motion.starts_with(prefix)) {
-            return true;
-        }
-    }
-    return false;
+    if (!body.weapon || body.weapon->empty() || *body.weapon == "melee") return {};
+    return body.weaponPose == "ads" ? ":vandal:ads" : ":vandal";
 }
 
 template <class ClipMap>
@@ -145,11 +152,15 @@ void decompose_world(const glm::dmat4& m, Vec3& center, glm::dquat& orientation)
 
 DrillBodies DrillBodies::load(const std::filesystem::path& file)
 {
-    std::ifstream stream(file);
-    if (!stream) {
-        throw std::runtime_error("Cannot open drill rules: " + file.string());
+    auto bytes = read_json_bytes(file);
+    {
+        std::lock_guard lock(cacheMutex);
+        if (cached.bodies && cached.bytes == bytes) {
+            return *cached.bodies;
+        }
     }
-    const auto data = json::parse(stream).at("hitboxes");
+    auto document = json::parse(bytes);
+    const auto& data = document.at("hitboxes");
     DrillBodies result;
     result.sphereRadius_ = data.at("sphereRadius");
     const auto& shapes = data.at("shapes");
@@ -175,6 +186,9 @@ DrillBodies DrillBodies::load(const std::filesystem::path& file)
     const auto& rig = data.at("rig");
     const auto names = rig.at("names").get<std::vector<std::string>>();
     result.names_ = names;
+    result.shoulders_ = {
+        static_cast<std::size_t>(std::ranges::find(names, "L_Shoulder") - names.begin()),
+        static_cast<std::size_t>(std::ranges::find(names, "R_Shoulder") - names.begin())};
     result.parents_ = rig.at("parents").get<std::vector<int>>();
     result.animated_ = rig.at("animated").get<std::vector<std::uint16_t>>();
     const auto& bind = rig.at("bind");
@@ -194,13 +208,14 @@ DrillBodies DrillBodies::load(const std::filesystem::path& file)
         }
     }
 
+    auto motion = std::make_shared<Motion>();
     for (const auto& [key, entry] : rig.at("bases").items()) {
         auto joints = decode_joints<Joint>(entry.at("t").get<std::string>(),
                                            entry.at("q").get<std::string>());
         if (joints.size() != result.animated_.size()) {
             throw std::runtime_error("Invalid rig base pose size");
         }
-        result.bases_.emplace(key, std::move(joints));
+        motion->bases.emplace(key, std::move(joints));
     }
     for (const auto& [key, entry] : rig.at("tracks").items()) {
         Track track;
@@ -213,25 +228,25 @@ DrillBodies DrillBodies::load(const std::filesystem::path& file)
         }
         track.frames = decode_joints<Joint>(entry.at("t").get<std::string>(),
                                             entry.at("q").get<std::string>());
-        result.tracks_.emplace(key, std::move(track));
+        motion->tracks.emplace(key, std::move(track));
     }
     for (const auto& [key, entry] : rig.at("clips").items()) {
         Clip clip;
         clip.frames = entry.at("frames").get<unsigned>();
         clip.duration = entry.at("duration").get<double>();
         clip.ground = entry.at("ground").get<double>();
-        clip.base = &result.bases_.at(entry.at("base").get<std::string>());
+        clip.base = &motion->bases.at(entry.at("base").get<std::string>());
         if (entry.contains("track") && entry.at("track").is_string()) {
             const auto trackName = entry.at("track").get<std::string>();
             if (!trackName.empty()) {
-                clip.track = &result.tracks_.at(trackName);
+                clip.track = &motion->tracks.at(trackName);
                 if (clip.track->frames.size()
                     != static_cast<std::size_t>(clip.frames) * clip.track->moving.size()) {
                     throw std::runtime_error("Invalid rig track frame count");
                 }
             }
         }
-        result.clips_.emplace(key, clip);
+        motion->clips.emplace(key, clip);
     }
     for (const auto& entry : rig.at("pitchBones")) {
         const auto bone = entry.at(0).get<std::uint16_t>();
@@ -265,7 +280,45 @@ DrillBodies DrillBodies::load(const std::filesystem::path& file)
             * glm::mat4_cast(rot)
             * glm::scale(glm::dmat4(1.0), Vec3{-100.0, 100.0, 100.0});
     }
+    // Keep the rig's parent-first order, including ancestors without their own hitbox.
+    std::vector<bool> required(names.size()), skullRequired(names.size());
+    for (std::size_t shape = 0; shape < shapeCount; ++shape) {
+        const auto& attachment = result.attachments_[shape];
+        for (int i = attachment.bone; i >= 0 && !required[i]; i = result.parents_[i]) {
+            required[i] = true;
+        }
+        if (result.skull_[shape] && result.shapes_[shape].zone == HitZone::head) {
+            result.skullMask_ |= std::uint32_t{1} << shape;
+            for (int i = attachment.bone; i >= 0 && !skullRequired[i]; i = result.parents_[i]) {
+                skullRequired[i] = true;
+            }
+        }
+    }
+    for (std::size_t i = 0; i < required.size(); ++i) {
+        if (required[i]) motion->hitboxBones.push_back(i);
+        if (skullRequired[i]) motion->skullBones.push_back(i);
+    }
+    result.motion_ = std::move(motion);
+    if (bytes.size() <= 1024 * 1024) {
+        auto bodies = std::make_shared<const DrillBodies>(result);
+        // The round reads the same file again, but only the body loader needs hitboxes.
+        document.erase("hitboxes");
+        std::lock_guard lock(cacheMutex);
+        cached = {std::move(bytes), std::move(bodies), std::move(document)};
+    }
     return result;
+}
+
+json DrillBodies::load_round_rules(const std::filesystem::path& file)
+{
+    const auto bytes = read_json_bytes(file);
+    {
+        std::lock_guard lock(cacheMutex);
+        if (cached.bodies && cached.bytes == bytes) return cached.roundRules;
+    }
+    auto document = json::parse(bytes);
+    document.erase("hitboxes");
+    return document;
 }
 
 DrillBodies::Pose DrillBodies::player_pose(const PlayerMotion& motion)
@@ -278,6 +331,7 @@ DrillBodies::Pose DrillBodies::player_pose(const PlayerMotion& motion)
     pose.position = motion.feet;
     pose.yaw = motion.viewYaw + pi;
     pose.crouch = motion.crouch;
+    pose.pitch = std::clamp(motion.pitch, -1.35, 1.35);
     pose.velocity = motion.velocity;
     pose.hasVelocity = true;
     const double speed = std::hypot(motion.velocity.x, motion.velocity.z);
@@ -296,16 +350,13 @@ DrillBodies::Pose DrillBodies::player_pose(const PlayerMotion& motion)
 // port: app/site/next/js/CnrSARj_.js (122-145, 732-746, 1029-1076, 1120-1154) @91eb5be
 // port: app/site/next/js/BiMsX6Xn.js (4276-4304, _S / aimActorPose) @91eb5be
 DrillBodies::SkeletonPose DrillBodies::skeleton(const ActorBody& body, const Pose& pose,
-                                                Scratch& scratch) const
+                                                Scratch& scratch, Bones bones) const
 {
     constexpr double pi = std::numbers::pi;
     constexpr double halfPi = pi / 2.0;
-    constexpr double aimAirJumpLead = 0.05;
+    constexpr double aimAirJumpLead = drillAirJumpLeadSeconds;
 
-    std::string_view suffix;
-    if (body.weapon && !body.weapon->empty() && *body.weapon != "melee") {
-        suffix = body.weaponPose == "ads" ? ":vandal:ads" : ":vandal";
-    }
+    const auto suffix = weapon_suffix(body);
     const double amount = std::clamp(pose.crouch, 0.0, 1.0);
     double crouchBlend = amount;
     double seconds = pose.walkTime;
@@ -314,7 +365,11 @@ DrillBodies::SkeletonPose DrillBodies::skeleton(const ActorBody& body, const Pos
     const Clip* clip2 = nullptr;
     double w = 0.0;
 
-    const bool motionValid = !body.motion || body.motion->empty() || is_native_motion(*body.motion);
+    if (!motion_) {
+        throw std::out_of_range("Missing rig clip");
+    }
+    const auto& clips_ = motion_->clips;
+    const bool motionValid = !body.motion || body.motion->empty() || drill_native_motion(*body.motion);
     if (!motionValid) {
         std::tie(motionKey, clip1) = find_clip(clips_, "stand", suffix, scratch.keyBuf);
         crouchBlend = 0.0;
@@ -456,6 +511,14 @@ DrillBodies::SkeletonPose DrillBodies::skeleton(const ActorBody& body, const Pos
     for (std::size_t k = 0; k < animated_.size(); ++k) {
         local[animated_[k]] = anim[k];
     }
+    if (body.look && narrow_shoulders(*body.look)) {
+        for (std::size_t side = 0; side < shoulders_.size(); ++side) {
+            if (shoulders_[side] < local.size()) {
+                local[shoulders_[side]].translation = Vec3{narrowShoulderCm[0],
+                    narrowShoulderCm[1], narrowShoulderCm[2]} * (side ? -1.0 : 1.0);
+            }
+        }
+    }
 
     if (std::abs(pose.pitch) > 1e-4) {
         for (const auto& [bi, frac] : pitchBones_) {
@@ -504,10 +567,17 @@ DrillBodies::SkeletonPose DrillBodies::skeleton(const ActorBody& body, const Pos
 
     auto& world = scratch.bones;
     world.resize(local.size());
-    for (std::size_t i = 0; i < local.size(); ++i) {
+    const auto transform = [&](std::size_t i) {
         const glm::dmat4 m = glm::translate(glm::dmat4(1.0), local[i].translation)
             * glm::mat4_cast(local[i].orientation);
         world[i] = (parents_[i] >= 0 ? world[parents_[i]] : stageMat) * m;
+    };
+    if (bones == Bones::Hitboxes) {
+        for (const auto i : motion_->hitboxBones) transform(i);
+    } else if (bones == Bones::Skulls) {
+        for (const auto i : motion_->skullBones) transform(i);
+    } else {
+        for (std::size_t i = 0; i < local.size(); ++i) transform(i);
     }
 
     return {pose.scale * body.hitbox_scale(), glm::angleAxis(pose.yaw, Vec3{0, 1, 0})};
@@ -529,19 +599,179 @@ std::span<const HitShape> DrillBodies::place(const ActorBody& body, const Pose& 
         return std::span(output).first(1);
     }
 
-    const auto skeleton = this->skeleton(body, pose, scratch);
+    // Only a single-frame, unblended stance is independent of the animation clock.
+    struct Stance {
+        const Clip* clip;
+        double pitch;
+        bool narrow;
+        std::array<Joint, shapeCount> local;
+    };
+    const Clip* clip = nullptr;
+    Stance* stance = nullptr;
+    bool reuse = false;
+    const bool narrow = body.look && narrow_shoulders(*body.look);
+    if (!pose.moving && !pose.airPhase && (pose.crouch == 0 || pose.crouch == 1) &&
+        motion_ && (!body.motion || body.motion->empty() || drill_native_motion(*body.motion))) {
+        clip = find_clip(motion_->clips, pose.crouch == 1 ? "crouch" : "stand",
+                         weapon_suffix(body), scratch.keyBuf).second;
+        if (clip && clip->frames == 1) {
+            // A new rig can reuse an old clip address. Check its lifetime before comparing pointers.
+            thread_local std::weak_ptr<const Motion> owner;
+            thread_local std::vector<Stance> poses;
+            thread_local std::size_t next = 0;
+            if (owner.lock() != motion_) {
+                poses.clear();
+                next = 0;
+                owner = motion_;
+            }
+            for (auto& entry : poses) {
+                if (entry.clip == clip && entry.pitch == pose.pitch && entry.narrow == narrow) {
+                    stance = &entry;
+                    reuse = true;
+                    break;
+                }
+            }
+            if (!reuse) {
+                constexpr std::size_t limit = 32;
+                if (poses.size() < limit) poses.emplace_back();
+                stance = &poses[next];
+                next = (next + 1) % limit;
+                stance->clip = nullptr;
+                stance->pitch = pose.pitch;
+                stance->narrow = narrow;
+            }
+        }
+    }
+    const auto skeleton = reuse
+        ? SkeletonPose{pose.scale * body.hitbox_scale(), glm::angleAxis(pose.yaw, Vec3{0, 1, 0})}
+        : this->skeleton(body, pose, scratch, Bones::Hitboxes);
     output = shapes_;
     for (std::size_t i = 0; i < shapeCount; ++i) {
         Vec3 localCenter;
         glm::dquat localOrientation;
-        decompose_world(scratch.bones[attachments_[i].bone] * attachments_[i].frame,
-                        localCenter, localOrientation);
+        if (reuse) {
+            localCenter = stance->local[i].translation;
+            localOrientation = stance->local[i].orientation;
+        } else {
+            decompose_world(scratch.bones[attachments_[i].bone] * attachments_[i].frame,
+                            localCenter, localOrientation);
+            if (stance) stance->local[i] = {localCenter, localOrientation};
+        }
         auto& shape = output[i];
         shape.center = pose.position + skeleton.yaw * (localCenter * skeleton.scale);
         shape.orientation = skeleton.yaw * localOrientation;
         shape.radius *= skeleton.scale;
         shape.halfLength *= skeleton.scale;
         shape.halfExtents *= skeleton.scale;
+    }
+    if (stance && !reuse) stance->clip = clip;
+    return output;
+}
+
+std::span<const HitShape> DrillBodies::place_skulls(const ActorBody& body, const Pose& pose,
+                                                    Shapes& output) const
+{
+    static_assert(shapeCount < 32);
+    if (!skullMask_ || body.shape == BodyShape::sphere) return {};
+    thread_local Scratch scratch;
+
+    // Independent compact stance cache leaves the collision/full-place hot
+    // path untouched. Its keys and lifetime checks are identical to place().
+    struct Stance {
+        const Clip* clip{};
+        double pitch{};
+        std::array<Joint, shapeCount> local;
+    };
+    const Clip* clip = nullptr;
+    Stance* stance = nullptr;
+    bool reuse = false;
+    if (!pose.moving && !pose.airPhase && (pose.crouch == 0 || pose.crouch == 1) &&
+        motion_ && (!body.motion || body.motion->empty() || drill_native_motion(*body.motion))) {
+        clip = find_clip(motion_->clips, pose.crouch == 1 ? "crouch" : "stand",
+                         weapon_suffix(body), scratch.keyBuf).second;
+        if (clip && clip->frames == 1) {
+            thread_local std::weak_ptr<const Motion> owner;
+            thread_local std::vector<Stance> poses;
+            thread_local std::size_t next = 0;
+            if (owner.lock() != motion_) {
+                poses.clear();
+                next = 0;
+                owner = motion_;
+            }
+            for (auto& entry : poses) {
+                if (entry.clip == clip && entry.pitch == pose.pitch) {
+                    stance = &entry;
+                    reuse = true;
+                    break;
+                }
+            }
+            if (!reuse) {
+                constexpr std::size_t limit = 32;
+                if (poses.size() < limit) poses.emplace_back();
+                stance = &poses[next];
+                next = (next + 1) % limit;
+                stance->clip = nullptr;
+                stance->pitch = pose.pitch;
+            }
+        }
+    }
+    const auto skeleton = reuse
+        ? SkeletonPose{pose.scale * body.hitbox_scale(), glm::angleAxis(pose.yaw, Vec3{0, 1, 0})}
+        : this->skeleton(body, pose, scratch, Bones::Skulls);
+    std::size_t count = 0;
+    for_selected_shape(skullMask_, [&](unsigned i) {
+        Vec3 localCenter;
+        glm::dquat localOrientation;
+        if (reuse) {
+            localCenter = stance->local[count].translation;
+            localOrientation = stance->local[count].orientation;
+        } else {
+            decompose_world(scratch.bones[attachments_[i].bone] * attachments_[i].frame,
+                            localCenter, localOrientation);
+            if (stance) stance->local[count] = {localCenter, localOrientation};
+        }
+        auto& shape = output[count++] = shapes_[i];
+        shape.center = pose.position + skeleton.yaw * (localCenter * skeleton.scale);
+        shape.orientation = skeleton.yaw * localOrientation;
+        shape.radius *= skeleton.scale;
+        shape.halfLength *= skeleton.scale;
+        shape.halfExtents *= skeleton.scale;
+    });
+    if (stance && !reuse) stance->clip = clip;
+    return std::span(output).first(count);
+}
+
+std::span<const HitShape> DrillBodies::place_from_bones(
+    std::span<const glm::mat4> joints, const glm::mat4& model, double scale,
+    Shapes& output, std::span<const std::string> boneNames) const
+{
+    const glm::dmat4 dmodel(model);
+    output = shapes_;
+    for (std::size_t i = 0; i < shapeCount; ++i) {
+        std::size_t idx = attachments_[i].bone;
+        if (!boneNames.empty()) {
+            const auto& want = names_[idx];
+            if (idx >= boneNames.size() || boneNames[idx] != want) {
+                const auto found = std::ranges::find(boneNames, want);
+                if (found == boneNames.end()) {
+                    continue;
+                }
+                idx = static_cast<std::size_t>(found - boneNames.begin());
+            }
+        }
+        if (idx >= joints.size()) {
+            continue;
+        }
+        Vec3 center;
+        glm::dquat orientation;
+        decompose_world(dmodel * glm::dmat4(joints[idx]) * attachments_[i].frame,
+                        center, orientation);
+        auto& shape = output[i];
+        shape.center = center;
+        shape.orientation = orientation;
+        shape.radius *= scale;
+        shape.halfLength *= scale;
+        shape.halfExtents *= scale;
     }
     return output;
 }
@@ -553,7 +783,7 @@ std::optional<Vec3> DrillBodies::bone_center(const ActorBody& body, const Pose& 
     const auto index = std::ranges::find(names_, bone);
     if (index == names_.end()) return std::nullopt;
     thread_local Scratch scratch;
-    const auto skeleton = this->skeleton(body, pose, scratch);
+    const auto skeleton = this->skeleton(body, pose, scratch, Bones::All);
     return pose.position
         + skeleton.yaw * (Vec3(scratch.bones[index - names_.begin()][3]) * skeleton.scale);
 }

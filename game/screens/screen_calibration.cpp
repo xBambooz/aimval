@@ -522,8 +522,12 @@ void PlayerScreens::update_calibration() {
     auto& rt = *calibration_;
     rt.load_history(lobby_data_dir());
 
-    if (Menus::lobby_capture_view() == "calibration-dashboard" && rt.page == cal::ui::Page::hub) {
-        rt.page = cal::ui::Page::dashboard;
+    if (rt.page == cal::ui::Page::hub) {
+        const auto capture = Menus::lobby_capture_view();
+        if (capture == "calibration-dashboard") rt.page = cal::ui::Page::dashboard;
+        else if (capture == "calibration-setup") rt.page = cal::ui::Page::setup;
+        else if (capture == "calibration-gameplay") rt.page = cal::ui::Page::gameplay;
+        else if (capture == "calibration-recovery") rt.page = cal::ui::Page::recovery;
     }
 
     rt.last_status = rt.wooting.live_status();
@@ -620,7 +624,8 @@ void PlayerScreens::update_calibration() {
 
     // Gameplay readouts.
     if (rt.page == cal::ui::Page::gameplay) {
-        set_text(document_, "cal-phase", markup(rt.paused ? "Paused" : rt.current_block_label));
+        const auto phase = rt.current_block_label.empty() ? "Guided physical movement" : rt.current_block_label;
+        set_text(document_, "cal-phase", markup(rt.paused ? "Paused" : phase));
         set_text(document_, "cal-block", markup(
             "Block " + std::to_string(rt.block_index + 1) + " of 3 | Rifle: " +
             (rt.rifle == cal::Rifle::vandal ? "Vandal" : "Phantom")));

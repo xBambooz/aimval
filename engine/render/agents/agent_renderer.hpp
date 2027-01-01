@@ -1,15 +1,23 @@
 #pragma once
 
 #include "head_capsule.hpp"
+#include "planted_turn.hpp"
 #include "av/render/static_map.hpp"
 
+#include <glm/mat4x4.hpp>
 #include <glm/vec3.hpp>
 
 #include <optional>
+#include <memory>
 #include <span>
+#include <string>
 #include <string_view>
 
+namespace av::render_mt { class RenderJobPool; }
+
 namespace av::agents {
+
+struct BodyPoseKey;
 
 struct Instance {
     unsigned id{};
@@ -31,6 +39,9 @@ struct Instance {
     float pitch{};
     bool scoped{false};
     bool firing{false};
+    float fire_seconds{-1.f};
+    bool melee_heavy{false};
+    unsigned melee_combo{};
     bool reloading{false};
     float reload_seconds{-1.f};
     bool equipping{false};
@@ -39,15 +50,22 @@ struct Instance {
     bool hit{false};
     bool dead{false};
     bool face_vfx{true};
-    std::string_view stock_weapon;
+    std::string stock_weapon;
     bool snapshot_gait{true};
     // Animation clock shared with the sim hit shapes. Negative keeps the per-actor gait clock.
     double gait_time{-1};
+    double duel_air_time{-1};
+    bool rewind_pose{};
+    std::optional<PlantedTurn> snapshot_turn;
+    // Hip to aimed blend of a rewound pose, 0 to 1.
+    float ads_blend{};
+    std::shared_ptr<const BodyPoseKey> body_older, body_newer;
+    float body_fraction{};
     bool aim_pitch_enabled{true};
     std::array<HeadCapsule, 3> head{};
     float death_roll{};
-    // Equipped skin id for a remote player. Only an exact local 3P pack is used.
-    std::string_view skin;
+    // The render queue can outlive the snapshot and the frame that submitted this instance.
+    std::string skin;
     std::string_view death_clip;
     float death_age{};
     unsigned death_region{1};
@@ -55,6 +73,16 @@ struct Instance {
     glm::vec3 death_from{};
     bool corpse_puck{};
     float puck_age{};
+    bool body_carried_live{};
+    bool spawn_protected{};
+};
+
+// Exact rig matrices sent to the GPU for a drawn agent in the last Renderer::draw call.
+struct PosedRig {
+    glm::mat4 model{1.f};
+    float scale{1.f};
+    std::size_t bone_count{};
+    std::array<glm::mat4, 128> joints{};
 };
 
 class Renderer {
@@ -63,10 +91,17 @@ public:
     ~Renderer();
 
     [[nodiscard]] bool available() const;
+    [[nodiscard]] const Locomotion* locomotion() const;
     void reset();
     // World muzzle of an agent's third-person weapon as of the last draw, when it was drawn.
     [[nodiscard]] std::optional<glm::vec3> muzzle(unsigned id) const;
+    // Exact posed rig matrices of an agent as of the last draw, when it was drawn.
+    [[nodiscard]] const PosedRig* posed_rig(unsigned id) const;
+    [[nodiscard]] std::span<const std::string> bone_names() const;
     void set_map(std::string_view id);
+    // Owner-thread synchronous CPU pose preparation; null preserves legacy draws.
+    void set_pose_jobs(render_mt::RenderJobPool* jobs);
+    [[nodiscard]] std::size_t last_pose_batch_count() const;
     void draw(ID3D11DeviceContext*, ID3D11RenderTargetView*, ID3D11DepthStencilView*,
               unsigned width, unsigned height, const MapCamera&, const MapEnvironment&,
               bool mapped, double seconds, std::span<const Instance>, unsigned anisotropy = 1,

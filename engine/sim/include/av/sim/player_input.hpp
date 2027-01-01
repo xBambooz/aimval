@@ -2,11 +2,19 @@
 
 #include <array>
 #include <cstdint>
+#include <optional>
 
 namespace av::sim {
 
+struct ShotAim {
+    std::uint16_t yaw;
+    std::int16_t pitch;
+    bool operator==(const ShotAim&) const = default;
+};
+
 struct ShotInput {
     std::uint16_t fraction = 0; // Fraction of this input tick in units of 1/65536.
+    std::optional<ShotAim> aim;
 };
 
 struct PlayerInput {

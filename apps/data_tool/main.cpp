@@ -29,7 +29,7 @@ unsigned parse_categories(std::string_view text)
 {
     if (text == "all") return aimval::categories(aimval::PlayerCategory::all);
     unsigned result = 0;
-    while (!text.empty()) {
+    for (;;) {
         const auto comma = text.find(',');
         const auto name = std::string(text.substr(0, comma));
         if (name == "settings") result |= aimval::categories(aimval::PlayerCategory::settings);
@@ -54,10 +54,13 @@ std::string argument_text(const wchar_t* value)
 Options parse(int argc, wchar_t** argv)
 {
     Options options;
+    const std::wstring_view command(argv[1]);
     for (int i = 2; i < argc; ++i) {
         const auto flag = argument_text(argv[i]);
         const auto next = [&]() -> const wchar_t* {
-            if (++i >= argc) throw std::runtime_error("Missing value for " + flag);
+            if (++i >= argc || !*argv[i] || std::wstring_view(argv[i]).starts_with(L"--")) {
+                throw std::runtime_error("Missing value for " + flag);
+            }
             return argv[i];
         };
         if (flag == "--root") options.root = fs::path(next());
@@ -76,8 +79,10 @@ Options parse(int argc, wchar_t** argv)
         } else if (flag == "--version") options.version = argument_text(next());
         else if (flag == "--categories") options.categories = parse_categories(argument_text(next()));
         else if (flag == "--force") options.force = true;
-        else if (options.target.empty()) options.target = fs::path(argv[i]);
-        else throw std::runtime_error("Unknown option: " + flag);
+        else if ((command == L"export" || command == L"import") && options.target.empty() &&
+                 !flag.empty() && !flag.starts_with("--")) {
+            options.target = fs::path(argv[i]);
+        } else throw std::runtime_error("Unknown option: " + flag);
     }
     return options;
 }

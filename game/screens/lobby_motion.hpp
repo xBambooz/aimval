@@ -22,6 +22,7 @@ inline constexpr double caption_out = 0.12;
 inline constexpr double chevron_turn = 0.15;
 inline constexpr double stats_shade = 0.15;
 inline constexpr double stats_panel = 0.20;
+inline constexpr double duels_slide = 0.18;
 inline constexpr double nav_fade = 0.12;
 
 inline double clamp01(double t) { return std::clamp(t, 0.0, 1.0); }

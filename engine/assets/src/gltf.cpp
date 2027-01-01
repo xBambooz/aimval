@@ -22,19 +22,24 @@ namespace fg = fastgltf;
 struct Extras {
     std::vector<std::string> nodes;
     std::vector<std::string> materials;
+    std::vector<std::string> scenes;
 };
 
 void read_extras(simdjson::dom::object* object, std::size_t index, fg::Category category,
                  void* context)
 {
     auto& extras = *static_cast<Extras*>(context);
-    if (category == fg::Category::Nodes || category == fg::Category::Materials) {
-        auto& values = category == fg::Category::Nodes ? extras.nodes : extras.materials;
-        if (index >= values.size()) {
-            values.resize(index + 1);
-        }
-        values[index] = simdjson::minify(*object);
+    std::vector<std::string>* values = nullptr;
+    switch (category) {
+    case fg::Category::Nodes: values = &extras.nodes; break;
+    case fg::Category::Materials: values = &extras.materials; break;
+    case fg::Category::Scenes: values = &extras.scenes; break;
+    default: return;
     }
+    if (index >= values->size()) {
+        values->resize(index + 1);
+    }
+    (*values)[index] = simdjson::minify(*object);
 }
 
 void check(fg::Error error)
@@ -270,7 +275,7 @@ Primitive load_primitive(const fg::Asset& asset, const fg::Primitive& source, co
             attribute(asset, a, views, result.vertices, &Vertex::uv0);
         } else if (entry.name == "TEXCOORD_1") {
             attribute(asset, a, views, result.vertices, &Vertex::uv1);
-        } else if (entry.name == "COLOR_0") {
+        } else if (entry.name == "COLOR_0" || entry.name == "_UE_COLOR_0") {
             if (a.type == fg::AccessorType::Vec3 && a.count == result.vertices.size()) {
                 validate_accessor(asset, a, views);
                 fg::iterateAccessorWithIndex<fg::math::fvec3>(
@@ -302,6 +307,9 @@ Primitive load_primitive(const fg::Asset& asset, const fg::Primitive& source, co
     } else {
         result.indices.resize(positions.count);
         std::iota(result.indices.begin(), result.indices.end(), 0u);
+    }
+    if (source.type == fg::PrimitiveType::Triangles && result.indices.size() % 3 != 0) {
+        throw std::runtime_error("incomplete GLB triangle");
     }
     return result;
 }
@@ -353,7 +361,9 @@ void load_nodes(Scene& scene, const fg::Asset& asset, Extras& extras)
         }
     } else {
         for (const auto index : asset.scenes.at(asset.defaultScene.value_or(0)).nodeIndices) {
-            (void)scene.nodes.at(index);
+            if (scene.nodes.at(index).parent != no_index) {
+                throw std::runtime_error("GLB scene root has a parent");
+            }
             scene.roots.push_back(static_cast<std::uint32_t>(index));
         }
     }
@@ -508,7 +518,7 @@ SceneCounts read_glb_counts(const std::filesystem::path& path)
     }
 }
 
-Scene load_glb(const std::filesystem::path& path)
+Scene load_glb(const std::filesystem::path& path, std::string* scene_extras)
 {
     try {
         Extras extras;
@@ -534,6 +544,10 @@ Scene load_glb(const std::filesystem::path& path)
                 material.extras = std::move(extras.materials[i]);
             }
             scene.materials.push_back(std::move(material));
+        }
+        if (scene_extras) {
+            const auto index = asset.defaultScene.value_or(0);
+            *scene_extras = index < extras.scenes.size() ? std::move(extras.scenes[index]) : std::string{};
         }
         return scene;
     } catch (const std::exception& error) {

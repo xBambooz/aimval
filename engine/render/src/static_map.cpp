@@ -15,7 +15,11 @@
 #include "av/core/log.hpp"
 #include "agents/ground_shadows.hpp"
 #include "map_data.hpp"
+#include "map_occlusion.hpp"
 #include <engine/render/src/map_depth_layer.hpp>
+#include "map_depth_runs.hpp"
+#include "map_target_cache.hpp"
+#include "map_lit_runs.hpp"
 #include "map_pvs.hpp"
 #include "map_visibility.hpp"
 #include "av/render/render_mt/render_jobs.hpp"
@@ -30,6 +34,7 @@
 #include <chrono>
 #include <cstring>
 #include <cmath>
+#include <execution>
 #include <fstream>
 #include <future>
 #include <mutex>
@@ -41,6 +46,7 @@
 #include <tuple>
 #include <unordered_map>
 #include <utility>
+
 
 namespace av {
 namespace {
@@ -354,6 +360,8 @@ struct MaterialConstants {
     Float4 layer_params{0, 1, 0, 0};
     Float4 paint_params{};
     Float4 overlay_params{};
+    Float4 ao_color{0, 0, 0, 1};
+    Float4 mra_params{1, 0.04f, 1, 1};
 };
 
 struct MaterialDraw {
@@ -362,6 +370,7 @@ struct MaterialDraw {
     std::array<ID3D11ShaderResourceView*, 9> valorant_views{};
     ID3D11ShaderResourceView* ao{};
     ID3D11ShaderResourceView* overlay_view{};
+    ID3D11ShaderResourceView* layer_mra_view{};
     std::array<ID3D11SamplerState*, 5> samplers{};
     std::array<ID3D11SamplerState*, 5> valorant_samplers{};
     unsigned blend{};
@@ -371,6 +380,23 @@ struct MaterialDraw {
     bool two_sided{};
     bool mask{};
     bool cast_shadow{true};
+    std::uint8_t water{}; // 0 none, else a water_ps kind. 3 and 6 use water_vs, 4 up are vistas.
+    std::int16_t priority{}; // Source translucency sort priority, lower draws first.
+};
+
+// Cache sort keys once instead of chasing material indirections in every comparison.
+struct TransparentDrawKey {
+    float distance;
+    unsigned index;
+    unsigned bias;
+    std::int16_t priority;
+
+    bool operator<(const TransparentDrawKey& other) const noexcept {
+        if (priority != other.priority) return priority < other.priority;
+        if (bias != other.bias) return bias < other.bias;
+        if (distance != other.distance) return distance > other.distance;
+        return index < other.index;
+    }
 };
 
 struct LocalConstants {
@@ -421,13 +447,33 @@ struct DoorConstants {
         0, 0, 1, 0,
         0, 0, 0, 1};
     Float4 params{0, 0, 0, 0};
+    Float4 bend_center{};
+    Float4 bend_displacement{};
+    Float4 glow{};
 };
+
+XMMATRIX door_world(const MapDoorTransform& pose, const BoundingBox& rest)
+{
+    if (pose.rotate) {
+        const auto& [x, y, z] = pose.center;
+        return XMMatrixTranslation(-x, -y, -z)
+            * XMMatrixRotationNormal(XMVectorSet(pose.axis[0], pose.axis[1], pose.axis[2], 0),
+                                     pose.angle * pose.progress)
+            * XMMatrixTranslation(x, y, z);
+    }
+    if (pose.offset != 0) {
+        const float amount = pose.offset * pose.progress;
+        return XMMatrixTranslation(pose.axis[0] * amount, pose.axis[1] * amount, pose.axis[2] * amount);
+    }
+    const float dx = rest.Center.x - pose.center[0];
+    const float dz = rest.Center.z - pose.center[2];
+    const float direction = dx * pose.slide[0] + dz * pose.slide[1] < 0 ? -1.f : 1.f;
+    const float amount = direction * pose.progress;
+    return XMMatrixTranslation(pose.slide[0] * amount, pose.lift * pose.progress, pose.slide[1] * amount);
+}
 
 // openVaim training-arena-style.mjs and training-arena-config.mjs (e2f5531).
 // The Fast Reflex footprint axes are all aligned with the map axes.
-#if AV_PRIVATE_VISUALS
-#include <engine/render/src/map_arena_lights.inc>
-#endif
 
 Float4 extend(const Float3& rgb, float w = 0)
 {
@@ -457,14 +503,12 @@ XMMATRIX camera_view_matrix(const MapCamera& camera)
     return view;
 }
 
-#if AV_PRIVATE_VISUALS
-#include <engine/render/src/map_local_lights.inc>
-#endif
 
 struct MapTarget {
     unsigned width{};
     unsigned height{};
     unsigned samples{};
+    bool complete{};
     ComPtr<ID3D11Texture2D> depth;
     ComPtr<ID3D11DepthStencilView> dsv;
     ComPtr<ID3D11DepthStencilView> read_only_dsv;
@@ -477,8 +521,10 @@ struct MapTarget {
     void reset(ID3D11Device* device, UINT w, UINT h, unsigned aa, bool intermediate,
                bool sampled_depth)
     {
-        if (w == width && h == height && aa == samples && intermediate == bool(rtv) &&
-            sampled_depth == bool(depth_view)) {
+        if (map_detail::map_target_cache_matches({
+                width, height, samples, complete, bool(depth), bool(dsv),
+                bool(read_only_dsv), bool(depth_view), bool(color), bool(rtv),
+                bool(resolved), bool(color_view)}, w, h, aa, intermediate, sampled_depth)) {
             return;
         }
         *this = {};
@@ -534,6 +580,8 @@ struct MapTarget {
             require(device->CreateShaderResourceView(resolved ? resolved.Get() : color.Get(),
                                                     nullptr, &color_view), "Create map SRV");
         }
+        // Publish readiness only after the last required resource/view exists.
+        complete = true;
     }
 };
 
@@ -653,12 +701,10 @@ void viewport(ID3D11DeviceContext* context, UINT w, UINT h)
     context->RSSetViewports(1, &view);
 }
 
-#if AV_PRIVATE_VISUALS
-#include <engine/render/src/map_probe_atlas.inc>
-#endif
 
 
 }
+
 
 struct StaticMap::Impl {
     Impl(ID3D11Device* dev, const std::filesystem::path& path, const MapSky& sky);
@@ -673,6 +719,8 @@ struct StaticMap::Impl {
     void create_vfx(const assets::Pack&);
     void draw_vfx(ID3D11DeviceContext*, ID3D11RenderTargetView*, const Float4& projection,
                   float density);
+    void bind_cascade_particle(ID3D11DeviceContext*, const MapVfxSystem::Draw&, const assets::MapVfxEmitter&,
+                               const Float4& projection, float density);
     void render_shadow(ID3D11DeviceContext* context, const XMFLOAT4X4& matrix,
                        ID3D11DepthStencilView* target, unsigned size, float seconds,
                        const BoundingBox* casters = nullptr);
@@ -693,6 +741,8 @@ struct StaticMap::Impl {
     ComPtr<ID3D11VertexShader> screen_vs;
     // Position only stream for the solid depth passes (A/B switch depth_stream).
     ComPtr<ID3D11VertexShader> depth_vs;
+    ComPtr<ID3D11VertexShader> water_vs;
+    ComPtr<ID3D11PixelShader> water_ps;
     ComPtr<ID3D11InputLayout> depth_layout;
     ComPtr<ID3D11Buffer> depth_vb;
     ComPtr<ID3D11PixelShader> ps;
@@ -710,6 +760,7 @@ struct StaticMap::Impl {
     ComPtr<ID3D11RasterizerState> shadow_cull;
     ComPtr<ID3D11Buffer> shadow_frame;
     ComPtr<ID3D11Buffer> shadow_constants;
+    ComPtr<ID3D11Buffer> color_settings;
     XMFLOAT4X4 shadow_matrix{};
     std::array<XMFLOAT4X4, 3> arena_shadow_matrices{};
     bool fastreflex{};
@@ -731,6 +782,7 @@ struct StaticMap::Impl {
     Float3 far_eye{};
     std::optional<Float3> cascade_sun;
     std::vector<BoundingBox> cascade_batch_bounds;
+    std::vector<unsigned> shadow_cutouts;
     std::vector<unsigned> visible_opaque;
     unsigned pvs_names{};
     unsigned pvs_missing{};
@@ -743,6 +795,7 @@ struct StaticMap::Impl {
     ComPtr<ID3D11Buffer> ib;
     ComPtr<ID3D11Buffer> frame;
     ComPtr<ID3D11Buffer> door_constants;
+    std::array<ComPtr<ID3D11BlendState>, 2> source_blend; // Premultiplied alpha, additive.
     std::map<std::string, MapDoorTransform, std::less<>> door_poses;
     std::map<std::string, Float3, std::less<>> door_irradiance;
     // Probe ambient for each batch with no lightmap, such as meshes from an extra map GLB.
@@ -758,9 +811,6 @@ struct StaticMap::Impl {
     // Render-thread-only first-person cache; exact coordinates avoid crossing a thin wall.
     mutable std::optional<ViewmodelLighting> cached_ambient;
     mutable Float3 cached_ambient_eye{};
-#if AV_PRIVATE_VISUALS
-#include <engine/render/src/map_probe_fields.inc>
-#endif
 
     std::array<MaterialTexture, 2> layers;
     ComPtr<ID3D11ShaderResourceView> sky_texture;
@@ -790,6 +840,7 @@ struct StaticMap::Impl {
         return visual_enabled ? visual_materials[batch] : draw_materials[batch];
     }
     std::vector<std::pair<float, unsigned>> transparent;
+    std::vector<TransparentDrawKey> transparent_keys;
     // tiny-cull-v1 hysteresis, one byte per batch, shared by the serial and job paths.
     std::vector<std::uint8_t> tiny_hidden;
     // Render MT visibility stage. Batches are frozen on first use after the constructor's
@@ -799,8 +850,11 @@ struct StaticMap::Impl {
     render_mt::VisibilityWorkspace<std::uint64_t> visibility;
     std::uint64_t visibility_frame{};
     std::unique_ptr<Pvs> pvs;
+    MapOccluders occluders;
+    std::vector<std::uint8_t> occluded; // per batch, from the last frame that tested it
     Lighting lighting;
     MapTarget target;
+    assets::MapMinimap minimap;
     std::unique_ptr<MapVfxSystem> vfx;
     ComPtr<ID3D11VertexShader> vfx_vs;
     ComPtr<ID3D11PixelShader> vfx_ps;
@@ -808,8 +862,9 @@ struct StaticMap::Impl {
     ComPtr<ID3D11Buffer> vfx_vb;
     ComPtr<ID3D11Buffer> vfx_ib;
     ComPtr<ID3D11Buffer> vfx_constants;
+    ComPtr<ID3D11BlendState> vfx_premultiplied;
     std::map<std::string, ComPtr<ID3D11ShaderResourceView>> vfx_textures;
-    std::vector<std::array<ID3D11ShaderResourceView*, 2>> vfx_views;
+    std::vector<std::array<ID3D11ShaderResourceView*, 4>> vfx_views;
 };
 
 StaticMap::Impl::Impl(ID3D11Device* dev, const std::filesystem::path& path,
@@ -819,59 +874,14 @@ StaticMap::Impl::Impl(ID3D11Device* dev, const std::filesystem::path& path,
     fastreflex = id == "fastreflex";
     const auto pack = assets::read_pack(path);
     const auto pvs_data = map_json(pack, id + ".pvs.json");
-    const auto detail_data = optional_map_json(pack, id + ".detail.json");
-    const auto vcolors_data = optional_map_json(pack, id + ".vcolors.json");
-#if AV_PRIVATE_VISUALS
-    const auto lightmap = map_json(pack, id + ".lightmaps.json");
-    const auto paint = optional_map_json(pack, id + ".paint.json");
-    lighting = read_lighting(map_json(pack, id + ".lights.json"));
-#else
+    // The sections do not depend on each other.
+    const auto parse = [&](const char* suffix) {
+        return std::async(std::launch::async, optional_map_json, std::cref(pack), id + suffix);
+    };
+    auto detail_parse = parse(".detail.json");
+    auto vcolors_parse = parse(".vcolors.json");
     const json lightmap, paint;
     lighting = read_lighting({});
-#endif
-    const auto geometry = build_geometry(pack.scene, lightmap, pvs_data, true,
-                                         detail_data, vcolors_data, paint);
-    if (geometry.indices.empty()) {
-        throw std::runtime_error("Map has no triangle geometry");
-    }
-    pvs = std::make_unique<Pvs>(pvs_data);
-    create_pipeline();
-    vfx = std::make_unique<MapVfxSystem>(pack, id);
-#if AV_PRIVATE_VISUALS
-    if (!vfx->emitters.empty()) {
-        create_vfx(pack);
-    }
-#endif
-    frame = make_buffer(dev, D3D11_BIND_CONSTANT_BUFFER, sizeof(FrameConstants));
-    door_constants = make_buffer(dev, D3D11_BIND_CONSTANT_BUFFER, sizeof(DoorConstants));
-    vb = make_buffer(dev, D3D11_BIND_VERTEX_BUFFER,
-                     geometry.vertices.size() * sizeof(Geometry::Vertex), geometry.vertices.data());
-    ib = make_buffer(dev, D3D11_BIND_INDEX_BUFFER, geometry.indices.size() * sizeof(unsigned),
-                     geometry.indices.data());
-    {
-        std::vector<std::array<float, 3>> positions;
-        positions.reserve(geometry.vertices.size());
-        for (const auto& vertex : geometry.vertices) {
-            positions.push_back(vertex.surface.position);
-        }
-        depth_vb = make_buffer(dev, D3D11_BIND_VERTEX_BUFFER,
-                               positions.size() * sizeof(positions[0]), positions.data());
-    }
-    batches = geometry.batches;
-#if AV_PRIVATE_VISUALS
-#include <engine/render/src/map_spatial_build.inc>
-#endif
-
-    if (const char* dump = std::getenv("AIMVAL_BATCH_DUMP"); dump && *dump) {
-        audit_geometry = geometry;
-    }
-    pvs_names = geometry.pvs_total;
-    pvs_missing = geometry.pvs_unmatched;
-    pvs_dump = {geometry.pvs_baked_only, geometry.pvs_group_only};
-    transparent.reserve(batches.size());
-#if AV_PRIVATE_VISUALS
-    create_shadow();
-#endif
     {
         const D3D11_TEXTURE2D_DESC desc{1, 1, 1, 1, DXGI_FORMAT_R8G8B8A8_UNORM, {1, 0},
             D3D11_USAGE_IMMUTABLE, D3D11_BIND_SHADER_RESOURCE, 0, 0};
@@ -882,16 +892,54 @@ StaticMap::Impl::Impl(ID3D11Device* dev, const std::filesystem::path& path,
         require(dev->CreateShaderResourceView(texture.Get(), nullptr, &ao_white),
                 "Create AO fallback view");
     }
-    const SmallDecoder decoder(dev, screen_vs.Get(), decode_ps.Get());
-    for (const auto& texture : pack.scene.textures) {
-        textures.push_back(upload_material(dev, texture, texture.srgb, &decoder));
-        texture_formats.push_back(texture.format);
+    minimap = assets::map_minimap(pack, id);
+    const auto detail_data = detail_parse.get();
+    const auto vcolors_data = vcolors_parse.get();
+    auto geometry = build_geometry(pack.scene, lightmap, pvs_data, true,
+                                         detail_data, vcolors_data, paint, nullptr, true, id);
+    if (geometry.indices.empty()) {
+        throw std::runtime_error("Map has no triangle geometry");
     }
-#include <engine/render/src/map_probe_load.inc>
+    pvs = std::make_unique<Pvs>(pvs_data);
+    create_pipeline();
+    const SmallDecoder decoder(dev, screen_vs.Get(), decode_ps.Get());
+    auto texture_upload = std::async(std::launch::async, [&] {
+        for (const auto& texture : pack.scene.textures) {
+            textures.push_back(upload_material(dev, texture, texture.srgb, &decoder));
+            texture_formats.push_back(texture.format);
+        }
+    });
+    vfx = std::make_unique<MapVfxSystem>(pack, id);
+    frame = make_buffer(dev, D3D11_BIND_CONSTANT_BUFFER, sizeof(FrameConstants));
+    door_constants = make_buffer(dev, D3D11_BIND_CONSTANT_BUFFER, sizeof(DoorConstants));
+    vb = make_buffer(dev, D3D11_BIND_VERTEX_BUFFER,
+                     geometry.vertices.size() * sizeof(Geometry::Vertex), geometry.vertices.data());
+    {
+        std::vector<std::array<float, 3>> positions;
+        positions.reserve(geometry.vertices.size());
+        for (const auto& vertex : geometry.vertices) {
+            positions.push_back(vertex.surface.position);
+        }
+        depth_vb = make_buffer(dev, D3D11_BIND_VERTEX_BUFFER,
+                               positions.size() * sizeof(positions[0]), positions.data());
+    }
+    batches = geometry.batches;
 
-#if AV_PRIVATE_VISUALS
-#include <engine/render/src/map_sky_load.inc>
-#endif
+    if (const char* dump = std::getenv("AIMVAL_BATCH_DUMP"); dump && *dump) {
+        audit_geometry = geometry;
+    }
+    auto occluder_build = std::async(std::launch::async, [&] {
+        occluders.build(geometry, std::min(std::thread::hardware_concurrency() / 4, 3u));
+    });
+    pvs_names = geometry.pvs_total;
+    pvs_missing = geometry.pvs_unmatched;
+    pvs_dump = {geometry.pvs_baked_only, geometry.pvs_group_only};
+    transparent.reserve(batches.size());
+    visible_opaque.reserve(batches.size());
+#include <engine/render/src/map_probe_load.inc>
+    occluder_build.get();
+    texture_upload.get();
+
 
     std::map<std::tuple<unsigned, int, bool, unsigned, unsigned>, unsigned> lookup;
     std::map<std::tuple<unsigned, int, bool, unsigned, unsigned>, unsigned> visual_lookup;
@@ -919,9 +967,6 @@ StaticMap::Impl::Impl(ID3D11Device* dev, const std::filesystem::path& path,
             variant.bias = batch.depth;
             variant.raster = batch.slope * depth_state_count + batch.depth;
             materials.push_back(std::move(variant));
-#if AV_PRIVATE_VISUALS
-#include <engine/render/src/map_material_variants.inc>
-#endif
 
         }
         draw_materials.push_back(entry->second);
@@ -939,15 +984,15 @@ StaticMap::Impl::Impl(ID3D11Device* dev, const std::filesystem::path& path,
         const auto source = batches[i].material;
         const bool layered = state.bias >= depth_sub_count || (source < pack.scene.materials.size() &&
             depth_layer(pack.scene.materials[source].name, pack.scene.materials[source].alpha_mode) > 0);
-        if (state.blend || state.mask || layered || radius < pvs_min_radius) {
+        // The baked visibility never saw the vista water.
+        if (state.blend || state.mask || layered || radius < pvs_min_radius || state.water >= 4) {
             batches[i].pvs_bits.clear();
         }
     }
+    ib = make_buffer(dev, D3D11_BIND_INDEX_BUFFER, geometry.indices.size() * sizeof(unsigned),
+                     geometry.indices.data());
 }
 
-#if AV_PRIVATE_VISUALS
-#include <engine/render/src/map_probe_mesh.inc>
-#endif
 
 StaticMap::Impl::~Impl()
 {
@@ -955,6 +1000,13 @@ StaticMap::Impl::~Impl()
         spatial_occluders_future.wait();
     }
 }
+
+MapNativeStatus StaticMap::native_status() const
+{
+    MapNativeStatus status;
+    return status;
+}
+
 
 #include <engine/render/src/map_probe.inc>
 
@@ -1020,22 +1072,26 @@ void StaticMap::Impl::create_pipeline()
             desc.DepthBias = -(layer * depth_bias_per_layer + step * depth_bias_per_sub);
             desc.SlopeScaledDepthBias = -depth_slope_per_layer *
                 static_cast<float>(i / depth_state_count);
+            desc.DepthBiasClamp = depth_bias_clamp;
             require(device->CreateRasterizerState(&desc, &raster[i][side]),
                     "CreateRasterizerState");
         }
     }
-    for (unsigned i = 0; i < blend.size(); ++i) {
+    for (unsigned i = 0; i < blend.size() + source_blend.size(); ++i) {
         D3D11_BLEND_DESC desc{};
         auto& rt = desc.RenderTarget[0];
         rt.BlendEnable = i != 0;
-        rt.SrcBlend = i == 2 ? D3D11_BLEND_DEST_COLOR : D3D11_BLEND_SRC_ALPHA;
-        rt.DestBlend = i == 2 ? D3D11_BLEND_ZERO : D3D11_BLEND_INV_SRC_ALPHA;
+        rt.SrcBlend = i == 2 ? D3D11_BLEND_DEST_COLOR
+            : i >= 3 ? D3D11_BLEND_ONE : D3D11_BLEND_SRC_ALPHA;
+        rt.DestBlend = i == 2 ? D3D11_BLEND_ZERO
+            : i == 4 ? D3D11_BLEND_ONE : D3D11_BLEND_INV_SRC_ALPHA;
         rt.BlendOp = rt.BlendOpAlpha = D3D11_BLEND_OP_ADD;
-        rt.SrcBlendAlpha = D3D11_BLEND_ONE;
-        rt.DestBlendAlpha = D3D11_BLEND_INV_SRC_ALPHA;
+        rt.SrcBlendAlpha = i == 4 ? D3D11_BLEND_ZERO : D3D11_BLEND_ONE;
+        rt.DestBlendAlpha = i == 4 ? D3D11_BLEND_ONE : D3D11_BLEND_INV_SRC_ALPHA;
         rt.RenderTargetWriteMask = D3D11_COLOR_WRITE_ENABLE_ALL;
-        require(device->CreateBlendState(&desc, &blend[i]), "CreateBlendState");
-
+        require(device->CreateBlendState(&desc, i < blend.size() ? &blend[i] : &source_blend[i - blend.size()]), "CreateBlendState");
+    }
+    for (unsigned i = 0; i < depth.size(); ++i) {
         D3D11_DEPTH_STENCIL_DESC ds{};
         ds.DepthEnable = i != 2;
         ds.DepthWriteMask = i == 0 ? D3D11_DEPTH_WRITE_MASK_ALL : D3D11_DEPTH_WRITE_MASK_ZERO;
@@ -1052,9 +1108,6 @@ void StaticMap::Impl::create_pipeline()
     layer_wrap = sampler(device.Get(), samplers, slot);
 }
 
-#if AV_PRIVATE_VISUALS
-#include <engine/render/src/map_shadow_targets.inc>
-#endif
 
 void StaticMap::Impl::bind_depth_stream(ID3D11DeviceContext* context) const
 {
@@ -1080,9 +1133,6 @@ void StaticMap::Impl::bind_full_stream(ID3D11DeviceContext* context) const
     context->VSSetShader(vs.Get(), nullptr, 0);
 }
 
-#if AV_PRIVATE_VISUALS
-#include <engine/render/src/map_shadow_pass.inc>
-#endif
 
 #include <engine/render/src/map_vfx_draw.inc>
 
@@ -1133,6 +1183,8 @@ ID3D11Texture2D* StaticMap::world_depth() const
 {
     return impl_->target.depth.Get();
 }
+
+const assets::MapMinimap& StaticMap::minimap() const { return impl_->minimap; }
 
 bool StaticMap::has_lightmaps() const { return !impl_->baked_textures.empty(); }
 
@@ -1280,19 +1332,16 @@ AttributionResult StaticMap::Impl::attribute_opaque_depth(ID3D11DeviceContext* c
 
 MapDrawStats StaticMap::draw(ID3D11DeviceContext* context, ID3D11RenderTargetView* output,
                             unsigned width, unsigned height, const MapCamera& camera,
-                            const MapEnvironment& environment, const MapVideo& requested_video, bool use_pvs,
+                            const MapEnvironment& requested_environment, const MapVideo& requested_video, bool use_pvs,
                             int extra_batch, const MapOpaquePass& opaque,
                             const agents::GroundShadows* agent_shadows,
                             MapGpuProfiler* profiler)
 {
-#if AV_PRIVATE_VISUALS
-    const auto& video = requested_video;
-#else
+    const auto& environment = requested_environment;
     auto video = requested_video;
     video.shadows = false;
     video.valorant_lighting = false;
     video.map_vfx = false;
-#endif
     auto& m = *impl_;
     MapDrawStats stats;
     const bool owns_profile = profiler && profiler->begin_frame(context);
@@ -1338,10 +1387,13 @@ MapDrawStats StaticMap::draw(ID3D11DeviceContext* context, ID3D11RenderTargetVie
     const auto w = std::max(1u, static_cast<unsigned>(std::lround(width * video.scale)));
     const auto h = std::max(1u, static_cast<unsigned>(std::lround(height * video.scale)));
     const unsigned output_samples = target_samples(output);
-    const bool intermediate = w != width || h != height || (video.samples > 1 && output_samples == 1);
-    const bool draw_effects = video.map_vfx && video.map_vfx_density > 0 && !m.vfx->emitters.empty();
-    m.target.reset(m.device.Get(), w, h, intermediate ? video.samples : output_samples,
-                   intermediate, draw_effects);
+    const bool intermediate = w != width || h != height || (video.samples > 1 && output_samples == 1)
+        ;
+    const bool draw_effects = (video.map_vfx && video.map_vfx_density > 0 && !m.vfx->emitters.empty()) ||
+        std::ranges::any_of(m.vfx->emitters, [](const auto& e) { return e.data.essential; });
+    const auto map_samples = intermediate ? video.samples : output_samples;
+    bool sampled_depth = draw_effects;
+    m.target.reset(m.device.Get(), w, h, map_samples, intermediate, sampled_depth);
     ID3D11RenderTargetView* render_target = m.target.rtv ? m.target.rtv.Get() : output;
     const Float4 clear = extend(environment.sky, 1);
 
@@ -1352,7 +1404,8 @@ MapDrawStats StaticMap::draw(ID3D11DeviceContext* context, ID3D11RenderTargetVie
     const auto view = camera_view_matrix(camera);
     const auto tan_y = std::tan(camera.fov_16_9 * (std::numbers::pi_v<float> / 360)) * 9 / 16;
     const float aspect = static_cast<float>(w) / static_cast<float>(h);
-    const auto projection = XMMatrixPerspectiveFovRH(std::atan(tan_y) * 2, aspect, camera_near, map_camera_far);
+    const auto projection = XMMatrixPerspectiveFovRH(std::atan(tan_y) * 2, aspect,
+                                                     map_camera_near, map_camera_far);
     BoundingFrustum local_frustum;
     BoundingFrustum frustum;
     BoundingFrustum::CreateFromMatrix(local_frustum, projection, true);
@@ -1365,9 +1418,6 @@ MapDrawStats StaticMap::draw(ID3D11DeviceContext* context, ID3D11RenderTargetVie
     constants.sun_color = scaled(m.lighting.sun.color, m.lighting.sun.intensity * environment.key);
     constants.sky_light = scaled(m.lighting.sky.color, m.lighting.sky.intensity *
                                  environment.ambient);
-#if AV_PRIVATE_VISUALS
-#include <engine/render/src/map_fog_draw.inc>
-#endif
 
     const auto right = XMVector3Normalize(XMVector3Cross(forward, up));
     const auto camera_up = XMVector3Cross(right, forward);
@@ -1384,10 +1434,9 @@ MapDrawStats StaticMap::draw(ID3D11DeviceContext* context, ID3D11RenderTargetVie
     // openVaim 1.5.0 map-style-v1 (app/site/local/map-style.mjs:11): flat
     // samples only the 1x1 mip; alpha-tested and blended surfaces keep detail.
     constants.lighting_params[2] = video.flat_textures ? 1.0f : 0.0f;
-#if AV_PRIVATE_VISUALS
-#include <engine/render/src/map_sky_draw.inc>
-#endif
 
+    // At this point map light selection and all private/mod lamp additions are complete.
+    // This is the exact eye.w consumed by both standard local-light loops.
     context->UpdateSubresource(m.frame.Get(), 0, nullptr, &constants, 0, 0);
 
     ID3D11Buffer* frame = m.frame.Get();
@@ -1395,8 +1444,18 @@ MapDrawStats StaticMap::draw(ID3D11DeviceContext* context, ID3D11RenderTargetVie
     context->PSSetConstantBuffers(0, 1, &frame);
     ID3D11Buffer* door_buffer = m.door_constants.Get();
     context->VSSetConstantBuffers(4, 1, &door_buffer);
+    context->PSSetConstantBuffers(4, 1, &door_buffer);
     ID3D11Buffer* sun_shadow = m.shadow_constants.Get();
     context->PSSetConstantBuffers(3, 1, &sun_shadow);
+    // Stays bound for the agents, weapon and muzzle drawn after the map.
+    if (video.film_curve && !m.color_settings) {
+        const float values[4]{1, 0, 0, 0};
+        const CD3D11_BUFFER_DESC desc(sizeof values, D3D11_BIND_CONSTANT_BUFFER, D3D11_USAGE_IMMUTABLE);
+        const D3D11_SUBRESOURCE_DATA data{values, 0, 0};
+        require(m.device->CreateBuffer(&desc, &data, &m.color_settings), "Create color settings");
+    }
+    ID3D11Buffer* color = video.film_curve ? m.color_settings.Get() : nullptr;
+    context->PSSetConstantBuffers(13, 1, &color);
     ID3D11SamplerState* samplers[]{
         m.valorant_lighting ? m.lightmap_sampler.Get() : m.linear_clamp,
         m.linear_wrap, m.shadow_sampler.Get(),
@@ -1439,21 +1498,14 @@ MapDrawStats StaticMap::draw(ID3D11DeviceContext* context, ID3D11RenderTargetVie
             const auto it = m.door_poses.find(batch.door);
             if (it != m.door_poses.end()) {
                 const auto& pose = it->second;
-                if (pose.rotate) {
-                    const float cx = pose.center[0], cy = pose.center[1], cz = pose.center[2];
-                    const auto matrix = XMMatrixTranslation(-cx, -cy, -cz)
-                        * XMMatrixRotationY(pose.angle * pose.progress)
-                        * XMMatrixTranslation(cx, cy, cz);
-                    XMStoreFloat4x4(&data.world, matrix);
+                data.glow = extend(pose.glow);
+                if (pose.bend_radius > 0) {
+                    data.bend_center = {pose.center[0], pose.center[1], pose.center[2], pose.bend_radius};
+                    data.bend_displacement = extend(pose.bend_displacement);
                 } else {
-                    const float dx = batch.box.Center.x - pose.center[0];
-                    const float dz = batch.box.Center.z - pose.center[2];
-                    const float direction = dx * pose.slide[0] + dz * pose.slide[1] < 0 ? -1.f : 1.f;
-                    const float amount = direction * pose.progress;
-                    XMStoreFloat4x4(&data.world, XMMatrixTranslation(pose.slide[0] * amount, 0,
-                                                                     pose.slide[1] * amount));
+                    XMStoreFloat4x4(&data.world, door_world(pose, batch.box));
+                    data.params[0] = 1;
                 }
-                data.params[0] = 1;
             }
         } else if (has_unbaked) {
             // Same shader input as an unbaked door panel: probe ambient replaces the sky term.
@@ -1473,7 +1525,8 @@ MapDrawStats StaticMap::draw(ID3D11DeviceContext* context, ID3D11RenderTargetVie
     std::vector<bool> recorded_seen = batch_dump && *batch_dump
         ? std::vector<bool>(m.batches.size(), false)
         : std::vector<bool>{};
-    const auto mask = use_pvs ? m.pvs->mask(camera.eye) : std::span<const unsigned char>{};
+    const auto pvs_mask = use_pvs ? m.pvs->mask(camera.eye) : std::span<const unsigned char>{};
+    std::span<const std::uint8_t> pvs_visible_batches;
     // The bake stores one mask per x,z column and repeats it on every y layer, and only the
     // reachable floor of a column was sampled, so the mask cannot describe a surface the eye
     // stands on or looks across at its own height (an A site scaffold deck, a canopy, a
@@ -1482,8 +1535,46 @@ MapDrawStats StaticMap::draw(ID3D11DeviceContext* context, ID3D11RenderTargetVie
     const auto near_eye = [&](const BoundingBox& box) {
         return box_gap_squared(box, eye) <= near_radius * near_radius;
     };
+    ID3D11PixelShader* bound_shader = nullptr;
+    unsigned bound_blend = UINT_MAX;
+    // Only the static lit loop caches these bindings. Native and mover draws can rebind them.
+    static const bool cache_static_lit_bindings = render_ab::enabled("cache_static_lit_bindings", true);
+    bool static_lit_bindings = false;
+    std::optional<std::array<ID3D11ShaderResourceView*, 9>> bound_lit_views;
+    std::optional<std::array<ID3D11SamplerState*, 5>> bound_lit_filters;
+    std::optional<ID3D11RasterizerState*> bound_lit_raster;
+    const auto bind_details = [&](const auto& state, ID3D11ShaderResourceView* ao_view) {
+        context->PSSetShaderResources(17, 1, &ao_view);
+        context->PSSetShaderResources(18, 1, &state.overlay_view);
+        context->PSSetShaderResources(19, 1, &state.layer_mra_view);
+    };
+    // Material changes often keep the same pipeline. The first shader may itself be null.
+    const auto bind_pixel_pipeline = [&](const auto& state, ID3D11PixelShader* shader) {
+        if (bound_blend == UINT_MAX || bound_shader != shader) {
+            context->PSSetShader(shader, nullptr, 0);
+            bound_shader = shader;
+        }
+        if (bound_blend != state.blend) {
+            context->OMSetBlendState((state.blend < m.blend.size() ? m.blend[state.blend]
+                : m.source_blend[state.blend - m.blend.size()]).Get(), nullptr, UINT_MAX);
+            if (bound_blend == UINT_MAX || (bound_blend != 0) != (state.blend != 0)) {
+                context->OMSetDepthStencilState(m.depth[state.blend != 0].Get(), 0);
+            }
+            bound_blend = state.blend;
+        }
+    };
+    const auto bind_vertex_pipeline = [&](const auto& state) {
+        const bool moves_vertices = state.water == 3 || state.water == 6;
+        if (moves_vertices) {
+            context->VSSetShader(m.water_vs.Get(), nullptr, 0);
+            context->VSSetConstantBuffers(1, 1, state.constants.GetAddressOf());
+            context->VSSetShaderResources(3, 1, &state.views[3]);
+            context->VSSetSamplers(6, 1, &m.linear_wrap);
+        }
+        return moves_vertices;
+    };
     unsigned previous = UINT_MAX;
-    const auto draw_batch = [&](unsigned i, bool depth_only) {
+    const auto draw_batch_range = [&](unsigned i, bool depth_only, unsigned start, unsigned count) {
         const auto material = m.material_index(i);
         const auto& state = m.materials[material];
         if (material != previous) {
@@ -1492,51 +1583,92 @@ MapDrawStats StaticMap::draw(ID3D11DeviceContext* context, ID3D11RenderTargetVie
             context->PSSetConstantBuffers(1, 1, &value);
             const auto& views = m.valorant_lighting ? state.valorant_views : state.views;
             const auto& filters = m.valorant_lighting ? state.valorant_samplers : state.samplers;
-            context->PSSetShaderResources(0, static_cast<UINT>(views.size()), views.data());
+            if (!static_lit_bindings || bound_lit_views != views) {
+                context->PSSetShaderResources(0, static_cast<UINT>(views.size()), views.data());
+                if (static_lit_bindings) bound_lit_views = views;
+            }
             ID3D11ShaderResourceView* ao_view = state.ao ? state.ao : m.ao_white.Get();
-            context->PSSetShaderResources(17, 1, &ao_view);
-            context->PSSetShaderResources(18, 1, &state.overlay_view);
-            context->PSSetSamplers(0, static_cast<UINT>(filters.size()), filters.data());
-            context->RSSetState(m.raster[state.raster][state.two_sided].Get());
+            bind_details(state, ao_view);
+            if (!static_lit_bindings || bound_lit_filters != filters) {
+                context->PSSetSamplers(0, static_cast<UINT>(filters.size()), filters.data());
+                if (static_lit_bindings) bound_lit_filters = filters;
+            }
+            auto* raster = m.raster[state.raster][state.two_sided].Get();
+            if (!static_lit_bindings || bound_lit_raster != raster) {
+                context->RSSetState(raster);
+                if (static_lit_bindings) bound_lit_raster = raster;
+            }
             auto* shader = depth_only ? (state.mask ? m.shadow_ps.Get() : nullptr)
                                       : (state.mask ? m.cutout_ps.Get() : m.ps.Get());
-            context->PSSetShader(shader, nullptr, 0);
-            context->OMSetBlendState(m.blend[state.blend].Get(), nullptr, UINT_MAX);
-            context->OMSetDepthStencilState(m.depth[state.blend != 0].Get(), 0);
+            if (state.water && !depth_only) shader = m.water_ps.Get();
+            bind_pixel_pipeline(state, shader);
         }
-        const auto& batch = m.batches[i];
         apply_door(i);
-        context->DrawIndexed(batch.count, batch.start, 0);
-        if (!depth_only) {
-            ++stats.drawn;
-            stats.triangles += batch.count / 3;
-            if (!recorded_seen.empty() && !recorded_seen[i]) {
-                recorded_seen[i] = true;
-                recorded.push_back(i);
-            }
+        const bool moves_vertices = bind_vertex_pipeline(state);
+        context->DrawIndexed(count, start, 0);
+        if (moves_vertices) context->VSSetShader(m.vs.Get(), nullptr, 0);
+    };
+    const auto record_batch = [&](unsigned i) {
+        const auto& batch = m.batches[i];
+        ++stats.drawn;
+        stats.triangles += batch.count / 3;
+        if (!recorded_seen.empty() && !recorded_seen[i]) {
+            recorded_seen[i] = true;
+            recorded.push_back(i);
         }
+    };
+    const auto draw_batch = [&](unsigned i, bool depth_only) {
+        const auto& batch = m.batches[i];
+        draw_batch_range(i, depth_only, batch.start, batch.count);
+        if (!depth_only) record_batch(i);
     };
     static const bool depth_stream = render_ab::enabled("depth_stream", true);
     static const bool depth_lean = depth_stream || render_ab::enabled("depth_lean", false);
     // Solid depth draws need no material textures or samplers, only the raster state.
+    const auto native_skips_depth = [&](unsigned index, bool two_sided) {
+        (void)index;
+        (void)two_sided;
+        return false;
+    };
     const auto draw_solid_depth = [&] {
         context->PSSetShader(nullptr, nullptr, 0);
         context->OMSetBlendState(m.blend[0].Get(), nullptr, UINT_MAX);
         context->OMSetDepthStencilState(m.depth[0].Get(), 0);
         ID3D11RasterizerState* active = nullptr;
-        for (const auto index : m.visible_opaque) {
-            const auto& state = m.materials[m.material_index(index)];
-            if (state.mask) {
-                continue;
-            }
-            auto* raster = m.raster[state.raster][state.two_sided].Get();
+        static const bool coalesce_depth = render_ab::enabled("coalesce_depth_runs", true);
+        map_detail::SolidDepthRun<ID3D11RasterizerState*> run;
+        const auto draw = [&](unsigned start, unsigned count, unsigned index,
+                              ID3D11RasterizerState* raster) {
             if (raster != active) {
                 context->RSSetState(raster);
                 active = raster;
             }
             apply_door(index);
-            context->DrawIndexed(m.batches[index].count, m.batches[index].start, 0);
+            context->DrawIndexed(count, start, 0);
+        };
+        for (const auto index : m.visible_opaque) {
+            const auto& state = m.materials[m.material_index(index)];
+            // A displaced surface would not match the undisplaced depth stream.
+            if (state.mask || state.water == 3 || native_skips_depth(index, state.two_sided)) {
+                run.flush(draw);
+                continue;
+            }
+            const auto& batch = m.batches[index];
+            auto* raster = m.raster[state.raster][state.two_sided].Get();
+            const Float3 unbaked = index < m.unbaked_irradiance.size()
+                ? m.unbaked_irradiance[index] : Float3{};
+            // Doors and unbaked probes can require per-batch constants. Even
+            // matching names do not guarantee equal transforms for sliding doors.
+            if (coalesce_depth && batch.door.empty() &&
+                !(unbaked[0] > 0 || unbaked[1] > 0 || unbaked[2] > 0) &&
+                batch.count % 3 == 0) {
+                run.append(batch.start, batch.count, index, raster, draw);
+            } else {
+                run.flush(draw);
+                draw(batch.start, batch.count, index, raster);
+            }
         }
+        run.flush(draw);
         if (!active_door.empty() || active_unbaked) {
             active_door.clear();
             active_unbaked = false;
@@ -1553,6 +1685,7 @@ MapDrawStats StaticMap::draw(ID3D11DeviceContext* context, ID3D11RenderTargetVie
     XMStoreFloat3(&eye3, eye);
     bool classified = false;
     if (m.jobs) {
+        static const bool camera_visibility_compact = render_ab::enabled("camera_visibility_compact", true);
         if (m.frozen_batches.size() != m.batches.size()) {
             m.frozen_batches.clear();
             m.frozen_batches.reserve(m.batches.size());
@@ -1560,48 +1693,117 @@ MapDrawStats StaticMap::draw(ID3D11DeviceContext* context, ID3D11RenderTargetVie
                 m.frozen_batches.push_back(freeze_visibility_batch(m.batches[i],
                     m.materials[m.draw_materials[i]], m.materials[m.visual_materials[i]]));
             }
-            m.visibility.reserve(m.batches.size());
+            m.visibility.reserve(m.batches.size(), camera_visibility_compact);
         }
         VisibilityCamera vis_camera{frustum, eye3, {direction[0], direction[1], direction[2]}};
+        static const bool fast_visibility_planes = render_ab::enabled("fast_visibility_planes", true);
+        if (fast_visibility_planes) vis_camera.prepare_frustum();
         render_mt::VisibilityInput<std::uint64_t, BoundingBox, VisibilityCamera> input{
-            ++m.visibility_frame, m.frozen_batches, mask, vis_camera, near_radius, extra_batch,
+            ++m.visibility_frame, m.frozen_batches, pvs_mask, vis_camera, near_radius, extra_batch,
             m.visual_enabled, false, nullptr, {},
             tiny_cull ? std::span<std::uint8_t>(m.tiny_hidden) : std::span<std::uint8_t>{},
-            tiny_scale};
+            tiny_scale, pvs_visible_batches, camera_visibility_compact};
         const auto& result = m.visibility.parallel(*m.jobs, input, NativeVisibilityOps{});
-        if (result.complete && result.key == m.visibility_frame) {
-            m.visible_opaque.assign(result.opaque.begin(), result.opaque.end());
-            m.transparent.assign(result.transparent.begin(), result.transparent.end());
+        if (result.complete && result.key == m.visibility_frame &&
+            (!camera_visibility_compact ||
+             m.visibility.take_camera(m.visibility_frame, m.visible_opaque, m.transparent))) {
+            if (!camera_visibility_compact) {
+                m.visible_opaque.assign(result.opaque.begin(), result.opaque.end());
+                m.transparent.assign(result.transparent.begin(), result.transparent.end());
+            }
             stats.pvs_hidden = static_cast<unsigned>(result.counts.pvs_hidden);
             stats.frustum_hidden = static_cast<unsigned>(result.counts.frustum_hidden);
             stats.tiny_hidden = static_cast<unsigned>(result.counts.tiny_hidden);
             stats.near_eye = static_cast<unsigned>(result.counts.near_eye);
+            if (camera_visibility_compact) {
+                stats.visibility_camera_entries_moved = static_cast<unsigned>(
+                    m.visible_opaque.size() + m.transparent.size());
+                stats.visibility_depth_entries_skipped = static_cast<unsigned>(m.visible_opaque.size());
+            }
+            stats.visibility_prepare_ns = result.elapsed_ns;
             classified = true;
         }
     }
+    XMVECTOR frustum_planes[6]{};
+    if (!classified) {
+        frustum.GetPlanes(&frustum_planes[0], &frustum_planes[1], &frustum_planes[2],
+                          &frustum_planes[3], &frustum_planes[4], &frustum_planes[5]);
+    }
+    const auto frustum_hits = [&](const BoundingBox& box) noexcept {
+        const auto containment = box.ContainedBy(
+            frustum_planes[0], frustum_planes[1], frustum_planes[2],
+            frustum_planes[3], frustum_planes[4], frustum_planes[5]);
+        if (containment == DISJOINT) return false;
+        if (containment == CONTAINS) return true;
+        return frustum.Intersects(box);
+    };
+    const auto mask = pvs_visible_batches.empty() ? pvs_mask : std::span<const unsigned char>{};
     for (unsigned i = 0; !classified && i < m.batches.size(); ++i) {
         const auto& batch = m.batches[i];
         const bool forced = static_cast<int>(i) == extra_batch;
         const bool visible = Pvs::visible(mask, batch.pvs_bits) || forced;
-        if (!visible && !near_eye(batch.box)) {
+        const auto& box = batch.box;
+        constexpr bool moved = false;
+        const bool pvs_visible = pvs_visible_batches.empty() ? visible : pvs_visible_batches[i] || forced;
+        if (!pvs_visible && !moved && !near_eye(box)) {
             ++stats.pvs_hidden;
-        } else if (!frustum.Intersects(batch.box)) {
+        } else if (!frustum_hits(box)) {
             ++stats.frustum_hidden;
         } else if (tiny_cull && !forced && render_mt::update_tiny_hidden(
-                       m.tiny_hidden[i], tiny_screen_pixels(batch.box, eye3, tiny_scale))) {
+                       m.tiny_hidden[i], tiny_screen_pixels(box, eye3, tiny_scale))) {
             ++stats.tiny_hidden;
         } else if (m.materials[m.material_index(i)].blend) {
-            const auto distance = XMVector3Dot(XMLoadFloat3(&batch.box.Center) - eye, forward);
+            const auto distance = XMVector3Dot(XMLoadFloat3(&box.Center) - eye, forward);
             m.transparent.emplace_back(XMVectorGetX(distance), i);
-            if (!visible) {
+            if (!pvs_visible && !moved) {
                 ++stats.near_eye;
             }
         } else {
             m.visible_opaque.push_back(i);
-            if (!visible) {
+            if (!pvs_visible && !moved) {
                 ++stats.near_eye;
             }
         }
+    }
+    // Kept geometry means a tool is inspecting or moving batches, so every one of them draws.
+    static const bool occlusion_switch = render_ab::enabled("occlusion", true);
+    if (occlusion_switch && use_pvs && video.map_culling && m.occluders.ready() &&
+        !m.audit_geometry) {
+        XMFLOAT4X4 axes;
+        XMStoreFloat4x4(&axes, view);
+        m.occluders.begin({.eye = camera.eye,
+                           .right = {axes._11, axes._21, axes._31},
+                           .up = {axes._12, axes._22, axes._32},
+                           .forward = {-axes._13, -axes._23, -axes._33},
+                           .tan_x = tan_y * aspect, .tan_y = tan_y,
+                           .near_plane = map_camera_near, .width = w, .height = h,
+                           .samples = m.target.samples});
+        const auto box_of = [&](unsigned index) {
+            return m.batches[index].box;
+        };
+        m.occluded.resize(m.batches.size());
+        for (const auto index : m.visible_opaque) {
+            const auto& state = m.materials[m.material_index(index)];
+            // What was hidden a moment ago rarely hides anything itself.
+            if (!m.occluded[index] && !state.mask && state.water != 3 && !native_skips_depth(index, state.two_sided)) {
+                m.occluders.add(index, box_of(index), state.two_sided);
+            }
+        }
+        const auto opaque = m.visible_opaque.size();
+        m.occluders.cull(opaque + m.transparent.size(), [&](std::size_t begin, std::size_t end) {
+            for (auto i = begin; i < end; ++i) {
+                const auto index = i < opaque ? m.visible_opaque[i] : m.transparent[i - opaque].second;
+                // The displaced water surface can leave its box.
+                const bool moves = m.materials[m.material_index(index)].water == 3;
+                m.occluded[index] = 0;
+                if (static_cast<int>(index) == extra_batch || moves) continue;
+                m.occluded[index] = m.occluders.hidden(box_of(index));
+            }
+        });
+        const auto hidden = [&](unsigned index) { return m.occluded[index] != 0; };
+        stats.occluded = static_cast<unsigned>(
+            std::erase_if(m.visible_opaque, hidden) +
+            std::erase_if(m.transparent, [&](const auto& entry) { return hidden(entry.second); }));
     }
     if (profiler) profiler->begin_pass(context, MapPass::map_draw);
     context->OMSetRenderTargets(1, &render_target, m.target.dsv.Get());
@@ -1609,8 +1811,10 @@ MapDrawStats StaticMap::draw(ID3D11DeviceContext* context, ID3D11RenderTargetVie
     context->ClearRenderTargetView(render_target, clear.data());
     context->ClearDepthStencilView(m.target.dsv.Get(), D3D11_CLEAR_DEPTH, 1, 0);
     if (profiler) profiler->begin_pass(context, MapPass::map_sky);
-    if (video.skybox && m.sky_texture) {
-        m.fullscreen(context, m.sky_ps.Get(), m.sky_texture.Get());
+    if (video.skybox && (m.sky_texture
+        )) {
+        auto* sky_view=m.sky_texture.Get();
+        m.fullscreen(context, m.sky_ps.Get(), sky_view);
     }
     if (profiler) profiler->end_pass(context);
     bind_geometry();
@@ -1628,9 +1832,10 @@ MapDrawStats StaticMap::draw(ID3D11DeviceContext* context, ID3D11RenderTargetVie
         if (depth_stream) {
             bind_geometry();
         }
-    } else {
+    } else if (prepass) {
         for (const auto index : m.visible_opaque) {
-            if (prepass && !m.materials[m.material_index(index)].mask) {
+            const auto& state = m.materials[m.material_index(index)];
+            if (!state.mask && state.water != 3 && !native_skips_depth(index, state.two_sided)) {
                 draw_batch(index, true);
             }
         }
@@ -1639,44 +1844,85 @@ MapDrawStats StaticMap::draw(ID3D11DeviceContext* context, ID3D11RenderTargetVie
     previous = UINT_MAX;
     context->OMSetRenderTargets(1, &render_target, m.target.dsv.Get());
     if (profiler) profiler->begin_pass(context, MapPass::map_lit);
-    for (const auto index : m.visible_opaque) {
-        draw_batch(index, false);
+    static_lit_bindings = cache_static_lit_bindings;
+    static const bool coalesce_lit_runs = render_ab::enabled("coalesce_lit_runs", true);
+    if (coalesce_lit_runs && !m.audit_geometry && recorded_seen.empty()
+    ) {
+        // Same-material neighbouring solid batches are often split only for
+        // spatial/PVS culling. When both survived and their *actual* selected
+        // index ranges meet, submit once. Keep all state/triangle order intact.
+        map_detail::submit_lit_runs(m.visible_opaque, [&](unsigned index) {
+            const auto material = m.material_index(index);
+            const auto& state = m.materials[material];
+            const auto& batch = m.batches[index];
+            const Float3 unbaked = index < m.unbaked_irradiance.size()
+                ? m.unbaked_irradiance[index] : Float3{};
+            record_batch(index);
+            const bool mergeable = !state.blend && !state.mask && !state.water &&
+                batch.door.empty() && !(unbaked[0] > 0 || unbaked[1] > 0 || unbaked[2] > 0);
+            return map_detail::LitBatch{batch.start, batch.count, material, mergeable};
+        }, [&](const map_detail::LitRun& run) {
+            draw_batch_range(run.first_batch, false, run.start, run.count);
+            ++stats.opaque_draw_calls;
+            stats.opaque_draws_saved += run.logical_batches - 1;
+        });
+    } else {
+        for (const auto index : m.visible_opaque) {
+            draw_batch(index, false);
+            ++stats.opaque_draw_calls;
+        }
     }
+    static_lit_bindings = false;
     if (profiler) profiler->end_pass(context);
     if (profiler) profiler->begin_pass(context, MapPass::map_blend);
     // Stable transparent order: draw lower depth layers first and the highest biased decal
     // layers last, with far to near distance only breaking ties inside one depth state. Sorting
     // by camera distance alone let overlapping decals change blend order while looking around.
-    const auto bias_of = [&](unsigned index) {
-        return m.materials[m.material_index(index)].bias;
+    static const bool cache_transparent_sort_keys = render_ab::enabled("cache_transparent_sort_keys", true);
+    const auto draw_transparent = [&](const auto& material_index, const auto& draw) {
+        if (cache_transparent_sort_keys) {
+            auto& keys = m.transparent_keys;
+            keys.clear();
+            keys.reserve(m.transparent.size());
+            for (const auto& [distance, index] : m.transparent) {
+                const auto& state = m.materials[material_index(index)];
+                keys.push_back({distance, index, state.bias, state.priority});
+            }
+            std::sort(keys.begin(), keys.end());
+            for (const auto& key : keys) draw(key.index);
+            return;
+        }
+        std::ranges::sort(m.transparent, [&](const auto& a, const auto& b) {
+            const auto& first = m.materials[material_index(a.second)];
+            const auto& second = m.materials[material_index(b.second)];
+            if (first.priority != second.priority) return first.priority < second.priority;
+            if (first.bias != second.bias) return first.bias < second.bias;
+            if (a.first != b.first) return a.first > b.first;
+            return a.second < b.second;
+        });
+        for (const auto& [distance, index] : m.transparent) draw(index);
     };
-    std::ranges::sort(m.transparent, [&](const auto& a, const auto& b) {
-        const auto bias_a = bias_of(a.second);
-        const auto bias_b = bias_of(b.second);
-        if (bias_a != bias_b) {
-            return bias_a < bias_b;
-        }
-        if (a.first != b.first) {
-            return a.first > b.first;
-        }
-        return a.second < b.second;
-    });
-    for (const auto& [distance, index] : m.transparent) {
-        draw_batch(index, false);
+    {
+        draw_transparent([&](unsigned i) { return m.material_index(i); },
+                         [&](unsigned i) { draw_batch(i, false); });
     }
     if (profiler) profiler->end_pass(context);
     if (profiler) profiler->end_pass(context);
     if (profiler) profiler->begin_pass(context, MapPass::map_post);
     if (opaque) {
+        if (profiler) profiler->begin_pass(context, MapPass::map_post_opaque);
         opaque(render_target, m.target.dsv.Get(), w, h);
+        if (profiler) profiler->end_pass(context);
     }
     if (draw_effects) {
+        if (profiler) profiler->begin_pass(context, MapPass::map_post_vfx);
         XMFLOAT4X4 depth_projection;
         XMStoreFloat4x4(&depth_projection, projection);
-        m.vfx->update(seconds, video.map_vfx_density, camera.eye, direction);
+        m.vfx->update(seconds, video.map_vfx ? video.map_vfx_density : 0, camera.eye, direction);
         m.draw_vfx(context, render_target, {depth_projection._33, depth_projection._43,
                                            static_cast<float>(m.target.samples), 0},
                    video.map_vfx_density);
+        if (profiler) profiler->end_pass(context);
     }
     ID3D11ShaderResourceView* unbind[5]{};
     context->PSSetShaderResources(10, 5, unbind);
@@ -1684,16 +1930,22 @@ MapDrawStats StaticMap::draw(ID3D11DeviceContext* context, ID3D11RenderTargetVie
     context->PSSetConstantBuffers(3, 1, &sun_shadow);
 
     if (m.target.rtv) {
+        if (profiler) profiler->begin_pass(context, MapPass::map_post_resolve);
+        bool direct_resolve = false;
         context->OMSetRenderTargets(1, &output, nullptr);
-        if (m.target.resolved) {
-            context->ResolveSubresource(m.target.resolved.Get(), 0, m.target.color.Get(), 0,
-                                        color_format);
+        if (direct_resolve) viewport(context, width, height);
+        if (!direct_resolve) {
+            if (m.target.resolved) {
+                context->ResolveSubresource(m.target.resolved.Get(), 0, m.target.color.Get(), 0,
+                                            color_format);
+            }
+            viewport(context, width, height);
+            if (m.valorant_lighting) {
+                context->PSSetSamplers(5, 1, &m.linear_clamp);
+            }
+            m.fullscreen(context, m.copy_ps.Get(), m.target.color_view.Get());
         }
-        viewport(context, width, height);
-        if (m.valorant_lighting) {
-            context->PSSetSamplers(5, 1, &m.linear_clamp);
-        }
-        m.fullscreen(context, m.copy_ps.Get(), m.target.color_view.Get());
+        if (profiler) profiler->end_pass(context);
     } else {
         context->OMSetRenderTargets(1, &output, nullptr);
     }
@@ -1773,13 +2025,7 @@ MapDrawStats StaticMap::draw(ID3D11DeviceContext* context, ID3D11RenderTargetVie
                                 {"behind_triangles", behind},
                                 {"crossing_triangles", crossing}};
             item["lightmap_atlas"] = batch.atlas;
-#if AV_PRIVATE_VISUALS
-            const char* fallback = batch.atlas < 0 ? "unassociated_or_unlit_legacy" :
-                static_cast<std::size_t>(batch.atlas) >= m.probe_atlases.size() ? "atlas_index_out_of_range" :
-                m.probe_atlases[batch.atlas].fallback_reason;
-#else
             const char* fallback = "plain_rendering";
-#endif
             item["lightmap_bound"] = fallback == nullptr;
             item["lightmap_fallback_reason"] = fallback ? nlohmann::json(fallback) : nlohmann::json(nullptr);
             if (attribution && opaque_seen[index]) {
@@ -1875,6 +2121,10 @@ const char* map_pass_name(MapPass pass)
     case MapPass::map_lit: return "map_lit";
     case MapPass::map_blend: return "map_blend";
     case MapPass::map_post: return "map_post";
+    case MapPass::map_post_opaque: return "map_post_opaque";
+    case MapPass::map_post_vfx: return "map_post_vfx";
+    case MapPass::map_post_cues: return "map_post_cues";
+    case MapPass::map_post_resolve: return "map_post_resolve";
     }
     return "unknown";
 }
@@ -1906,16 +2156,18 @@ struct MapGpuProfiler::Impl {
         std::array<unsigned char, map_pass_count> marks{};
         unsigned frame{};
         bool pending{};
+        bool incomplete{};
     };
 
-    [[nodiscard]] bool collect_slot(ID3D11DeviceContext* context, Slot& slot, bool wait)
+    [[nodiscard]] bool collect_slot(ID3D11DeviceContext* context, Slot& slot, bool wait,
+        std::chrono::steady_clock::time_point deadline =
+            std::chrono::steady_clock::now() + std::chrono::seconds(20))
     {
         D3D11_QUERY_DATA_TIMESTAMP_DISJOINT clock{};
         const auto flags = static_cast<unsigned>(D3D11_ASYNC_GETDATA_DONOTFLUSH);
         HRESULT status;
         // The run flushes before a waiting collect, so spinning on the submitted work cannot
         // deadlock. Never block while a frame is being recorded.
-        const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(20);
         for (;;) {
             status = context->GetData(slot.disjoint.Get(), &clock, sizeof(clock), flags);
             if (status != S_FALSE || !wait) {
@@ -1930,13 +2182,16 @@ struct MapGpuProfiler::Impl {
         if (status == S_FALSE) {
             return false;
         }
+        if (FAILED(status) && wait) ++wait_failures;
         require(status, "Read map GPU disjoint query");
         slot.pending = false;
+        if (slot.incomplete) return true;
         const auto stamp = [&](unsigned index, UINT64& value) {
             for (;;) {
                 const auto read = context->GetData(slot.stamps[index].Get(), &value,
                                                    sizeof(value), flags);
                 if (read != S_FALSE) {
+                    if (FAILED(read) && wait) ++wait_failures;
                     require(read, "Read map GPU timestamp");
                     return true;
                 }
@@ -1989,15 +2244,15 @@ struct MapGpuProfiler::Impl {
     unsigned next_slot{};
     unsigned frame{};
     int recording{-1};
-    // Open passes, innermost last. An ignored begin_pass pushes -1 so its end_pass pops it.
-    std::array<int, 4> pass_stack{};
-    unsigned pass_depth{};
+    // Open passes, including ignored begins, preserve parent timestamps.
+    map_profiler_detail::PassStack pass_stack;
     bool detail{};
     unsigned skipped_frames{};
     unsigned disjoint_frames{};
     unsigned begun_frames{};
     unsigned recorded_frames{};
     unsigned wait_failures{};
+    unsigned incomplete_frames{};
 };
 
 MapGpuProfiler::MapGpuProfiler(ID3D11Device* device, unsigned history, unsigned sample_limit)
@@ -2021,6 +2276,8 @@ bool MapGpuProfiler::begin_frame(ID3D11DeviceContext* context)
     }
     m.recording = static_cast<int>(m.next_slot);
     slot.marks.fill(0);
+    slot.incomplete = false;
+    m.pass_stack.clear();
     slot.frame = frame;
     slot.pending = true;
     ++m.begun_frames;
@@ -2039,8 +2296,10 @@ void MapGpuProfiler::end_frame(ID3D11DeviceContext* context)
     auto& slot = m.slots[m.recording];
     context->End(slot.stamps[1].Get());
     context->End(slot.disjoint.Get());
+    slot.incomplete = !m.pass_stack.complete();
+    if (slot.incomplete) ++m.incomplete_frames;
     m.recording = -1;
-    m.pass_depth = 0;
+    m.pass_stack.clear();
     ++m.recorded_frames;
 }
 
@@ -2052,16 +2311,11 @@ void MapGpuProfiler::begin_pass(ID3D11DeviceContext* context, MapPass pass)
     }
     const auto index = static_cast<unsigned>(pass);
     auto& slot = m.slots[m.recording];
-    if (m.pass_depth >= m.pass_stack.size()) {
+    const bool eligible = index < map_pass_count && slot.marks[index] == 0 &&
+        (index < map_first_detail_pass || m.detail);
+    if (!m.pass_stack.push(eligible ? static_cast<int>(index) : -1) || !eligible)
         return;
-    }
-    if (index >= map_pass_count || slot.marks[index] != 0 ||
-        (index >= map_first_detail_pass && !m.detail)) {
-        m.pass_stack[m.pass_depth++] = -1;
-        return;
-    }
     slot.marks[index] = 1;
-    m.pass_stack[m.pass_depth++] = static_cast<int>(index);
     context->End(slot.stamps[2 + 2 * index].Get());
 }
 
@@ -2070,10 +2324,8 @@ void MapGpuProfiler::set_detail(bool enabled) { impl_->detail = enabled; }
 void MapGpuProfiler::end_pass(ID3D11DeviceContext* context)
 {
     auto& m = *impl_;
-    if (m.recording < 0 || m.pass_depth == 0) {
-        return;
-    }
-    const auto active = m.pass_stack[--m.pass_depth];
+    if (m.recording < 0) return;
+    const auto active = m.pass_stack.pop();
     if (active < 0) {
         return;
     }
@@ -2090,12 +2342,14 @@ unsigned MapGpuProfiler::collect(ID3D11DeviceContext* context, bool wait)
 {
     auto& m = *impl_;
     unsigned added = 0;
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(20);
+    if (wait) context->Flush();
     for (auto& slot : m.slots) {
         if (!slot.pending) {
             continue;
         }
         const auto before = m.samples_recorded;
-        if (m.collect_slot(context, slot, wait)) {
+        if (m.collect_slot(context, slot, wait, deadline)) {
             added += m.samples_recorded - before;
         }
     }
@@ -2105,16 +2359,19 @@ unsigned MapGpuProfiler::collect(ID3D11DeviceContext* context, bool wait)
 void MapGpuProfiler::reset(ID3D11DeviceContext* context)
 {
     auto& m = *impl_;
-    for (;;) {
-        bool pending = false;
-        for (const auto& slot : m.slots) {
-            pending = pending || slot.pending;
-        }
-        if (!pending) {
-            break;
-        }
-        (void)m.collect_slot(context, *std::ranges::find_if(m.slots,
-            [](const Impl::Slot& slot) { return slot.pending; }), true);
+    if (m.recording >= 0) {
+        ++m.wait_failures;
+        throw std::runtime_error("Cannot reset map GPU profiler during a recording");
+    }
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(20);
+    const auto failures = m.wait_failures;
+    if (std::ranges::any_of(m.slots, [](const auto& slot) { return slot.pending; }))
+        context->Flush();
+    if (!map_profiler_detail::drain_pending(m.slots, [&](auto& slot) {
+            return m.collect_slot(context, slot, true, deadline) &&
+                   m.wait_failures == failures;
+        })) {
+        throw std::runtime_error("Map GPU profiler reset: capture incomplete (query wait failed)");
     }
     m.samples.clear();
     m.samples_recorded = 0;
@@ -2123,9 +2380,10 @@ void MapGpuProfiler::reset(ID3D11DeviceContext* context)
     m.begun_frames = 0;
     m.recorded_frames = 0;
     m.wait_failures = 0;
+    m.incomplete_frames = 0;
     m.next_slot = 0;
     m.recording = -1;
-    m.pass_depth = 0;
+    m.pass_stack.clear();
 }
 
 const std::vector<MapPassSample>& MapGpuProfiler::samples() const { return impl_->samples; }
@@ -2134,5 +2392,7 @@ unsigned MapGpuProfiler::disjoint_frames() const { return impl_->disjoint_frames
 unsigned MapGpuProfiler::begun_frames() const { return impl_->begun_frames; }
 unsigned MapGpuProfiler::recorded_frames() const { return impl_->recorded_frames; }
 unsigned MapGpuProfiler::wait_failures() const { return impl_->wait_failures; }
+unsigned MapGpuProfiler::incomplete_frames() const { return impl_->incomplete_frames; }
 
 }
+

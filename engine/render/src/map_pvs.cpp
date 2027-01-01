@@ -93,7 +93,9 @@ std::span<const unsigned char> Pvs::mask(const std::array<float, 3>& eye) const
     cached_cell_ = cell;
     cached_valid_ = true;
     cached_mask_.clear();
-    if (!cells_.contains(cell)) {
+    // A failed decode is an unknown cell. Neighbours alone cannot prove what is hidden here.
+    const auto center = cells_.find(cell);
+    if (center == cells_.end() || center->second.empty()) {
         return cached_mask_;
     }
     // The bake already dilates by one cell. Joining the neighbours again keeps small props

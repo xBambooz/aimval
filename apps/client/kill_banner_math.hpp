@@ -1,5 +1,6 @@
 #pragma once
 
+#include <algorithm>
 #include <cmath>
 #include <cstddef>
 #include <numbers>
@@ -49,16 +50,56 @@ inline float kill_wheel_spin(unsigned count, double seconds)
     return static_cast<float>(goal * (1 - remaining));
 }
 
+// HeadshotFlicker color keys: 1, 0, 1, ... one interval apart, eased, 0 from the end on.
+inline float headshot_shade(double seconds, double interval, double duration)
+{
+    if (seconds >= duration) return 0.f;
+    const auto position = std::max(0., seconds / interval);
+    const auto key = static_cast<int>(position);
+    const auto f = static_cast<float>(position - key);
+    const auto eased = f * f * (3 - 2 * f);
+    return key % 2 ? eased : 1 - eased;
+}
+
+// KillBanner_PieSlice State2_CurrentlyLit, seconds after TriggerPieSliceFadeIn: every pip starts
+// enlarged and 15 units farther out, then settles from 0.3 to 0.75 s. hover is the glow opacity.
+struct KillPipPop {
+    float scale_x{1.2f}, scale_y{1.2f}, offset{15}, hover{};
+};
+
+inline KillPipPop kill_pip_pop(double seconds)
+{
+    // Unreal's cubic keys, tangents in value per second.
+    const auto cubic = [&](double from, double to, double a, double leave, double b,
+                           double arrive) {
+        const auto span = to - from;
+        const auto x = std::clamp((seconds - from) / span, 0., 1.);
+        const auto y = 1 - x;
+        return static_cast<float>(y * y * (1 + 2 * x) * a + x * y * y * span * leave +
+                                  x * x * (3 - 2 * x) * b - x * x * y * span * arrive);
+    };
+    KillPipPop pop;
+    pop.scale_x = cubic(.3, .75, 1.2, -1.41245532, 1, 0);
+    pop.scale_y = static_cast<float>(1.2 - .2 * std::clamp((seconds - .3) / .45, 0., 1.));
+    pop.offset = cubic(.3, .75, 15, -78.564612, 0, 0);
+    pop.hover = seconds < .15 ? cubic(0, .15, 0, 0, 1, 3.33333336)
+              : seconds < .3  ? cubic(.15, .3, 1, 3.33333336, 1, -1.66666668)
+                              : cubic(.3, .75, 1, -1.66666668, .6, 0);
+    return pop;
+}
+
 // PaperFlipbook playback at fps: lead blank frames, then each of frames images held for run
-// frames, then trailing blanks. Returns the image index, or -1 for a blank or finished flipbook.
-inline int flipbook_frame(double seconds, double fps, int lead, int frames, int run)
+// frames, then trailing blanks unless the last image holds. Returns the image index, or -1 for
+// a blank or finished flipbook.
+inline int flipbook_frame(double seconds, double fps, int lead, int frames, int run,
+                          bool hold = false)
 {
     if (seconds < 0 || fps <= 0 || frames <= 0 || run <= 0) {
         return -1;
     }
     const auto shown = static_cast<long long>(seconds * fps) - lead;
     if (shown < 0 || shown >= static_cast<long long>(frames) * run) {
-        return -1;
+        return hold && shown >= 0 ? frames - 1 : -1;
     }
     return static_cast<int>(shown / run);
 }

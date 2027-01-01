@@ -2,6 +2,9 @@
 
 #include "av/core/clock.hpp"
 #include "av/latency/latency.hpp"
+#include <algorithm>
+#include <array>
+#include <cmath>
 #include <deque>
 #include <optional>
 #include <cstdint>
@@ -23,8 +26,27 @@ struct Settings;
 // Missing spans remain null, not zero. No GPU or worker duration is inferred.
 struct BaselineSpans {
     using Metric = std::optional<std::uint64_t>;
-    Metric slot_wait_ns, dxgi_wait_ns, queue_wait_ns, prepare_ns, scene_ns,
+    struct Camera {
+        float yaw, pitch;
+        std::array<float, 3> eye;
+    };
+    struct Display {
+        std::int32_t status;
+        unsigned last_present_id, present_count, present_refresh, sync_refresh;
+        std::int64_t sync_qpc;
+        int composition_mode;
+    };
+    std::optional<Camera> camera;
+    std::optional<double> camera_alpha;
+    std::optional<Display> display;
+    std::optional<std::int32_t> present_result;
+    Metric scene_target_ns, slot_wait_ns, dxgi_wait_ns, queue_wait_ns, prepare_ns, scene_ns,
         viewmodel_ns, finish_ns, ui_ns, post_present_ns, visible_batches;
+    Metric post_depth_copy_count, post_depth_copy_bytes, post_depth_direct_count,
+        post_depth_direct_bytes, post_depth_borrowed_count, post_direct_resolve_count;
+    Metric map_shader_local_lights, map_shader_unlayered_eligible,
+        map_shader_unlayered_draws, map_shader_standard_draws,
+        map_shader_arena_draws, map_shader_general_draws;
 };
 
 // Reads the clock only for enabled capture. Each output belongs to the Frame.
@@ -119,6 +141,27 @@ struct Results {
         ++frames;
     }
 };
+
+inline const char* baseline_invalid_reason(const Results::BaselineRecord& row)
+{
+    if (!row.visible) return "not_presented";
+    if (!row.marker_order_ok) return "marker_order";
+    if (!row.interval_ms) return "missing_previous_present";
+    if (!std::isfinite(*row.interval_ms) || *row.interval_ms <= 0) return "invalid_interval";
+    return nullptr;
+}
+
+// Only called during report generation. The caller supplies valid records.
+inline void rank_baseline_spikes(std::vector<const Results::BaselineRecord*>& records)
+{
+    const auto count = std::min<std::size_t>(20, records.size());
+    std::partial_sort(records.begin(), records.begin() + count, records.end(),
+        [](const auto* a, const auto* b) {
+            if (a->interval_ms != b->interval_ms) return a->interval_ms > b->interval_ms;
+            return a->id < b->id;
+        });
+    records.resize(count);
+}
 
 nlohmann::json pass_timings(const av::MapGpuProfiler& profiler, const Results& results);
 nlohmann::json make_report(Results& results, const Options& options, const Settings& settings,

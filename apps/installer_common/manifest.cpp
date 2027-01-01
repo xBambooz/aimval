@@ -111,13 +111,25 @@ std::vector<File> read_files(const Json& values, bool content) {
     if (!values.is_array()) throw std::runtime_error("Expected manifest file array");
     std::vector<File> files;
     std::set<std::string> paths;
+    std::map<std::string, std::uint64_t> sizes;
     for (const auto& value : values) {
         auto file = read_file(value, content);
         auto folded = file.path;
         std::transform(folded.begin(), folded.end(), folded.begin(),
             [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
-        if (!paths.insert(folded).second) throw std::runtime_error("Duplicate manifest path");
+        if (!paths.insert(folded).second) throw std::runtime_error("Duplicate manifest path: " + file.path);
+        const auto [size, inserted] = sizes.emplace(file.hash, file.size);
+        if (!inserted && size->second != file.size) {
+            throw std::runtime_error("Conflicting manifest file sizes: " + file.path);
+        }
         files.push_back(std::move(file));
+    }
+    for (const auto& path : paths) {
+        const auto prefix = path + '/';
+        const auto child = paths.lower_bound(prefix);
+        if (child != paths.end() && child->starts_with(prefix)) {
+            throw std::runtime_error("Manifest file used as directory: " + path);
+        }
     }
     return files;
 }

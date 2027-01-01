@@ -1,4 +1,5 @@
 #include "flash_fx.hpp"
+#include "shader_once.hpp"
 
 // flash-fx-v1. Line-for-line port of app/site/next/js/OkAdunfX.js (see flash_fx.hpp):
 //   ou (hash), et / Un / No / Vn (curves), Lr (Reyna overrides), xm (spawn list), bm (particle state),
@@ -15,6 +16,7 @@
 #include "av/assets/pack.hpp"
 #include "av/core/file_layers.hpp"
 #include "av/core/log.hpp"
+#include "av/render/upload_context.hpp"
 
 #include <d3dcompiler.h>
 #include <glm/ext/matrix_clip_space.hpp>
@@ -47,7 +49,7 @@ constexpr int ui = 33;        // curve keys
 constexpr double wn = .01;    // cm -> m
 constexpr double Sm = .4;     // exposure
 constexpr double Tm = 1600;   // max offscreen width
-constexpr float camera_near = .1f, camera_far = av::map_camera_far;
+constexpr float camera_near = av::map_camera_near, camera_far = av::map_camera_far;
 
 void require(HRESULT hr, const char* what)
 {
@@ -771,8 +773,8 @@ float4 ps_trail(TOut i) : SV_Target {
 ComPtr<ID3DBlob> compile(const char* source, std::size_t size, const char* entry, const char* target)
 {
     ComPtr<ID3DBlob> code, errors;
-    const HRESULT hr = D3DCompile(source, size, "flash fx", nullptr, nullptr, entry, target,
-                                  D3DCOMPILE_OPTIMIZATION_LEVEL3, 0, &code, &errors);
+    const HRESULT hr = av::client::compile_shader_once(source, size, "flash fx", entry, target,
+                                  D3DCOMPILE_OPTIMIZATION_LEVEL3, &code, &errors);
     if (FAILED(hr)) {
         std::string message = std::string("flash fx shader ") + entry;
         if (errors) message += std::string(": ") + static_cast<const char*>(errors->GetBufferPointer());
@@ -1497,9 +1499,10 @@ FlashFx::FlashFx(ID3D11Device* device, const std::filesystem::path& root) : impl
                 desc.MiscFlags = D3D11_RESOURCE_MISC_GENERATE_MIPS;
                 ComPtr<ID3D11Texture2D> t;
                 require(device->CreateTexture2D(&desc, nullptr, &t), "texture");
-                context->UpdateSubresource(t.Get(), 0, nullptr, mip.bytes.data(), mip.width * 4, 0);
                 ComPtr<ID3D11ShaderResourceView> view;
                 require(device->CreateShaderResourceView(t.Get(), nullptr, &view), "texture view");
+                std::scoped_lock lock(av::upload_context_mutex);
+                context->UpdateSubresource(t.Get(), 0, nullptr, mip.bytes.data(), mip.width * 4, 0);
                 context->GenerateMips(view.Get());
                 I.tex[name] = view;
             } catch (const std::exception& error) {

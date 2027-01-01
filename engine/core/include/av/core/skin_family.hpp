@@ -4,6 +4,20 @@
 
 namespace av::skin {
 
+inline constexpr std::string_view standard_suffix = "-standard";
+
+[[nodiscard]] inline std::string_view standard_stem(std::string_view id) noexcept
+{
+    if (id.ends_with(standard_suffix)) id.remove_suffix(standard_suffix.size());
+    return id;
+}
+
+[[nodiscard]] inline bool has_full_standard_pack(std::string_view id) noexcept
+{
+    (void)id;
+    return false;
+}
+
 // port: app/site/next/js/DXHU7cEs.js:22 and vct-sigil-materials.mjs sigilFamily @e2f5531
 // Chromas that ship only a manifest borrow the mesh and equip files of this stem.
 [[nodiscard]] inline std::string_view shared_stem(std::string_view id) noexcept

@@ -2002,6 +2002,7 @@
     "noCollisionBases": [
       "Ascender_0_CableA",
       "Bucket_0_Metal",
+      "Doors_0_DestructibleDoorA",
       "Floater_12_PlasterDestructionA",
       "Floater_12_PlasterDestructionC",
       "Floater_12_PlasterDestructionD",

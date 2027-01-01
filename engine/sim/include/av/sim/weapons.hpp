@@ -2,6 +2,7 @@
 
 #include "av/core/melee_motion.hpp"
 #include "av/sim/movement.hpp"
+#include "av/sim/fire_cadence.hpp"
 
 #include <array>
 #include <algorithm>
@@ -72,6 +73,11 @@ struct WeaponDefinition {
     int magazineSize = 0;
     int reserveAmmo = 0;
     double reloadSeconds = 0;
+    double reloadLoadSeconds = 0;
+    double tacticalReloadSeconds = 0;
+    double tacticalLoadSeconds = 0;
+    double shellIntroSeconds = 0;
+    double shellCycleSeconds = 0;
     double fireRate = 0;
     double zoomFireRate = 0;
     double zoomMoveRatio = 1;
@@ -84,6 +90,7 @@ struct WeaponDefinition {
     double camFollowYaw = .5;
     bool unscopeAfterShot = false;
     bool canFire = false;
+    bool automaticPrimary = false;
     // Upstream aim-viewmodel equip: readySeconds gates firing, the clip only drives the pose.
     double equipReadySeconds = 0;
     std::vector<ZoomLevel> levels;
@@ -125,6 +132,7 @@ struct SprayState {
     double time = 0;
     double bank = 0;
     double recovery = 0;
+    bool adsCameraFollow = true;
 };
 
 struct WeaponShotBurst {
@@ -168,7 +176,11 @@ struct NaruKamiState {
     bool was_melee{false};
 };
 
+enum class EquipFire : std::uint8_t { none, primary, alternate };
+
 struct WeaponState {
+    [[nodiscard]] std::int64_t reloadLoadTick(const WeaponDefinition& weapon) const;
+
     std::int64_t tick = 0;
     std::int64_t lastFireTick = std::numeric_limits<std::int64_t>::lowest() / 2;
     WeaponShotBurst viewmodel_burst;
@@ -178,12 +190,22 @@ struct WeaponState {
     std::int64_t reloadEndTick = 0;
     std::int64_t zoomUnlockTick = 0;
     std::int64_t equipReadyTick = 0; // Firing waits for this tick after an equip.
+    EquipFire queuedEquipFire = EquipFire::none;
+    [[nodiscard]] bool equip_fire_due(std::int64_t shotTick) const
+    {
+        return queuedEquipFire != EquipFire::none && shotTick == equipReadyTick;
+    }
+
     int magazine = 0;
     int burstRemaining = 0;
+    bool alternateShot = false; // The last shot was the Classic or Bucky alternate fire.
     int zoomLevel = 0;
     bool firedThisPress = false;
     double adsAmount = 0;
+    double adsLinear = 0;
     double zoomMagnification = 1;
+    double zoomFovScale = 1; // World FOV as a fraction of the hip angle.
+    double zoomFovFrom = 1;
     double zoomFrom = 1;
     double zoomTarget = 1;
     double zoomAmount = 1;
@@ -199,9 +221,13 @@ struct WeaponState {
     unsigned stance = 0;
     SprayState hip, zoom, burst;
     ViewAngles shotRecoil{}, cameraRecoil{}; // Radians.
+    std::optional<double> lastScheduledFireTick;
+    // Separate from openVaim recording timing. Not currently serialized in network snapshots.
+    NominalFireCadence nominalCadence;
 };
 
 struct WeaponInput {
+    bool captureLegacyCameraFollow = false;
     unsigned meleeSwingCount = 3;
     bool fire = false;
     bool reload = false;
@@ -219,7 +245,16 @@ struct WeaponInput {
     std::optional<double> ropeSpeed;
     std::optional<double> landingSpeed; // Speed before movement clears vertical velocity.
     std::optional<unsigned> taggedStance;
+    bool openVaimReplay = false;
     double taggedSpeed = 0;
+    // Offline/fixture opt-in only. Do not enable for live networking or recorded drills
+    // until the fractional phase is represented in their state contracts.
+    bool nominalCadenceExperiment = false;
+    bool suppressMovementError = false; // Neon slide: keep firing error and recoil.
+    bool primaryHeld = false; // Keep the press across a tick with no shot request.
+    bool primaryPressed = false; // A physical edge can arrive without an idle simulation tick.
+    bool legacyClickCadence = false;
+    bool legacyPrimaryRefire = false;
 };
 
 struct ShotPellet {
@@ -239,10 +274,17 @@ struct WeaponShot {
     MeleeAttack melee = MeleeAttack::none;
 };
 
+// Shots into the active spray, falling again as it recovers.
+[[nodiscard]] double stability_index(const WeaponState& state, const WeaponDefinition& weapon);
 [[nodiscard]] WeaponState equip_weapon(const WeaponDefinition& weapon);
 // Apply an optional zoom request before mouse look and movement. Levels start at 1.
 void update_weapon_zoom(WeaponState& state, const WeaponDefinition& weapon,
                         std::optional<int> level = {});
+// Rebuild missing zoom history from a snapshot, or retain matching predicted history.
+void restore_weapon_zoom(WeaponState& state, const WeaponDefinition& weapon,
+                         int level, double adsAmount, bool resample);
+[[nodiscard]] double weapon_zoom_fov_scale(const WeaponState& previous, const WeaponState& current,
+                                           const WeaponDefinition& weapon, double alpha);
 [[nodiscard]] double weapon_sensitivity(const WeaponState& state, const WeaponDefinition& weapon,
                                         double adsMultiplier = 1, double scopedMultiplier = 1);
 // Look scale for this frame. A zoom level the player has just asked for counts from the frame
@@ -254,7 +296,7 @@ void update_weapon_zoom(WeaponState& state, const WeaponDefinition& weapon,
                                            const WeaponDefinition& weapon);
 // Step after movement, once per sim tick. The caller supplies the post-movement eye pose.
 [[nodiscard]] std::optional<WeaponShot> step_weapon(
-    WeaponState& state, const WeaponDefinition& weapon, const WeaponInput& input,
+    WeaponState& state, const WeaponDefinition& weapon, WeaponInput input,
     const PlayerState& player, Vec3 eye, ShotRandom& random);
 void refill_weapon_on_kill(WeaponState& state, const WeaponDefinition& weapon,
                            const WeaponShot& shot);

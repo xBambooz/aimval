@@ -1,6 +1,7 @@
 #pragma once
 
 #include "frame_profile.hpp"
+#include "render_mailbox.hpp"
 #include "av/core/clock.hpp"
 #include "av/core/log.hpp"
 #include "av/latency/cpu_frame_backlog.hpp"
@@ -10,7 +11,6 @@
 #include <condition_variable>
 #include <cstdint>
 #include <cstdlib>
-#include <deque>
 #include <exception>
 #include <format>
 #include <memory>
@@ -70,7 +70,7 @@ public:
                  av::Window* window = nullptr, RenderStageTracker* tracker = nullptr)
         : lag_(lag), progress_(CreateEventW(nullptr, FALSE, FALSE, nullptr), &CloseHandle),
           window_(window), tracker_(tracker),
-          submitted_(previous), completed_(previous)
+          pending_(lag), submitted_(previous), completed_(previous), fast_completed_(previous)
     {
         if (!progress_) {
             throw std::runtime_error("Cannot create the render completion event");
@@ -86,8 +86,7 @@ public:
                     {
                         AV_TRACY_ZONE("RenderThread::idle_wait");
                         ready_.wait(lock, [&] {
-                            return stopping_ || (!pending_.empty() &&
-                                   started_ >= pending_.front().id + lag_);
+                            return stopping_ || can_draw_locked();
                         });
                     }
                     if (pending_.empty()) {
@@ -109,8 +108,9 @@ public:
                     }
                     lock.lock();
                     completed_ = frame.id;
+                    fast_completed_.store(completed_, std::memory_order_release);
                     executing_ = false;
-                    SetEvent(progress_.get());
+                    if (waiters_) SetEvent(progress_.get());
                 }
             } catch (...) {
                 if (tracker_) {
@@ -119,7 +119,8 @@ public:
                 std::scoped_lock lock(mutex_);
                 executing_ = false;
                 error_ = std::current_exception();
-                SetEvent(progress_.get());
+                fast_failed_.store(true, std::memory_order_release);
+                if (waiters_) SetEvent(progress_.get());
             }
         });
     }
@@ -137,23 +138,40 @@ public:
     void begin(std::uint64_t id)
     {
         AV_TRACY_ZONE("RenderThread::begin");
+        bool wake{};
         {
             std::scoped_lock lock(mutex_);
             started_ = id;
+            wake = !executing_ && can_draw_locked();
         }
-        ready_.notify_one();
+        if (wake) ready_.notify_one();
     }
 
-    void submit(Frame frame)
+    void submit(Frame&& frame)
     {
         AV_TRACY_ZONE("RenderThread::submit");
+        bool wake{};
         {
             std::scoped_lock lock(mutex_);
             pending_.push_back(std::move(frame));
             submitted_ = pending_.back().id;
             backlog_.observe(pending_.size(), executing_);
+            wake = !executing_ && can_draw_locked();
         }
-        ready_.notify_one();
+        if (wake) ready_.notify_one();
+    }
+
+    void submit(const Frame& frame)
+    {
+        Frame copy(frame);
+        submit(std::move(copy));
+    }
+
+    // Let lagged frames finish before the window thread changes the display.
+    [[nodiscard]] bool drain()
+    {
+        begin(submitted_ + lag_);
+        return wait_until(submitted_);
     }
 
     void flush()
@@ -166,6 +184,30 @@ public:
     }
 
 private:
+    // Caller holds mutex_. If the worker is already drawing, it will re-check
+    // eligibility on completion; no condition-variable wake is needed.
+    [[nodiscard]] bool can_draw_locked() noexcept
+    {
+        return !pending_.empty() && started_ >= pending_.front().id + lag_;
+    }
+
+    struct WaitInterest {
+        std::mutex& mutex;
+        unsigned& waiters;
+        WaitInterest(std::mutex& m, unsigned& w) : mutex(m), waiters(w)
+        {
+            std::scoped_lock lock(mutex);
+            ++waiters;
+        }
+        ~WaitInterest()
+        {
+            std::scoped_lock lock(mutex);
+            --waiters;
+        }
+        WaitInterest(const WaitInterest&) = delete;
+        WaitInterest& operator=(const WaitInterest&) = delete;
+    };
+
     void finish() noexcept
     {
         if (!worker_.joinable()) return;
@@ -192,8 +234,9 @@ private:
         worker_.join();
         av::log(av::LogLevel::info, std::format(
             "Legacy threaded renderer stopped: submission_workers=1, peak_cpu_frame_backlog={}, "
-            "remaining_cpu_frame_backlog={} (not DXGI queue depth)",
-            backlog_.peak, av::cpu_frame_backlog(pending_.size(), executing_)));
+            "remaining_cpu_frame_backlog={} (not DXGI queue depth), reusable_mailbox_pushes={}, overflow_pushes={}",
+            backlog_.peak, av::cpu_frame_backlog(pending_.size(), executing_),
+            pending_.ring_pushes(), pending_.overflow_pushes()));
     }
 
     void log_watchdog(const char* context, std::uint64_t frame, std::uint64_t waited_ms)
@@ -238,6 +281,13 @@ private:
     bool wait_until(std::uint64_t frame)
     {
         AV_TRACY_ZONE("RenderThread::wait_until");
+        // Avoid the wait-helper and mutex on the overwhelmingly common
+        // case that the previous frame is already complete. Register before
+        // the slow predicate so completion cannot miss a sleeping waiter.
+        if (!fast_failed_.load(std::memory_order_acquire) &&
+            fast_completed_.load(std::memory_order_acquire) >= frame)
+            return true;
+        WaitInterest interest(mutex_, waiters_);
         std::exception_ptr pending_error;
         const auto ready = [&] {
             std::scoped_lock lock(mutex_);
@@ -270,11 +320,14 @@ private:
     std::thread worker_;
     std::mutex mutex_;
     std::condition_variable ready_;
-    std::deque<Frame> pending_;
+    RenderMailbox<Frame> pending_;
     std::exception_ptr error_;
     std::uint64_t started_{};
     std::uint64_t submitted_{};
     std::uint64_t completed_{};
+    std::atomic<std::uint64_t> fast_completed_{};
+    std::atomic<bool> fast_failed_{};
+    unsigned waiters_{}; // protected by mutex_; registered before entering wait helper
     bool stopping_{};
     // Protected by mutex_ until the worker is joined. Not GPU/DXGI queue depth.
     bool executing_{};

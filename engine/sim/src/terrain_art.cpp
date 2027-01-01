@@ -1,4 +1,5 @@
 #include "collision_math.hpp"
+#include "parallel_build.hpp"
 #include "terrain_load.hpp"
 
 #include <cstdint>
@@ -275,18 +276,18 @@ std::vector<Triangle> remove_buried_art(std::span<const Triangle> pawn,
     };
     std::vector<Triangle> output;
     output.reserve(pawn.size() + art.size());
-    for (std::size_t i = 0; i < art.size(); ++i) {
+    collect_parallel(art.size(), output, [&](std::size_t i, std::vector<Triangle>& kept) {
         if ((!surfaces.empty() && surfaces[i] == 0)
             || (!ignorePawn.empty() && ignorePawn[i] != 0)) {
-            continue;
+            return;
         }
         const Face face = to_face(art[i]);
         const auto& [a, b, c] = face;
         if (!broad((a + b + c) / 3.0)
-            || (normal(face).y >= minNormal && split(face, 0, true, buried, output) == Piece::keep)) {
-            output.push_back(art[i]);
+            || (normal(face).y >= minNormal && split(face, 0, true, buried, kept) == Piece::keep)) {
+            kept.push_back(art[i]);
         }
-    }
+    });
     return output;
 }
 
@@ -357,15 +358,15 @@ std::vector<Triangle> remove_ramp_art(std::span<const Triangle> pawn,
     std::vector<Triangle> output;
     output.reserve(pawn.size() + art.size());
     output.insert(output.end(), pawn.begin(), pawn.end());
-    for (const auto& triangle : art) {
-        const Face face = to_face(triangle);
+    collect_parallel(art.size(), output, [&](std::size_t i, std::vector<Triangle>& kept) {
+        const Face face = to_face(art[i]);
         const bool nearRamp = grid.visit(bounds(face), [](int, int, const auto& ids) {
             return !ids.empty();
         });
-        if (!nearRamp || split(face, 0, false, inSkin, output) == Piece::keep) {
-            output.push_back(triangle);
+        if (!nearRamp || split(face, 0, false, inSkin, kept) == Piece::keep) {
+            kept.push_back(art[i]);
         }
-    }
+    });
     return output;
 }
 

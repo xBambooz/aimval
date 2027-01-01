@@ -6,16 +6,10 @@
   "maxLive": 1,
   "layerOrder": ["frame", "ring", "pips", "emblem", "headshot"],
   "layout": {
-    "frameFraction": 1.0,
-    "ringFraction": 0.664,
-    "emblemWidthFraction": 0.297,
-    "emblemHeightFraction": 0.391,
-    "pipFraction": 0.25,
     "pipRadiusFraction": 0.539,
     "pipCount": 5,
-    "headshotScale": 0.24,
-    "headshotOffsetX": 0,
-    "headshotOffsetY": 1.02
+    "headshotSize": 38.4,
+    "headshotOffset": [0, -20]
   },
   "timing": {
     "introSeconds": 2.108,
@@ -51,67 +45,31 @@
   "families": {
     "default": {
       "primaryColor": [0.06301, 1.0, 0.520996],
-      "layers": {
-        "frame": "primary",
-        "ring": "primary",
-        "pip": "texture",
-        "emblem": "texture"
-      },
       "headshot": "default/headshot.png",
       "pipRadiusFraction": 0.539
     },
     "demonstone": {
       "primaryColor": [1.0, 0.01096, 1.0],
-      "layers": {
-        "frame": "primary",
-        "ring": "primary",
-        "pip": "texture",
-        "emblem": "texture"
-      },
       "headshot": "default/headshot.png",
       "pipRadiusFraction": 0.664
     },
     "fallen": {
       "primaryColor": [0.061246, 0.38643, 0.266356],
-      "layers": {
-        "frame": "primary",
-        "ring": "primary",
-        "pip": "texture",
-        "emblem": "texture"
-      },
       "headshot": "default/headshot.png",
       "pipRadiusFraction": 0.546875
     },
     "hellfire": {
       "primaryColor": [0.991102, 0.152926, 0.052861],
-      "layers": {
-        "frame": "primary",
-        "ring": "primary",
-        "pip": "texture",
-        "emblem": "texture"
-      },
       "headshot": "default/headshot.png",
       "pipRadiusFraction": 0.59375
     },
     "ninja": {
       "primaryColor": [0.093059, 0.527115, 1.0],
-      "layers": {
-        "frame": "primary",
-        "ring": "primary",
-        "pip": "texture",
-        "emblem": "texture"
-      },
       "headshot": "default/headshot.png",
       "pipRadiusFraction": 0.703125
     },
     "rose": {
       "primaryColor": [0.947307, 0.0, 0.01033],
-      "layers": {
-        "frame": "primary",
-        "ring": "primary",
-        "pip": "texture",
-        "emblem": "texture"
-      },
       "headshot": "default/headshot.png",
       "pipRadiusFraction": 0.546875
     }

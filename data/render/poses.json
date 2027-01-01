@@ -17,7 +17,6 @@
           "fogFar": 33,
           "ambientIntensity": 1.55,
           "keyLightIntensity": 2.2,
-          "fogEnabled": false,
           "map": "infinity"
         }
       },
@@ -36,7 +35,6 @@
           "fogFar": 33,
           "ambientIntensity": 1.55,
           "keyLightIntensity": 2.2,
-          "fogEnabled": false,
           "map": "infinity"
         }
       },
@@ -55,7 +53,6 @@
           "fogFar": 33,
           "ambientIntensity": 1.55,
           "keyLightIntensity": 2.2,
-          "fogEnabled": false,
           "map": "infinity"
         }
       },
@@ -74,7 +71,6 @@
           "fogFar": 33,
           "ambientIntensity": 1.55,
           "keyLightIntensity": 2.2,
-          "fogEnabled": false,
           "map": "infinity"
         }
       },
@@ -93,7 +89,6 @@
           "fogFar": 33,
           "ambientIntensity": 1.55,
           "keyLightIntensity": 2.2,
-          "fogEnabled": false,
           "map": "infinity"
         }
       },
@@ -112,7 +107,6 @@
           "fogFar": 33,
           "ambientIntensity": 1.55,
           "keyLightIntensity": 2.2,
-          "fogEnabled": false,
           "map": "infinity"
         }
       },
@@ -131,7 +125,6 @@
           "fogFar": 33,
           "ambientIntensity": 1.55,
           "keyLightIntensity": 2.2,
-          "fogEnabled": false,
           "map": "infinity"
         }
       },
@@ -150,7 +143,6 @@
           "fogFar": 33,
           "ambientIntensity": 1.55,
           "keyLightIntensity": 2.2,
-          "fogEnabled": false,
           "map": "infinity"
         }
       },
@@ -169,7 +161,6 @@
           "fogFar": 33,
           "ambientIntensity": 1.55,
           "keyLightIntensity": 2.2,
-          "fogEnabled": false,
           "map": "infinity"
         }
       },
@@ -188,7 +179,6 @@
           "fogFar": 33,
           "ambientIntensity": 1.55,
           "keyLightIntensity": 2.2,
-          "fogEnabled": false,
           "map": "infinity"
         }
       }
@@ -209,7 +199,6 @@
           "fogFar": 33,
           "ambientIntensity": 1.55,
           "keyLightIntensity": 2.2,
-          "fogEnabled": false,
           "map": "ascent"
         }
       },
@@ -228,7 +217,6 @@
           "fogFar": 33,
           "ambientIntensity": 1.55,
           "keyLightIntensity": 2.2,
-          "fogEnabled": false,
           "map": "ascent"
         }
       },
@@ -247,7 +235,6 @@
           "fogFar": 33,
           "ambientIntensity": 0.55,
           "keyLightIntensity": 2.2,
-          "fogEnabled": false,
           "map": "ascent"
         }
       },
@@ -266,7 +253,6 @@
           "fogFar": 33,
           "ambientIntensity": 1.55,
           "keyLightIntensity": 2.2,
-          "fogEnabled": false,
           "map": "ascent"
         }
       },
@@ -285,7 +271,6 @@
           "fogFar": 33,
           "ambientIntensity": 1.55,
           "keyLightIntensity": 2.2,
-          "fogEnabled": false,
           "map": "ascent"
         }
       },
@@ -304,7 +289,6 @@
           "fogFar": 33,
           "ambientIntensity": 1.55,
           "keyLightIntensity": 2.2,
-          "fogEnabled": false,
           "map": "ascent"
         }
       },
@@ -323,7 +307,6 @@
           "fogFar": 33,
           "ambientIntensity": 1.55,
           "keyLightIntensity": 2.2,
-          "fogEnabled": false,
           "map": "ascent"
         }
       },
@@ -342,7 +325,6 @@
           "fogFar": 33,
           "ambientIntensity": 1.55,
           "keyLightIntensity": 2.2,
-          "fogEnabled": false,
           "map": "ascent"
         }
       },
@@ -361,7 +343,6 @@
           "fogFar": 33,
           "ambientIntensity": 1.55,
           "keyLightIntensity": 2.2,
-          "fogEnabled": false,
           "map": "ascent"
         }
       },
@@ -380,7 +361,6 @@
           "fogFar": 33,
           "ambientIntensity": 2,
           "keyLightIntensity": 3,
-          "fogEnabled": false,
           "map": "ascent"
         }
       }
@@ -402,7 +382,6 @@
           "ambientIntensity": 1,
           "keyLightIntensity": 1,
           "lightingVersion": 2,
-          "fogEnabled": false,
           "map": "duality"
         }
       },
@@ -422,7 +401,6 @@
           "ambientIntensity": 1,
           "keyLightIntensity": 1,
           "lightingVersion": 2,
-          "fogEnabled": false,
           "map": "duality"
         }
       },
@@ -441,7 +419,6 @@
           "fogFar": 33,
           "ambientIntensity": 2,
           "keyLightIntensity": 3,
-          "fogEnabled": false,
           "map": "duality"
         }
       },
@@ -460,7 +437,6 @@
           "fogFar": 33,
           "ambientIntensity": 2,
           "keyLightIntensity": 3,
-          "fogEnabled": false,
           "map": "duality"
         }
       },
@@ -480,7 +456,6 @@
           "ambientIntensity": 1,
           "keyLightIntensity": 1,
           "lightingVersion": 2,
-          "fogEnabled": false,
           "map": "duality"
         }
       },
@@ -500,7 +475,6 @@
           "ambientIntensity": 1,
           "keyLightIntensity": 1,
           "lightingVersion": 2,
-          "fogEnabled": false,
           "map": "duality"
         }
       },
@@ -519,7 +493,6 @@
           "fogFar": 33,
           "ambientIntensity": 2,
           "keyLightIntensity": 3,
-          "fogEnabled": false,
           "map": "duality"
         }
       },
@@ -538,7 +511,6 @@
           "fogFar": 33,
           "ambientIntensity": 2,
           "keyLightIntensity": 3,
-          "fogEnabled": false,
           "map": "duality"
         }
       },
@@ -558,7 +530,6 @@
           "ambientIntensity": 1,
           "keyLightIntensity": 1,
           "lightingVersion": 2,
-          "fogEnabled": false,
           "map": "duality"
         }
       },
@@ -578,7 +549,6 @@
           "ambientIntensity": 1,
           "keyLightIntensity": 1,
           "lightingVersion": 2,
-          "fogEnabled": false,
           "map": "duality"
         }
       }
@@ -793,7 +763,6 @@
           "fogFar": 33,
           "ambientIntensity": 2,
           "keyLightIntensity": 3,
-          "fogEnabled": false,
           "map": "triad"
         }
       },
@@ -812,7 +781,6 @@
           "fogFar": 33,
           "ambientIntensity": 2,
           "keyLightIntensity": 3,
-          "fogEnabled": false,
           "map": "triad"
         }
       },
@@ -831,7 +799,6 @@
           "fogFar": 33,
           "ambientIntensity": 2,
           "keyLightIntensity": 3,
-          "fogEnabled": false,
           "map": "triad"
         }
       },
@@ -850,7 +817,6 @@
           "fogFar": 33,
           "ambientIntensity": 1.55,
           "keyLightIntensity": 2.2,
-          "fogEnabled": false,
           "map": "triad"
         }
       },
@@ -869,7 +835,6 @@
           "fogFar": 33,
           "ambientIntensity": 1.55,
           "keyLightIntensity": 2.2,
-          "fogEnabled": false,
           "map": "triad"
         }
       },
@@ -888,7 +853,6 @@
           "fogFar": 33,
           "ambientIntensity": 1.55,
           "keyLightIntensity": 2.2,
-          "fogEnabled": false,
           "map": "triad"
         }
       },
@@ -907,7 +871,6 @@
           "fogFar": 33,
           "ambientIntensity": 1.55,
           "keyLightIntensity": 2.2,
-          "fogEnabled": false,
           "map": "triad"
         }
       },
@@ -926,7 +889,6 @@
           "fogFar": 33,
           "ambientIntensity": 1.55,
           "keyLightIntensity": 2.2,
-          "fogEnabled": false,
           "map": "triad"
         }
       },
@@ -945,7 +907,6 @@
           "fogFar": 33,
           "ambientIntensity": 2,
           "keyLightIntensity": 3,
-          "fogEnabled": false,
           "map": "triad"
         }
       },
@@ -964,7 +925,6 @@
           "fogFar": 33,
           "ambientIntensity": 2,
           "keyLightIntensity": 3,
-          "fogEnabled": false,
           "map": "triad"
         }
       }
@@ -985,7 +945,6 @@
           "fogFar": 33,
           "ambientIntensity": 2,
           "keyLightIntensity": 3,
-          "fogEnabled": false,
           "map": "port"
         }
       },
@@ -1004,7 +963,6 @@
           "fogFar": 33,
           "ambientIntensity": 2,
           "keyLightIntensity": 3,
-          "fogEnabled": false,
           "map": "port"
         }
       },
@@ -1023,7 +981,6 @@
           "fogFar": 33,
           "ambientIntensity": 2,
           "keyLightIntensity": 3,
-          "fogEnabled": false,
           "map": "port"
         }
       },
@@ -1042,7 +999,6 @@
           "fogFar": 33,
           "ambientIntensity": 2,
           "keyLightIntensity": 3,
-          "fogEnabled": false,
           "map": "port"
         }
       },
@@ -1061,7 +1017,6 @@
           "fogFar": 33,
           "ambientIntensity": 2,
           "keyLightIntensity": 3,
-          "fogEnabled": false,
           "map": "port"
         }
       },
@@ -1079,7 +1034,6 @@
           "skyColor": "#c9dbe6",
           "fogNear": 20,
           "fogFar": 200,
-          "fogEnabled": false,
           "ambientIntensity": 1,
           "keyLightIntensity": 1,
           "lightingVersion": 2
@@ -1100,7 +1054,6 @@
           "fogFar": 33,
           "ambientIntensity": 2,
           "keyLightIntensity": 3,
-          "fogEnabled": false,
           "map": "port"
         }
       },
@@ -1119,7 +1072,6 @@
           "fogFar": 33,
           "ambientIntensity": 2,
           "keyLightIntensity": 3,
-          "fogEnabled": false,
           "map": "port"
         }
       },
@@ -1138,7 +1090,6 @@
           "fogFar": 33,
           "ambientIntensity": 2,
           "keyLightIntensity": 3,
-          "fogEnabled": false,
           "map": "port"
         }
       },
@@ -1157,7 +1108,6 @@
           "fogFar": 33,
           "ambientIntensity": 2,
           "keyLightIntensity": 3,
-          "fogEnabled": false,
           "map": "port"
         }
       }
@@ -1178,7 +1128,6 @@
           "fogFar": 33,
           "ambientIntensity": 2,
           "keyLightIntensity": 3,
-          "fogEnabled": false,
           "map": "jam"
         }
       },
@@ -1197,7 +1146,6 @@
           "fogFar": 33,
           "ambientIntensity": 1.55,
           "keyLightIntensity": 2.2,
-          "fogEnabled": false,
           "map": "jam"
         }
       },
@@ -1216,7 +1164,6 @@
           "fogFar": 33,
           "ambientIntensity": 1.55,
           "keyLightIntensity": 2.2,
-          "fogEnabled": false,
           "map": "jam"
         }
       },
@@ -1235,7 +1182,6 @@
           "fogFar": 33,
           "ambientIntensity": 1.55,
           "keyLightIntensity": 2.2,
-          "fogEnabled": false,
           "map": "jam"
         }
       },
@@ -1254,7 +1200,6 @@
           "fogFar": 33,
           "ambientIntensity": 2,
           "keyLightIntensity": 3,
-          "fogEnabled": false,
           "map": "jam"
         }
       },
@@ -1273,7 +1218,6 @@
           "fogFar": 33,
           "ambientIntensity": 1.55,
           "keyLightIntensity": 2.2,
-          "fogEnabled": false,
           "map": "jam"
         }
       },
@@ -1292,7 +1236,6 @@
           "fogFar": 33,
           "ambientIntensity": 1.55,
           "keyLightIntensity": 2.2,
-          "fogEnabled": false,
           "map": "jam"
         }
       },
@@ -1311,7 +1254,6 @@
           "fogFar": 33,
           "ambientIntensity": 1.55,
           "keyLightIntensity": 2.2,
-          "fogEnabled": false,
           "map": "jam"
         }
       },
@@ -1330,7 +1272,6 @@
           "fogFar": 33,
           "ambientIntensity": 2,
           "keyLightIntensity": 3,
-          "fogEnabled": false,
           "map": "jam"
         }
       },
@@ -1349,7 +1290,6 @@
           "fogFar": 33,
           "ambientIntensity": 1.55,
           "keyLightIntensity": 2.2,
-          "fogEnabled": false,
           "map": "jam"
         }
       }
@@ -1370,7 +1310,6 @@
           "fogFar": 33,
           "ambientIntensity": 2,
           "keyLightIntensity": 3,
-          "fogEnabled": false,
           "map": "pitt"
         }
       },
@@ -1389,7 +1328,6 @@
           "fogFar": 33,
           "ambientIntensity": 2,
           "keyLightIntensity": 3,
-          "fogEnabled": false,
           "map": "pitt"
         }
       },
@@ -1408,7 +1346,6 @@
           "fogFar": 33,
           "ambientIntensity": 2,
           "keyLightIntensity": 3,
-          "fogEnabled": false,
           "map": "pitt"
         }
       },
@@ -1427,7 +1364,6 @@
           "fogFar": 33,
           "ambientIntensity": 2,
           "keyLightIntensity": 3,
-          "fogEnabled": false,
           "map": "pitt"
         }
       },
@@ -1446,7 +1382,6 @@
           "fogFar": 33,
           "ambientIntensity": 2,
           "keyLightIntensity": 3,
-          "fogEnabled": false,
           "map": "pitt"
         }
       },
@@ -1465,7 +1400,6 @@
           "fogFar": 33,
           "ambientIntensity": 2,
           "keyLightIntensity": 3,
-          "fogEnabled": false,
           "map": "pitt"
         }
       },
@@ -1484,7 +1418,6 @@
           "fogFar": 33,
           "ambientIntensity": 2,
           "keyLightIntensity": 3,
-          "fogEnabled": false,
           "map": "pitt"
         }
       },
@@ -1503,7 +1436,6 @@
           "fogFar": 33,
           "ambientIntensity": 2,
           "keyLightIntensity": 3,
-          "fogEnabled": false,
           "map": "pitt"
         }
       },
@@ -1522,7 +1454,6 @@
           "fogFar": 33,
           "ambientIntensity": 2,
           "keyLightIntensity": 3,
-          "fogEnabled": false,
           "map": "pitt"
         }
       },
@@ -1541,7 +1472,6 @@
           "fogFar": 33,
           "ambientIntensity": 2,
           "keyLightIntensity": 3,
-          "fogEnabled": false,
           "map": "pitt"
         }
       }
@@ -1562,7 +1492,6 @@
           "fogFar": 33,
           "ambientIntensity": 2,
           "keyLightIntensity": 3,
-          "fogEnabled": false,
           "map": "juliett"
         }
       },
@@ -1581,7 +1510,6 @@
           "fogFar": 33,
           "ambientIntensity": 2,
           "keyLightIntensity": 3,
-          "fogEnabled": false,
           "map": "juliett"
         }
       },
@@ -1600,7 +1528,6 @@
           "fogFar": 33,
           "ambientIntensity": 2,
           "keyLightIntensity": 3,
-          "fogEnabled": false,
           "map": "juliett"
         }
       },
@@ -1619,7 +1546,6 @@
           "fogFar": 33,
           "ambientIntensity": 2,
           "keyLightIntensity": 3,
-          "fogEnabled": false,
           "map": "juliett"
         }
       },
@@ -1638,7 +1564,6 @@
           "fogFar": 33,
           "ambientIntensity": 2,
           "keyLightIntensity": 3,
-          "fogEnabled": false,
           "map": "juliett"
         }
       },
@@ -1657,7 +1582,6 @@
           "fogFar": 33,
           "ambientIntensity": 2,
           "keyLightIntensity": 3,
-          "fogEnabled": false,
           "map": "juliett"
         }
       },
@@ -1676,7 +1600,6 @@
           "fogFar": 33,
           "ambientIntensity": 2,
           "keyLightIntensity": 3,
-          "fogEnabled": false,
           "map": "juliett"
         }
       },
@@ -1695,7 +1618,6 @@
           "fogFar": 33,
           "ambientIntensity": 2,
           "keyLightIntensity": 3,
-          "fogEnabled": false,
           "map": "juliett"
         }
       },
@@ -1714,7 +1636,6 @@
           "fogFar": 33,
           "ambientIntensity": 2,
           "keyLightIntensity": 3,
-          "fogEnabled": false,
           "map": "juliett"
         }
       },
@@ -1733,7 +1654,6 @@
           "fogFar": 33,
           "ambientIntensity": 2,
           "keyLightIntensity": 3,
-          "fogEnabled": false,
           "map": "juliett"
         }
       }
@@ -1754,7 +1674,6 @@
           "fogFar": 33,
           "ambientIntensity": 1.55,
           "keyLightIntensity": 2.2,
-          "fogEnabled": false,
           "map": "bonsai"
         }
       },
@@ -1773,7 +1692,6 @@
           "fogFar": 33,
           "ambientIntensity": 1.55,
           "keyLightIntensity": 2.2,
-          "fogEnabled": false,
           "map": "bonsai"
         }
       },
@@ -1792,7 +1710,6 @@
           "fogFar": 33,
           "ambientIntensity": 1.55,
           "keyLightIntensity": 2.2,
-          "fogEnabled": false,
           "map": "bonsai"
         }
       },
@@ -1811,7 +1728,6 @@
           "fogFar": 33,
           "ambientIntensity": 1.55,
           "keyLightIntensity": 2.2,
-          "fogEnabled": false,
           "map": "bonsai"
         }
       },
@@ -1830,7 +1746,6 @@
           "fogFar": 33,
           "ambientIntensity": 1.55,
           "keyLightIntensity": 2.2,
-          "fogEnabled": false,
           "map": "bonsai"
         }
       },
@@ -1849,7 +1764,6 @@
           "fogFar": 33,
           "ambientIntensity": 1.55,
           "keyLightIntensity": 2.2,
-          "fogEnabled": false,
           "map": "bonsai"
         }
       },
@@ -1868,7 +1782,6 @@
           "fogFar": 33,
           "ambientIntensity": 1.55,
           "keyLightIntensity": 2.2,
-          "fogEnabled": false,
           "map": "bonsai"
         }
       },
@@ -1887,7 +1800,6 @@
           "fogFar": 33,
           "ambientIntensity": 1.55,
           "keyLightIntensity": 2.2,
-          "fogEnabled": false,
           "map": "bonsai"
         }
       },
@@ -1906,7 +1818,6 @@
           "fogFar": 33,
           "ambientIntensity": 1.55,
           "keyLightIntensity": 2.2,
-          "fogEnabled": false,
           "map": "bonsai"
         }
       },
@@ -1925,7 +1836,6 @@
           "fogFar": 33,
           "ambientIntensity": 1.55,
           "keyLightIntensity": 2.2,
-          "fogEnabled": false,
           "map": "bonsai"
         }
       }
@@ -1946,7 +1856,6 @@
           "fogFar": 33,
           "ambientIntensity": 1.55,
           "keyLightIntensity": 2.2,
-          "fogEnabled": false,
           "map": "plummet"
         }
       },
@@ -1965,7 +1874,6 @@
           "fogFar": 33,
           "ambientIntensity": 1.55,
           "keyLightIntensity": 2.2,
-          "fogEnabled": false,
           "map": "plummet"
         }
       },
@@ -1984,7 +1892,6 @@
           "fogFar": 33,
           "ambientIntensity": 1.55,
           "keyLightIntensity": 2.2,
-          "fogEnabled": false,
           "map": "plummet"
         }
       },
@@ -2003,7 +1910,6 @@
           "fogFar": 33,
           "ambientIntensity": 1.55,
           "keyLightIntensity": 2.2,
-          "fogEnabled": false,
           "map": "plummet"
         }
       },
@@ -2022,7 +1928,6 @@
           "fogFar": 33,
           "ambientIntensity": 1.55,
           "keyLightIntensity": 2.2,
-          "fogEnabled": false,
           "map": "plummet"
         }
       },
@@ -2041,7 +1946,6 @@
           "fogFar": 33,
           "ambientIntensity": 1.55,
           "keyLightIntensity": 2.2,
-          "fogEnabled": false,
           "map": "plummet"
         }
       },
@@ -2060,7 +1964,6 @@
           "fogFar": 33,
           "ambientIntensity": 1.55,
           "keyLightIntensity": 2.2,
-          "fogEnabled": false,
           "map": "plummet"
         }
       },
@@ -2079,7 +1982,6 @@
           "fogFar": 33,
           "ambientIntensity": 1.55,
           "keyLightIntensity": 2.2,
-          "fogEnabled": false,
           "map": "plummet"
         }
       },
@@ -2098,7 +2000,6 @@
           "fogFar": 33,
           "ambientIntensity": 1.55,
           "keyLightIntensity": 2.2,
-          "fogEnabled": false,
           "map": "plummet"
         }
       },
@@ -2117,7 +2018,6 @@
           "fogFar": 33,
           "ambientIntensity": 1.55,
           "keyLightIntensity": 2.2,
-          "fogEnabled": false,
           "map": "plummet"
         }
       }
@@ -2522,7 +2422,6 @@
           "fogFar": 33,
           "ambientIntensity": 2,
           "keyLightIntensity": 3,
-          "fogEnabled": false,
           "map": "canyon"
         }
       },
@@ -2541,7 +2440,6 @@
           "fogFar": 33,
           "ambientIntensity": 2,
           "keyLightIntensity": 3,
-          "fogEnabled": false,
           "map": "canyon"
         }
       },
@@ -2560,7 +2458,6 @@
           "fogFar": 33,
           "ambientIntensity": 2,
           "keyLightIntensity": 3,
-          "fogEnabled": false,
           "map": "canyon"
         }
       },
@@ -2579,7 +2476,6 @@
           "fogFar": 33,
           "ambientIntensity": 2,
           "keyLightIntensity": 3,
-          "fogEnabled": false,
           "map": "canyon"
         }
       },
@@ -2598,7 +2494,6 @@
           "fogFar": 33,
           "ambientIntensity": 2,
           "keyLightIntensity": 3,
-          "fogEnabled": false,
           "map": "canyon"
         }
       },
@@ -2617,7 +2512,6 @@
           "fogFar": 33,
           "ambientIntensity": 2,
           "keyLightIntensity": 3,
-          "fogEnabled": false,
           "map": "canyon"
         }
       },
@@ -2636,7 +2530,6 @@
           "fogFar": 33,
           "ambientIntensity": 2,
           "keyLightIntensity": 3,
-          "fogEnabled": false,
           "map": "canyon"
         }
       },
@@ -2655,7 +2548,6 @@
           "fogFar": 33,
           "ambientIntensity": 2,
           "keyLightIntensity": 3,
-          "fogEnabled": false,
           "map": "canyon"
         }
       },
@@ -2674,7 +2566,6 @@
           "fogFar": 33,
           "ambientIntensity": 2,
           "keyLightIntensity": 3,
-          "fogEnabled": false,
           "map": "canyon"
         }
       },
@@ -2693,7 +2584,6 @@
           "fogFar": 33,
           "ambientIntensity": 2,
           "keyLightIntensity": 3,
-          "fogEnabled": false,
           "map": "canyon"
         }
       }

@@ -28,6 +28,8 @@ struct SkinFxFrame {
     bool is_reloading{};
     bool melee_heavy{};
     unsigned melee_combo{};
+    // The gun's offset from its settled aimed placement; the Headhunter dot rides it.
+    glm::mat4 sight_motion{1};
 };
 
 // Renders skin-specific viewmodel overlays, outlines, lasers, familiars, and view-space reticles

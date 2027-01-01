@@ -3,23 +3,41 @@
     <title>Paused</title>
     <link type="text/rcss" href="/ui/theme.rcss"/>
     <link type="text/rcss" href="player.rcss"/>
+    <link type="text/rcss" href="/ui/pause.rcss"/>
 </head>
-<body class="center es-bg es-text es-head">
+<body class="center es-text pause-screen">
     <!-- openVaim app/theme-esports.css:867-914 @ f74986c5 -->
-    <div class="round-panel es-panel es-line es-red-top">
-        <div class="panel-head">
-            <h1 id="pause-title">Paused</h1>
-            <span id="drill-name" class="panel-tag es-raised es-line es-soft"></span>
-        </div>
-        <div id="error" class="error-banner es-red-2"></div>
-        <div class="pause-actions">
-            <button id="btn-resume" action="resume" class="es-primary">Resume</button>
-            <button id="btn-change-skin" action="change-skin" class="es-control">Change skin</button>
-            <button id="btn-retry" action="retry" class="es-control">Restart</button>
-            <button id="btn-agent" action="agent-picker" class="es-control">Pick your agent</button>
-            <button id="btn-settings" action="settings" class="es-control">Settings</button>
-            <button id="btn-finish" action="finish" class="es-control">End round</button>
-            <button id="btn-leave" action="leave" class="es-exit">Back to lobby</button>
+    <div class="pause-surface">
+        <div class="pause-shadow" aria-hidden="true"></div>
+        <div class="round-panel pause-panel es-panel es-line">
+            <div class="panel-head">
+                <h1 id="pause-title">Paused</h1>
+                <span id="drill-name" class="panel-tag es-muted"></span>
+            </div>
+            <div id="error" class="error-banner es-red-2"></div>
+            <div class="pause-actions pause-grid">
+                <button id="btn-resume" action="resume" class="es-primary">Resume</button>
+                <button id="btn-change-skin" action="change-skin" class="es-control">Change skin</button>
+                <button id="btn-retry" action="retry" class="es-control">Restart</button>
+                <button id="btn-agent" action="agent-picker" class="es-control">Pick your agent</button>
+                <button id="btn-settings" action="settings" class="es-control">Settings</button>
+                <button id="btn-practice-save" action="practice-save" class="es-control" style="display: none;">Save position</button>
+                <button id="btn-finish" action="finish" class="es-control">End round</button>
+                <button action="open-discord" class="es-control pause-discord"><svg src="/ui/screens/chrome/discord.svg" aria-hidden="true"/>Discord</button>
+                <button id="btn-leave" action="leave" class="es-exit">Back to lobby</button>
+            </div>
+            <div id="practice-throws" class="hidden">
+                <div class="pause-actions pause-grid">
+                    <button action="practice-preview" class="es-control">Preview Incendiary</button>
+                    <button action="practice-follow" class="es-control">Follow throw</button>
+                    <button id="practice-find" action="practice-find" class="es-control">Find Incendiary lineup</button>
+                </div>
+                <div id="practice-hint" class="es-muted"></div>
+                <div id="practice-found" class="pause-actions pause-grid hidden">
+                    <button action="practice-use-found" class="es-primary">Practice lineup</button>
+                    <button id="practice-save-found" action="practice-save-found" class="es-control">Save lineup</button>
+                </div>
+            </div>
         </div>
     </div>
 </body>

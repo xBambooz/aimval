@@ -1,5 +1,6 @@
 #include "../client/killfeed.hpp"
 #include "../client/duel_scoreboard.hpp"
+#include "../client/moderation.hpp"
 #include "../client/scoreboard.hpp"
 
 #include <doctest/doctest.h>
@@ -7,9 +8,125 @@
 #include <ostream>
 #include <vector>
 
+
 using namespace aimval;
 
+TEST_CASE("Scoreboard uses either configured key and respects unbound slots")
+{
+    const nlohmann::json binds{{"scoreboard", {162, 6}}};
+    CHECK(scoreboard_bind_down(binds, 0, [](unsigned key) { return key == 162; }));
+    CHECK(scoreboard_bind_down(binds, 0, [](unsigned key) { return key == 6; }));
+    CHECK_FALSE(scoreboard_bind_down(binds, 0, [](unsigned key) { return key == 9; }));
+    const nlohmann::json wheel{{"scoreboard", {0, 256}}};
+    CHECK(scoreboard_bind_down(wheel, -1, [](unsigned) { return false; }));
+    CHECK_FALSE(scoreboard_bind_down(wheel, 1, [](unsigned) { return true; }));
+}
+
+TEST_CASE("Scoreboard cursor only selects visible names and consumes the recapture sample")
+{
+    ScoreboardCursor cursor;
+    CHECK_FALSE(cursor.active(false, true, false, false, true));
+    CHECK(cursor.active(true, true, false, false, true));
+    CHECK(cursor.suppress(false, true, true));
+    CHECK(cursor.active(true, true, false, true, false));
+    CHECK(cursor.suppress(true, true, false));
+
+    ScoreboardHits hits;
+    hits.offset_x = 40;
+    hits.offset_y = 20;
+    hits.names = {{10, 10, 90, 30, 71, "Same"}, {10, 35, 90, 55, 72, "Same"}};
+    CHECK_FALSE(hits.right_click(false, 50, 30));
+    CHECK_FALSE(hits.right_click(true, 49, 30));
+    CHECK_FALSE(hits.right_click(true, 130, 30));
+    CHECK_FALSE(hits.right_click(true, 50, 50));
+    auto first = hits.right_click(true, 50, 30);
+    auto second = hits.right_click(true, 129, 74);
+    REQUIRE(first);
+    REQUIRE(second);
+    CHECK(first->session == 71);
+    CHECK(second->session == 72);
+
+    CHECK_FALSE(cursor.active(true, false, false, true, false));
+    CHECK_FALSE(cursor.active(true, true, true, true, false));
+    CHECK_FALSE(cursor.active(true, true, false, true, true));
+    CHECK_FALSE(cursor.active(false, true, false, true, false));
+    CHECK(cursor.suppress(true, false, false));
+    CHECK_FALSE(cursor.capture(true, false, false));
+    CHECK(cursor.suppress(false, false, false));
+    CHECK(cursor.capture(true, false, true));
+    CHECK(cursor.suppress(false, false, true));
+    CHECK_FALSE(cursor.suppress(false, false, true));
+    CHECK_FALSE(cursor.capture(true, true, true));
+    CHECK_FALSE(cursor.capture(false, false, true));
+    CHECK(cursor.suppress(true, false, false));
+    CHECK_FALSE(cursor.suppress(false, false, false, false));
+    CHECK_FALSE(cursor.reacquire);
+}
+
+TEST_CASE("Scoreboard window routes cursor messages and cancels queued actions")
+{
+    struct MessageWindow {
+        HWND handle = CreateWindowExW(0, L"STATIC", L"", 0, 0, 0, 0, 0,
+            HWND_MESSAGE, nullptr, GetModuleHandleW(nullptr), nullptr);
+        ~MessageWindow() { if (handle) DestroyWindow(handle); }
+    } window;
+    REQUIRE(window.handle);
+    ScoreboardMenu menu(window.handle);
+    const auto send = [&](UINT message, WPARAM wp = 0, LPARAM lp = 0) {
+        SendMessageW(window.handle, message, wp, lp);
+    };
+
+    send(WM_MBUTTONDOWN);
+    CHECK_FALSE(menu.take_middle());
+    menu.hits = std::make_shared<ScoreboardHits>();
+    for (int press = 0; press < 2; ++press) {
+        send(WM_MBUTTONDOWN);
+        send(WM_MBUTTONUP);
+        CHECK(menu.take_middle());
+        CHECK_FALSE(menu.take_middle());
+    }
+    send(WM_KEYDOWN, VK_ESCAPE, 1L << 30);
+    CHECK_FALSE(menu.take_escape());
+    send(WM_KEYDOWN, VK_ESCAPE);
+    CHECK(menu.take_escape());
+
+    send(WM_LBUTTONDOWN, 0, MAKELPARAM(-5, 171));
+    send(WM_LBUTTONUP);
+    send(WM_LBUTTONDOWN, 0, MAKELPARAM(100, 100));
+    send(WM_LBUTTONUP);
+    send(WM_MOUSEMOVE, 0, MAKELPARAM(100, 100));
+    const auto left = menu.take_left_click();
+    REQUIRE(left);
+    CHECK(left->x == -5);
+    CHECK(left->y == 171);
+    CHECK_FALSE(menu.take_left_click());
+
+    menu.hits->names = {{20, 80, 70, 110, 71, "Player"}};
+    send(WM_RBUTTONDOWN, 0, MAKELPARAM(35, 91));
+    send(WM_RBUTTONUP);
+    const auto right = menu.take_right_click();
+    REQUIRE(right);
+    CHECK(menu.hits->right_click(true, float(right->x), float(right->y)));
+    menu.hits->names.clear();
+    CHECK_FALSE(menu.hits->right_click(true, float(right->x), float(right->y)));
+
+    for (const UINT interruption : {WM_KILLFOCUS, WM_SIZE}) {
+        send(WM_RBUTTONDOWN, 0, MAKELPARAM(35, 91));
+        send(interruption);
+        send(WM_LBUTTONDOWN);
+        send(WM_MBUTTONDOWN);
+        CHECK(menu.focus_interrupted());
+        CHECK_FALSE(menu.take_right_click());
+        CHECK_FALSE(menu.take_left_click());
+        CHECK_FALSE(menu.take_middle());
+        menu.reset();
+        CHECK_FALSE(menu.focus_interrupted());
+        menu.hits = std::make_shared<ScoreboardHits>();
+    }
+}
+
 namespace {
+
 
 KillFeedEntry entry(double start)
 {
@@ -22,6 +139,23 @@ KillFeedEntry entry(double start)
 }
 
 } // namespace
+
+
+TEST_CASE("Killfeed plates follow the source gradient")
+{
+    CHECK(killfeed::plate_alpha(0.f) == 0.f);
+    CHECK(killfeed::plate_alpha(.25f) == doctest::Approx(.3046875f));
+    CHECK(killfeed::plate_alpha(.5f) == doctest::Approx(.5625f));
+    CHECK(killfeed::plate_alpha(1.f) == 1.f);
+}
+
+TEST_CASE("Killfeed round badge starts at III and caps at X")
+{
+    constexpr std::array expected{"", "", "", "III", "IV", "V", "VI", "VII", "VIII", "IX", "X", "X"};
+    for (unsigned number = 0; number < expected.size(); ++number) {
+        CHECK(std::string_view(killfeed::round_kill_numeral(number)) == expected[number]);
+    }
+}
 
 TEST_CASE("Killfeed palettes match the WBP_KillFeedRow_Base defaults")
 {
@@ -196,6 +330,23 @@ TEST_CASE("Drill scoreboard shows player stats, bots and session info")
     CHECK(info("Accuracy").find("60%") != std::string::npos);
     CHECK(info("Accuracy").find("4 headshots") != std::string::npos);
     CHECK(info("Bots") == "2 alive / 3");
+}
+
+TEST_CASE("Scoreboards show zero for empty numeric stats")
+{
+    const auto duel = make_duel_scoreboard({});
+    const auto& player = duel.teams.front().rows.front();
+    CHECK(player.kills == 0);
+    CHECK(player.deaths == 0);
+    CHECK(player.assists == 0);
+    CHECK(player.stat == "0%");
+    CHECK(player.ping == "-");
+    CHECK(player.loadout == "-");
+    const auto drill = make_drill_scoreboard({});
+    CHECK(drill.teams.front().rows.front().stat == "0");
+    const auto accuracy = std::ranges::find(drill.info, "Accuracy", &ScoreboardInfo::label);
+    REQUIRE(accuracy != drill.info.end());
+    CHECK(accuracy->value == "0%  (0 headshots)");
 }
 
 TEST_CASE("Duel scoreboard uses server result kills and all landed hit zones")

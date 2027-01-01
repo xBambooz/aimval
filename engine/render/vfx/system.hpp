@@ -5,11 +5,14 @@
 #include <glm/glm.hpp>
 #include <nlohmann/json.hpp>
 
+#include <cstdint>
 #include <functional>
+#include <limits>
 #include <memory>
 #include <optional>
 #include <span>
 #include <string>
+#include <string_view>
 #include <vector>
 
 struct ID3D11Device;
@@ -20,9 +23,28 @@ struct ID3D11ShaderResourceView;
 
 namespace av::vfx {
 
+
 // Returns a texture view by pack name. `color` selects sRGB sampling. The view stays owned by the
 // caller (the viewmodel keeps its texture cache).
 using TextureLookup = std::function<ID3D11ShaderResourceView*(const std::string& name, bool color)>;
+
+// One playing instance of the effects a descriptor binds to "cue:<name>". The anchor takes the
+// instance's local centimeters to view meters. `id` stays the same for as long as the instance plays.
+struct Cue {
+    std::string name;
+    std::uint64_t id{};
+    glm::mat4 anchor{1};
+    float seconds{};   // since the instance started
+    float stop{(std::numeric_limits<float>::max)()}; // births end here, live particles play out
+};
+
+struct RayHit {
+    float distance{};
+    glm::vec3 normal{};
+};
+
+// Both endpoints and the returned hit distance are in world meters.
+using RayQuery = std::function<std::optional<RayHit>(glm::vec3 start, glm::vec3 end)>;
 
 struct Frame {
     glm::mat4 projection;
@@ -42,6 +64,12 @@ struct Frame {
     std::optional<glm::vec3> muzzle_override{};
     float muzzle_ads_scale{1.f};
     unsigned melee_combo{};
+    float firing_error{}; // The last shot's firing error and total spread, in degrees.
+    float shot_spread{};
+    bool acting{}; // An equip, reload, inspect or swing is playing. Firing alone does not count.
+    enum class Action { none, equip, reload, inspect } action{};
+    std::span<const Cue> cues{};
+    const RayQuery* collision{};
 };
 
 // One effect's resolved placement in view space, for the dev diagnostic and tests. `center` is the
@@ -69,6 +97,7 @@ public:
     System(const System&) = delete;
     System& operator=(const System&) = delete;
     void prepare(ID3D11RenderTargetView* target);
+    void set_view(const glm::mat4& view, bool idle = true) { view_ = view; idle_ = idle; }
 
     // Prepares the HDR effect layer and copies `target` as the linear composite background so
     // the caller can draw gun emissives into the HDR target before `draw` adds VFX and blooms.
@@ -97,6 +126,8 @@ private:
     std::unique_ptr<Impl> impl_;
     std::vector<std::string> drawn_;
     std::vector<std::string> idle_bones_;
+    glm::mat4 view_{1};
+    bool idle_{true};
 };
 
 }

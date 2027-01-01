@@ -2,6 +2,8 @@
 #include "av/sim/drill_body.hpp"
 #include "av/sim/hitscan.hpp"
 
+#include <doctest/doctest.h>
+
 #include <algorithm>
 #include <fstream>
 #include <iostream>
@@ -117,11 +119,14 @@ struct ShotComparison {
 void compare_shot(ShotComparison& result, const json& expected, const WeaponShot& shot,
                   const ResolvedShot& resolved)
 {
-    const auto& ray = resolved.pellets[resolved.primary];
+    const auto& ray = resolved.pellets.at(resolved.primary);
     result.tolerance("originMeters", distance(shot.origin - vec(expected.at("origin"))),
                      positionTolerance);
     const auto other = vec(expected.at("direction"));
     const auto direction = ray.direction;
+    if (distance(direction) == 0 || distance(other) == 0) {
+        throw std::runtime_error("Zero shot direction at frame " + std::to_string(result.frame));
+    }
     const Vec3 cross{direction.y * other.z - direction.z * other.y,
                      direction.z * other.x - direction.x * other.z,
                      direction.x * other.y - direction.y * other.x};
@@ -135,6 +140,7 @@ void compare_shot(ShotComparison& result, const json& expected, const WeaponShot
                    impact && impact->actor ? json(*impact->actor) : json(nullptr));
     result.compare("hitPart", expected.at("hitPart"),
                    impact && impact->zone ? json(zone_name(*impact->zone)) : json(nullptr));
+    result.compare("hitPointPresent", !expected.at("hitPoint").is_null(), impact.has_value());
     if (impact && !expected.at("hitPoint").is_null()) {
         result.tolerance("hitPointMeters", distance(impact->point - vec(expected.at("hitPoint"))),
                          positionTolerance);
@@ -151,10 +157,20 @@ void compare_shot(ShotComparison& result, const json& expected, const WeaponShot
     for (std::size_t i = 0; i < std::min(expectedDamage.size(), damage.size()); ++i) {
         const auto& entry = expectedDamage[i];
         const auto& hit = damage[i];
+        if (!hit.actor || !hit.zone) {
+            throw std::runtime_error("Incomplete damage at frame " + std::to_string(result.frame));
+        }
         result.compare("damageActorId", entry.at("actorId"), json(*hit.actor));
         result.compare("damageZone", entry.at("zone"), json(zone_name(*hit.zone)));
         result.tolerance("damage", std::abs(hit.damage - entry.at("damage").get<double>()),
                          damageTolerance);
+    }
+}
+
+void check_weapon_tick(const json& row, std::size_t frame)
+{
+    if (row.at("frame") != frame || row.at("tick") != frame + 1 || row.at("dt") != tick_seconds) {
+        throw std::runtime_error("Invalid fixed tick at weapon trace frame " + std::to_string(frame));
     }
 }
 
@@ -163,7 +179,12 @@ int replay_weapon_trace(const fs::path& tape)
     const auto name = tape.stem().string();
     const auto data = fs::path(AV_TEST_SOURCE_ROOT) / "data/rulesets";
     const auto rules = WeaponRules::load(data / "upstream-weapons.json", data / "upstream.json");
-    const auto movement = MovementRules::load(data / "upstream.json");
+    // OpenVaim shot replay fixtures were recorded with 1.75/1.35 m eye heights and 13 m/s^2 land decay.
+    auto moveDoc = av::read_json(data / "upstream.json");
+    moveDoc["eye"]["stand"] = 1.75;
+    moveDoc["eye"]["crouch"] = 1.35;
+    moveDoc["jump"]["landSlowAboveMaxDecay"] = 13.0;
+    const auto movement = MovementRules::from_json(moveDoc);
     const auto bodies = DrillBodies::load(data / "upstream-drills.json");
     const auto& weapon = rules.weapon(name.substr(std::string_view("shot-").size()));
 
@@ -193,6 +214,7 @@ int replay_weapon_trace(const fs::path& tape)
     }
     for (std::string line; std::getline(rows, line); ++comparison.frame) {
         const auto row = json::parse(line);
+        check_weapon_tick(row, comparison.frame);
         const auto& resolved = row.at("input").at("resolved");
         const auto& buttons = row.at("input").at("buttons");
         const bool secondary = std::ranges::find(buttons, json(2)) != buttons.end();
@@ -260,6 +282,60 @@ int replay_weapon_trace(const fs::path& tape)
     return passed ? 0 : 1;
 }
 
+}
+
+TEST_CASE("Weapon replay rejects skipped frames, repeated ticks and variable steps")
+{
+    json row{{"frame", 1}, {"tick", 2}, {"dt", tick_seconds}};
+    CHECK_NOTHROW(check_weapon_tick(row, 1));
+    SUBCASE("frame") { row["frame"] = 2; }
+    SUBCASE("tick") { row["tick"] = 1; }
+    SUBCASE("step") { row["dt"] = tick_seconds * 2; }
+    CHECK_THROWS_AS(check_weapon_tick(row, 1), std::runtime_error);
+}
+
+namespace {
+
+struct ReplayMiss {
+    ShotComparison comparison;
+    ResolvedShot resolved;
+    json expected = json::parse(R"({
+        "origin":{"x":0,"y":0,"z":0}, "direction":{"x":0,"y":0,"z":-1},
+        "spreadDeg":0, "hitActorId":null, "hitPart":null, "hitPoint":null, "damage":[]
+    })");
+
+    ReplayMiss()
+    {
+        resolved.pellets.emplace_back().direction = {0, 0, -1};
+    }
+};
+
+}
+
+TEST_CASE_FIXTURE(ReplayMiss, "Weapon replay distinguishes wall contact from a clean miss")
+{
+    compare_shot(comparison, expected, {}, resolved);
+    REQUIRE(comparison.first.is_null());
+    SUBCASE("missing wall") { expected["hitPoint"] = expected.at("origin"); }
+    SUBCASE("unexpected wall") { resolved.pellets.front().first.emplace(); }
+    compare_shot(comparison, expected, {}, resolved);
+    CHECK(comparison.first.at("field") == "hitPointPresent");
+}
+
+TEST_CASE_FIXTURE(ReplayMiss, "Weapon replay rejects undefined shot angles")
+{
+    SUBCASE("recorded") { expected["direction"] = expected.at("origin"); }
+    SUBCASE("simulated") { resolved.pellets.front().direction = {}; }
+    CHECK_THROWS_AS(compare_shot(comparison, expected, {}, resolved), std::runtime_error);
+}
+
+TEST_CASE_FIXTURE(ReplayMiss, "Weapon replay rejects incomplete penetration damage")
+{
+    auto& hit = resolved.pellets.front().additional.emplace_back();
+    expected["damage"] = json::array({{{"actorId", 1}, {"zone", "body"}, {"damage", 10}}});
+    SUBCASE("missing actor") { hit.zone = HitZone::body; }
+    SUBCASE("missing zone") { hit.actor = 1; }
+    CHECK_THROWS_AS(compare_shot(comparison, expected, {}, resolved), std::runtime_error);
 }
 
 int main(int argc, char** argv)

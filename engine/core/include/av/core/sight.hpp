@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <initializer_list>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -54,28 +55,6 @@ enum class Device {
     }
 }
 
-// The skin rigs carry a `<flag>Reflex: true` marker and are always mounted; the shared red dot is
-// only drawn on an unsinned gun that has a first person graph.
-[[nodiscard]] inline bool skin_device(Device device) noexcept
-{
-    switch (device) {
-    case Device::gaia:
-    case Device::prime:
-    case Device::kuronami:
-    case Device::primordium:
-    case Device::rogue:
-    case Device::evori:
-    case Device::oni:
-    case Device::champions:
-    case Device::mystbloom:
-    case Device::blackthorn:
-    case Device::forsaken:
-        return true;
-    default:
-        return false;
-    }
-}
-
 struct Route {
     Device device{Device::none};
     std::string variant;           // key in the manifest's variants table, empty when single
@@ -94,104 +73,57 @@ struct Route {
     std::string fire_texture;      // Primordium's fire noise texture
     std::string smoke_texture;     // Primordium's smoke noise texture
     std::string flow_texture;      // Primordium's flow distortion texture
-    bool mesh_visible{};           // upstream DXHU7cEs.js:182 device mesh rule
-    bool reticle{};                // upstream DXHU7cEs.js:33 red dot fallback rule
+    bool mesh_visible{};           // draw the routed body when the gun pack needs it
+    bool reticle{};                // draw the routed projector if the skin has none
     float mount_z{};               // upstream DXHU7cEs.js:35 rail offset in centimetres
 };
 
-// app/site/aim-ads/reflex/prime-runtime.mjs:6
-[[nodiscard]] inline std::string prime_variant(std::string_view skin)
+struct SkinSight {
+    Device device{Device::none};
+    std::string_view variant;
+};
+
+inline constexpr std::string_view standard_suffix = "-standard";
+
+// Collection and registry IDs differ in their family aliases and standard suffixes.
+// The accepted chromas are the variants actually shipped in content/sights.
+[[nodiscard]] inline SkinSight skin_sight(std::string_view stem, std::string_view skin) noexcept
 {
-    if (skin == "prime-vandal") {
-        return "standard";
-    }
-    if (skin == "prime-vandal-orange") {
-        return "orange";
-    }
-    if (skin == "prime-vandal-blue") {
-        return "blue";
-    }
-    if (skin == "prime-vandal-yellow") {
-        return "yellow";
+    if (stem == "viewmodel") stem = "vandal";
+    if (skin.ends_with(standard_suffix)) skin.remove_suffix(standard_suffix.size());
+    struct Family {
+        std::string_view stem;
+        std::string_view id;
+        Device device;
+        std::string_view standard;
+        std::initializer_list<std::string_view> variants;
+    };
+    const Family families[] = {
+        {"vandal", "gaia-vandal", Device::gaia, "white", {"orange", "white", "blue"}},
+        {"vandal", "gaia-s-vengeance-vandal", Device::gaia, "white", {"orange", "white", "blue"}},
+        {"vandal", "prime-vandal", Device::prime, "standard", {"orange", "blue", "yellow"}},
+        {"guardian", "prime-guardian", Device::prime, "standard", {}},
+        {"vandal", "rogue-vandal", Device::rogue, "standard", {"white"}},
+        {"vandal", "evori-vandal", Device::evori, "pink", {"pink"}},
+        {"vandal", "primordium-vandal", Device::primordium, "base", {"base", "cobalt"}},
+        {"vandal", "kuronami-vandal", Device::kuronami, "standard", {"black-red"}},
+        {"vandal", "blackthorn-vandal", Device::blackthorn, "standard", {"gold", "blue", "purple"}},
+        {"vandal", "forsaken-vandal", Device::forsaken, "standard", {"gold"}},
+        {"vandal", "champions-vandal", Device::champions, "", {"mvp"}},
+        {"vandal", "champions-2021-vandal", Device::champions, "", {"mvp"}},
+        {"phantom", "oni-phantom", Device::oni, "", {}},
+        {"phantom", "mystbloom-phantom", Device::mystbloom, "", {"blue", "orange", "purple"}},
+    };
+    for (const auto& family : families) {
+        if (stem != family.stem || !skin.starts_with(family.id)) continue;
+        auto suffix = skin.substr(family.id.size());
+        if (suffix.empty()) return {family.device, family.standard};
+        if (!suffix.starts_with('-')) continue;
+        suffix.remove_prefix(1);
+        if (std::ranges::find(family.variants, suffix) == family.variants.end()) continue;
+        return {family.device, family.device == Device::champions ? std::string_view{} : suffix};
     }
     return {};
-}
-
-// app/site/aim-ads/reflex/rogue-runtime.mjs:9
-[[nodiscard]] inline std::string rogue_variant(std::string_view skin)
-{
-    if (skin == "rogue-vandal") {
-        return "standard";
-    }
-    return skin == "rogue-vandal-white" ? "white" : std::string{};
-}
-
-// app/site/aim-ads/reflex/evori-runtime.mjs:7
-[[nodiscard]] inline std::string evori_variant(std::string_view skin)
-{
-    return skin == "evori-vandal-pink" ? "pink" : std::string{};
-}
-
-// app/site/aim-ads/reflex/gaia-runtime.mjs:22
-[[nodiscard]] inline std::string gaia_variant(std::string_view skin)
-{
-    constexpr std::string_view prefix = "gaia-vandal-";
-    if (!skin.starts_with(prefix)) {
-        return {};
-    }
-    const auto variant = skin.substr(prefix.size());
-    if (variant == "orange" || variant == "white" || variant == "blue") {
-        return std::string(variant);
-    }
-    return {};
-}
-
-// app/site/aim-ads/reflex/kuronami-runtime.mjs:17
-[[nodiscard]] inline bool kuronami_skinned(std::string_view skin) noexcept
-{
-    return skin == "kuronami-vandal-standard" || skin == "kuronami-vandal-black-red";
-}
-
-// Blackthorn Vandal (VALORANT Rose): the Rose skeletal red dot with its thorn parts, open and close
-// clips shared with the S0 red dot, a Lens reticle and Root projector rays. Built by
-// tools/skins/lib/blackthorn-sight.cjs; there is no upstream runtime for it.
-[[nodiscard]] inline std::string blackthorn_variant(std::string_view skin)
-{
-    constexpr std::string_view prefix = "blackthorn-vandal-";
-    if (!skin.starts_with(prefix)) {
-        return {};
-    }
-    const auto variant = skin.substr(prefix.size());
-    if (variant == "standard" || variant == "gold" || variant == "blue" || variant == "purple") {
-        return std::string(variant);
-    }
-    return {};
-}
-
-// Forsaken Vandal (VALORANT Fallen): the Fallen skeletal red dot with its gem, the same S0 open and
-// close clips, the SM_Fallen_ADS_core frame on Lens and wing projector rays. FXC_RedDot_Fallen_VFX
-// replaces the base particle list, so the shared Lens holo dot is not drawn. Built like Blackthorn
-// by tools/skins/lib/blackthorn-sight.cjs; there is no upstream runtime for it.
-[[nodiscard]] inline std::string forsaken_variant(std::string_view skin)
-{
-    if (skin == "forsaken-vandal-standard") {
-        return "standard";
-    }
-    return skin == "forsaken-vandal-gold" ? "gold" : std::string{};
-}
-
-// app/site/aim-ads/reflex/primordium-runtime.mjs:22 (variants "base" and "cobalt")
-[[nodiscard]] inline std::string primordium_variant(std::string_view skin)
-{
-    if (skin == "primordium-vandal") {
-        return "base";
-    }
-    return skin == "primordium-vandal-cobalt" ? "cobalt" : std::string{};
-}
-
-[[nodiscard]] inline bool champions_skinned(std::string_view skin) noexcept
-{
-    return skin == "champions-vandal" || skin == "champions-vandal-mvp";
 }
 
 // app/site/aim-ads/reflex/device-runtime.mjs:7
@@ -200,15 +132,6 @@ struct Route {
     return stem == "viewmodel" || stem == "vandal" || stem == "phantom" ||
         stem == "guardian" || stem == "odin" || stem == "ares" || stem == "spectre" ||
         stem == "stinger" || stem == "bulldog";
-}
-
-// app/site/next/js/DXHU7cEs.js:32 (__aimReflexVisible)
-[[nodiscard]] inline bool native_red_dot_texture(std::string_view texture, std::string_view skin) noexcept
-{
-    return skin.empty() &&
-        (texture == "ares.gun.png" || texture == "odin.gun.png" ||
-         texture == "spectre.gun.png" || texture == "stinger.gun.png" ||
-         texture == "bulldog.gun.png");
 }
 
 // app/site/next/js/DXHU7cEs.js:35 (reflexMount.position.z)
@@ -235,52 +158,15 @@ struct Route {
 // phantom, guardian, ...), `skin` is the pack's skin id or empty, `gun_texture` is the gun diffuse
 // map name and `has_ads_graph` says whether the first person graph loaded.
 [[nodiscard]] inline Route route(std::string_view stem, std::string_view skin,
-                                 std::string_view gun_texture, bool has_ads_graph)
+                                 std::string_view gun_texture, bool has_ads_graph,
+                                 bool native_sight_mesh = false)
 {
     Route out;
-    const auto gaia = gaia_variant(skin);
-    const auto prime = stem == "viewmodel" ? prime_variant(skin) : std::string{};
-    const auto rogue = stem == "viewmodel" ? rogue_variant(skin) : std::string{};
-    const auto evori = stem == "viewmodel" ? evori_variant(skin) : std::string{};
-    const auto primordium = stem == "viewmodel" ? primordium_variant(skin) : std::string{};
-    const bool vandal_stem = stem == "viewmodel" || stem == "vandal";
-    const auto blackthorn = vandal_stem ? blackthorn_variant(skin) : std::string{};
-    const auto forsaken = vandal_stem ? forsaken_variant(skin) : std::string{};
-    // app/site/aim-ads/reflex/gaia-runtime.mjs:13-22, in upstream's order.
-    if (vandal_stem && champions_skinned(skin)) {
-        out.device = Device::champions;
-    } else if (stem == "phantom" && skin == "oni-phantom") {
-        out.device = Device::oni;
-    } else if (stem == "phantom" && skin.starts_with("mystbloom-phantom")) {
-        // port: app/site/aim-ads/reflex/gaia-runtime.mjs (mystbloom-ads-v1) @e2f5531
-        out.device = Device::mystbloom;
-        constexpr std::string_view base = "mystbloom-phantom";
-        out.variant = skin.size() > base.size() ? skin.substr(base.size() + 1) : "";
-    } else if (!blackthorn.empty()) {
-        out.device = Device::blackthorn;
-        out.variant = blackthorn;
-    } else if (!forsaken.empty()) {
-        out.device = Device::forsaken;
-        out.variant = forsaken;
-    } else if (vandal_stem && kuronami_skinned(skin)) {
-        out.device = Device::kuronami;
-        out.variant = skin.substr(std::string_view{"kuronami-vandal-"}.size());
-    } else if (primordium == "base" || primordium == "cobalt") {
-        out.device = Device::primordium;
-        out.variant = primordium;
-    } else if (prime == "standard" || prime == "orange" || prime == "blue" || prime == "yellow") {
-        out.device = Device::prime;
-        out.variant = prime;
-    } else if (rogue == "standard" || rogue == "white") {
-        out.device = Device::rogue;
-        out.variant = rogue;
-    } else if (evori == "pink") {
-        out.device = Device::evori;
-        out.variant = evori;
-    } else if (!gaia.empty()) {
-        out.device = Device::gaia;
-        out.variant = gaia;
-    } else if (shared_red_dot_stem(stem)) {
+    const auto skin_route = skin_sight(stem, skin);
+    if (skin.ends_with(standard_suffix)) skin.remove_suffix(standard_suffix.size());
+    out.device = skin_route.device;
+    out.variant = skin_route.variant;
+    if (out.device == Device::none && shared_red_dot_stem(stem)) {
         out.device = Device::red_dot;
     }
     if (out.device == Device::none) {
@@ -351,15 +237,13 @@ struct Route {
         out.smoke_texture = out.manifest + "-smoke.png";
         out.flow_texture = out.manifest + "-flow.png";
     }
-    // app/site/next/js/DXHU7cEs.js:182 and :33.
-    out.mesh_visible = skin_device(out.device) ? true
-        : has_ads_graph ? skin.empty()
-                        : false;
-    out.reticle = !has_ads_graph && !native_red_dot_texture(gun_texture, skin);
-    // app/site/next/js/DXHU7cEs.js:35: the rail table only applies without a first person graph.
-    out.mount_z = skin == "blastx-phantom" ? 3.f
-        : has_ads_graph ? 0.f
-                        : rail_mount_z(skin, gun_texture);
+    // The Rose and Fallen devices replace their separate static redDot part.
+    // Legacy skin meshes can contain a sight body without a separate rig or mesh entry.
+    out.mesh_visible = (!native_sight_mesh && (out.device != Device::red_dot || skin.empty())) ||
+        out.device == Device::blackthorn || out.device == Device::forsaken;
+    out.reticle = true;
+    out.mount_z = skin == "blastx-phantom" && !native_sight_mesh ? 3.f
+        : has_ads_graph ? 0.f : rail_mount_z(skin, gun_texture);
     return out;
 }
 

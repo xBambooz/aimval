@@ -8,10 +8,25 @@
 #include <cstdlib>
 #include <fstream>
 
+TEST_CASE("map importer changes invalidate output packs independently of lighting")
+{
+    av::import::Inputs inputs;
+    constexpr std::uint64_t source_key = 123;
+    inputs.glb = av::assets::SourceFile{"aim-viewmodel/example.glb", {}};
+    CHECK(inputs.pack_key(source_key) == source_key);
+    inputs.glb->name = "aim-maps/example.glb";
+    CHECK(inputs.pack_key(source_key) != source_key);
+    CHECK(inputs.pack_key(source_key) != inputs.pack_key(source_key + 1));
+}
+
 TEST_CASE("asset pack round-trips data and detects stale, corrupt and truncated content")
 {
     namespace assets = av::assets;
     namespace fs = std::filesystem;
+    unsigned shipped_version = 0;
+    REQUIRE(static_cast<bool>(std::ifstream(fs::path(AV_TEST_SOURCE_ROOT) /
+                                           "data/pack-version.txt") >> shipped_version));
+    CHECK(shipped_version == assets::pack_version);
     const auto root = fs::path(AV_TEST_SCRATCH) / "assets";
     fs::create_directories(root);
     const auto source = root / "source.json";
@@ -32,8 +47,12 @@ TEST_CASE("asset pack round-trips data and detects stale, corrupt and truncated 
     pack.blobs.push_back({"test/source.json", assets::read_asset_bytes(source)});
     pack.images.push_back({"test/atlas.png",
                            {assets::TextureFormat::rgba8, false, {{1, 1, {8, 9, 1, 0}}}}});
+    const std::vector<std::uint8_t> atlas(256 * 256 * 4, 0x8f);
+    pack.images.push_back({"test/lightmap.irr",
+                           {assets::TextureFormat::rgba8, false, {{256, 256, atlas}}}});
     assets::write_pack(path, pack);
     CHECK(assets::pack_is_current(path, pack.source_key));
+    CHECK(fs::file_size(path) < 8192);
 
     const auto result = assets::read_pack(path);
     REQUIRE(result.scene.counts() == pack.scene.counts());
@@ -46,8 +65,18 @@ TEST_CASE("asset pack round-trips data and detects stale, corrupt and truncated 
     REQUIRE(result.blobs.size() == 1);
     CHECK(result.blobs[0].name == "test/source.json");
     CHECK(result.blobs[0].bytes == pack.blobs[0].bytes);
-    REQUIRE(result.images.size() == 1);
+    REQUIRE(result.images.size() == 2);
     CHECK(result.images[0].texture.mips[0].bytes == std::vector<std::uint8_t>{8, 9, 1, 0});
+    CHECK(result.images[1].texture.mips[0].bytes == atlas);
+
+    pack.images.push_back({"aim-maps/test.minimap.png",
+                           {assets::TextureFormat::rgba8, false, {{1, 1, {4, 5, 6, 7}}}}});
+    pack.blobs.push_back({"aim-maps/test.minimap.json", {std::byte{'{'}, std::byte{'}'}}});
+    const auto minimap = assets::map_minimap(pack, "test");
+    CHECK(minimap.map == "test");
+    CHECK(minimap.picture.bytes == std::vector<std::uint8_t>{4, 5, 6, 7});
+    CHECK(minimap.layout == "{}");
+    CHECK(assets::map_minimap(result, "test").picture.bytes.empty());
 
     std::ofstream(source, std::ios::binary) << "other";
     CHECK_FALSE(assets::pack_is_current(path, assets::hash_sources(inputs)));
@@ -105,6 +134,3 @@ TEST_CASE("viewmodel import includes the default Soulstrife noise once")
     }) == 1);
 }
 
-#if AV_PRIVATE_VISUALS
-#include <apps/tests/skin_plan_tests.inc>
-#endif

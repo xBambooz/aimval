@@ -2,7 +2,9 @@
 
 #include <cstdint>
 #include <filesystem>
+#include <functional>
 #include <memory>
+#include <string>
 #include <string_view>
 
 struct ID3D11Device;
@@ -20,7 +22,10 @@ public:
 
     Rml::Context& context() const;
     void render(int width, int height);
+    void suspend_clips();
     bool has_asset(std::string_view relative_path) const;
+    // Rewrites .rcss and .svg files as they load. Also drops RmlUi's cached style sheets.
+    void set_asset_filter(std::function<std::string(std::string_view name, std::string content)> filter);
     bool process_message(void* hwnd, unsigned msg, std::uintptr_t wp, std::intptr_t lp);
 
 private:

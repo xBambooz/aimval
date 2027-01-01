@@ -9,14 +9,34 @@
     gap: 14px;
     font-size: 13px;
 }
+.duel-summary .panel-head { justify-content: flex-start; gap: 18px; }
+.summary-score {
+    margin-left: auto;
+    border-radius: 8px;
+    background-color: #ff4655;
+    color: #fefefe;
+}
+.summary-content {
+    display: flex;
+    align-items: flex-start;
+    gap: 1.7vw;
+}
+.summary-stats, .summary-content > .records-section {
+    flex: 1 1 0;
+    min-width: 0;
+}
+.summary-stats .stats {
+    gap: 8px;
+    margin: 0 0 1.7vw;
+}
 .summary-grid {
     display: flex;
     flex-wrap: wrap;
-    gap: 8px;
-    margin: 0 0 18px;
+    gap: 0 1.7vw;
+    margin: 0 0 1.7vw;
 }
 .summary-cell {
-    flex: 1 1 22%;
+    flex: 1 0 45%;
     box-sizing: border-box;
     padding: 9px 11px;
     border-width: 1px;
@@ -24,18 +44,21 @@
 .summary-cell span {
     display: block;
     font-size: 12px;
+    line-height: 17px;
 }
 .summary-cell strong {
     display: block;
     font-size: 18px;
+    line-height: 26px;
     margin-top: 3px;
 }
 .summary-round-row {
     display: flex;
     align-items: center;
     gap: 8px;
-    padding: 4px 0;
-    font-size: 13px;
+    padding: 8px 0;
+    font-size: 14px;
+    line-height: 20px;
 }
 .summary-round-row span {
     flex: 1 1 0;
@@ -44,14 +67,17 @@
 .summary-round-row span:first-child {
     flex-grow: 2;
     text-align: left;
-    overflow: hidden;
-    white-space: nowrap;
-    text-overflow: ellipsis;
 }
 .summary-round-head {
     border-bottom-width: 1px;
+    font-weight: bold;
 }
 .summary-round-row + .summary-round-row {
     border-top-width: 1px;
 }
 .summary-result-win { font-weight: bold; }
+@media (max-width: 700px) {
+    .summary-content { flex-direction: column; align-items: stretch; }
+    .summary-stats, .summary-content > .records-section { flex: none; }
+}
+.duel-summary .recap-actions button { height: 36px; line-height: 34px; }

@@ -1,4 +1,8 @@
 #include "player_screens.hpp"
+#include "equipment_icons.hpp"
+#include "duel_preview.hpp"
+#include "av/core/file_layers.hpp"
+#include "av/core/json.hpp"
 
 #include <RmlUi/Core.h>
 
@@ -27,9 +31,84 @@ std::string resolve_key_label(const nlohmann::json& binds, std::string_view acti
 
 }
 
+void PlayerScreens::update_home_loadout()
+{
+    std::string art;
+    std::string content;
+    const auto* weapon = catalog_.find_weapon(collection_tab_);
+    if (!weapon) weapon = catalog_.find_weapon("vandal");
+    const SkinItem* skin = nullptr;
+    if (weapon && !weapon->skins.empty()) {
+        const auto equipped = menus_.ui_prefs_.equipped_skin(weapon->id);
+        const auto it = std::ranges::find_if(weapon->skins, [&](const SkinItem& item) { return item.matches(equipped); });
+        skin = it == weapon->skins.end() ? &weapon->skins.front() : &*it;
+    }
+    std::string cycling = "<button class='es-control home-arrow' disabled='' aria-label='Previous skin'><span class='menu-chevron menu-chevron-left' aria-hidden='true'></span></button>"
+                          "<button class='es-control home-arrow' disabled='' aria-label='Next skin'><span class='menu-chevron' aria-hidden='true'></span></button>";
+    if (skin) {
+        if (!skin->image_asset.empty() && ui_.has_asset(skin->image_asset.substr(1)))
+            art = std::format("<div class='home-skin-image' style='decorator: image({} contain)'/>",
+                              markup(skin->image_asset));
+        content += std::format("<div class='home-skin-details'><div class='home-skin-name'><strong>{}</strong>"
+                               "<span class='es-muted'>{}</span></div>",
+                               markup(skin->name), skin->variant.empty() ? t("Default") : markup(skin->variant));
+        std::vector<const SkinItem*> families;
+        std::string swatches;
+        for (const auto& item : weapon->skins) {
+            if (std::ranges::none_of(families, [&](const auto* family) {
+                    return item.family.empty() ? family->id == item.id : family->family == item.family;
+                })) families.push_back(&item);
+            if (skin->family.empty() || item.family != skin->family || item.swatch.empty()) continue;
+            swatches += std::format("<button class='home-swatch {}' action='home-equip' value='{}' style='background-color:{}' aria-label='{}'></button>",
+                item.id == skin->id ? "es-red-line" : "es-line", markup(item.id), markup(item.swatch), markup(item.variant));
+        }
+        if (!swatches.empty()) content += "<div class='home-swatches'>" + swatches + "</div>";
+        content += "</div>";
+        const auto current = std::ranges::find_if(families, [&](const auto* family) {
+            return skin->family.empty() ? family->id == skin->id : family->family == skin->family;
+        });
+        if (families.size() > 1 && current != families.end()) {
+            const auto index = static_cast<std::size_t>(current - families.begin());
+            cycling = std::format("<button class='es-control home-arrow' action='home-equip' value='{}' aria-label='Previous skin'><span class='menu-chevron menu-chevron-left' aria-hidden='true'></span></button>"
+                                  "<button class='es-control home-arrow' action='home-equip' value='{}' aria-label='Next skin'><span class='menu-chevron' aria-hidden='true'></span></button>",
+                                  markup(families[(index + families.size() - 1) % families.size()]->id),
+                                  markup(families[(index + 1) % families.size()]->id));
+        }
+    }
+    if (skin_clips_.is_null()) {
+        skin_clips_ = nlohmann::json::object();
+        try {
+            if (const auto path = av::FileLayers::upward(data_).resolve("ui/menu/skins/index.json"))
+                skin_clips_ = av::read_json(*path);
+        } catch (const std::exception&) {
+            // Without the list the skin stands in front of the armory.
+        }
+    }
+    std::string clip;
+    if (skin) {
+        clip = skin_clips_.value(weapon->id + "--" + skin->id, "");
+        if (clip.empty() && !skin->legacy_id.empty())
+            clip = skin_clips_.value(weapon->id + "--" + skin->legacy_id, "");
+    }
+    if (!clip.empty()) clip = "ui/menu/skins/" + clip + ".mp4";
+    const bool own = !clip.empty() && ui_.has_asset(clip);
+    auto* video = document_->GetElementById("home-loadout-clip");
+    video->SetAttribute("src", own ? "/" + clip : "/ui/menu/home/motion-loadout.mp4");
+    video->SetClass("home-skin-clip", own);
+    set_text(document_, "home-loadout-art", art);
+    set_text(document_, "home-loadout-detail", content + "<div class='home-tools'>"
+        "<button class='es-control' action='collection'>Open collection</button>" + cycling + "</div>");
+}
+
 void PlayerScreens::update_collection()
 {
     const bool practice = menus_.return_to_ == Screen::pause;
+    auto* strip = document_->GetElementById("col-tiles");
+    const auto scroll = strip->GetScrollTop();
+    const auto set_tiles = [&](const std::string& rml) {
+        if (set_text_if_changed(*strip, rml)) strip->SetScrollTop(scroll);
+    };
+    document_->SetClass("collection-practice", practice);
     for (const char* id : {"nav-creator", "nav-online", "nav-calibration", "nav-settings", "nav-quit"}) {
         if (auto* nav = document_->GetElementById(id)) {
             if (practice) nav->SetProperty("display", "none");
@@ -37,19 +116,26 @@ void PlayerScreens::update_collection()
         }
     }
     set_text(document_, "nav-lobby-l", t(practice ? "Back" : "VALORANT Training"));
-    std::string tabs_rml;
-    for (const auto& weapon : catalog_.weapons) {
-        tabs_rml += std::format(
-            "<button action='col-tab' field='{}' class='{}'>{}</button>",
-            weapon.id, weapon.id == collection_tab_ ? "es-primary" : "es-control",
-            t(weapon.label));
+    const auto face = [&](std::string_view id, std::string_view label) {
+        const auto icon = std::format("ui/hud/killfeed/weapons/{}.png", weapon_silhouette_id(id));
+        return (has_asset(icon) ? std::format("<img src='/{}'/>", icon) : std::string{}) +
+            "<span>" + t(label) + "</span>";
+    };
+    auto* options = document_->GetElementById("col-weapon-options");
+    std::string choices;
+    const auto add_choice = [&](std::string_view id, std::string_view label) {
+        choices += std::format("<button action='col-weapon-pick' field='{}' class='es-control col-picker {}'>{}</button>",
+            id, collection_tab_ == id ? "es-red-wash" : "", face(id, label));
+    };
+    for (const auto& weapon : catalog_.weapons) add_choice(weapon.id, weapon.label);
+    if (!practice) add_choice("agents", "Agents");
+    add_choice("buddies", "Buddies");
+    if (set_text_if_changed(*options, choices)) {
+        const auto* weapon = catalog_.find_weapon(collection_tab_);
+        const auto label = weapon ? weapon->label : collection_tab_ == "buddies" ? "Buddies" : "Agents";
+        set_text(document_, "collection-weapon", face(collection_tab_, label) +
+                 "<span class='col-picker-arrow'></span>");
     }
-    if (menus_.return_to_ != Screen::pause) tabs_rml += std::format(
-        "<button action='col-tab' field='agents' class='{}'>{}</button>",
-        collection_tab_ == "agents" ? "es-primary" : "es-control", t("Agents"));
-    tabs_rml += std::format("<button action='col-tab' field='buddies' class='{}'>Buddies</button>",
-                            collection_tab_ == "buddies" ? "es-primary" : "es-control");
-    set_text(document_, "col-tabs", tabs_rml);
 
     if (collection_tab_ == "buddies") {
         constexpr const char* weapons[] = {"ghost", "sheriff", "vandal", "phantom", "guardian", "operator"};
@@ -82,7 +168,7 @@ void PlayerScreens::update_collection()
         if (const auto* weapon = catalog_.find_weapon(collection_buddy_weapon_)) {
             const auto skin_id = menus_.ui_prefs_.equipped_skin(weapon->id);
             const auto skin = std::find_if(weapon->skins.begin(), weapon->skins.end(),
-                [&](const auto& item) { return item.id == skin_id; });
+                [&](const auto& item) { return item.matches(skin_id); });
             const auto* preview = skin != weapon->skins.end() ? &*skin : weapon->skins.empty() ? nullptr : &weapon->skins.front();
             if (preview && !preview->image_asset.empty() && ui_.has_asset(preview->image_asset.substr(1)))
                 preview_rml = std::format("<img class='col-hero' src='{}'/>", markup(preview->image_asset));
@@ -93,14 +179,17 @@ void PlayerScreens::update_collection()
         const bool can_equip = signed_in && unlocked && equipped != collection_preview_id_;
         const char* equip_label = !signed_in ? "Sign in" : !unlocked ? "Locked" : equipped == collection_preview_id_ ? "Equipped" : "Equip";
         set_text(document_, "col-info", std::format(
-            "<h2>{}</h2><div class='col-variants'>{}</div><p>Immortal: top 10 in a ranked season with at least 30 players.<br/>Radiant: first in a ranked season with at least 30 players.</p>{}"
+            "<h2>{}</h2><div class='col-variants'>{}</div><div class='col-actions'>"
             "<button action='col-buddy-equip' class='col-equip {}' {}>{}</button>"
-            "<button action='col-buddy-all' class='col-equip es-control {}' {}>{}</button>",
-            t(name), guns, signed_in ? "" : "<p>Sign in through Workshop to use earned buddies.</p>",
+            "<button action='col-buddy-all' class='col-equip es-control {}' {}>{}</button></div>"
+            "<p class='col-buddy-rules es-muted'>Immortal: top 10 in a ranked season with at least 30 players.<br/>"
+            "Radiant: first in a ranked season with at least 30 players.{}</p>",
+            t(name), guns,
             can_equip ? "es-primary" : "es-control col-buddy-disabled", can_equip ? "" : "disabled", t(equip_label),
             signed_in && unlocked ? "" : "col-buddy-disabled",
-            signed_in && unlocked ? "" : "disabled", t("Apply to all")));
-        set_text(document_, "col-tiles", tiles);
+            signed_in && unlocked ? "" : "disabled", t("Apply to all"),
+            signed_in ? "" : "<br/>Sign in through Workshop to use earned buddies."));
+        set_tiles(tiles);
         return;
     }
 
@@ -156,7 +245,7 @@ void PlayerScreens::update_collection()
                 eq ? std::format("<span class='col-tile-tag es-green-wash'>{}</span>", t("Equipped"))
                    : "");
         }
-        set_text(document_, "col-tiles", tiles_rml);
+        set_tiles(tiles_rml);
         return;
     }
 
@@ -168,14 +257,14 @@ void PlayerScreens::update_collection()
     const std::string equipped_id = menus_.ui_prefs_.equipped_skin(weapon->id);
     const SkinItem* preview = nullptr;
     for (const auto& s : weapon->skins) {
-        if (s.id == collection_preview_id_) {
+        if (s.matches(collection_preview_id_)) {
             preview = &s;
             break;
         }
     }
     if (!preview) {
         for (const auto& s : weapon->skins) {
-            if (s.id == equipped_id) {
+            if (s.matches(equipped_id)) {
                 preview = &s;
                 break;
             }
@@ -188,7 +277,7 @@ void PlayerScreens::update_collection()
         return;
     }
     collection_preview_id_ = preview->id;
-    const bool is_equipped = preview->id == equipped_id;
+    const bool is_equipped = preview->matches(equipped_id);
 
     std::string preview_rml;
     if (!preview->image_asset.empty() && ui_.has_asset(preview->image_asset.substr(1))) {
@@ -215,10 +304,14 @@ void PlayerScreens::update_collection()
                 continue;
             }
             const bool active = s.id == preview->id;
-            if (!s.swatch.empty()) {
+            const auto chroma = "ui/menu/collection/" + weapon->id + "--" + s.id + "-chroma.png";
+            const bool image = ui_.has_asset(chroma);
+            if (image || !s.swatch.empty()) {
                 variants_rml += std::format(
-                    "<button action='col-pick' field='{}' class='col-swatch-btn {}' style='background-color:{};'></button>",
-                    markup(s.id), active ? "es-red-line" : "es-line", markup(s.swatch));
+                    "<button action='col-pick' field='{}' class='col-swatch-btn {}' aria-label='{}' style='{}'>{}</button>",
+                    markup(s.id), active ? "es-red-line" : "es-line", markup(s.variant),
+                    s.swatch.empty() ? std::string{} : "background-color:" + markup(s.swatch),
+                    image ? std::format("<img src='/{}'/>", markup(chroma)) : std::string{});
             } else {
                 variants_rml += std::format(
                     "<button action='col-pick' field='{}' class='col-variant-btn es-control {}'>{}</button>",
@@ -231,11 +324,12 @@ void PlayerScreens::update_collection()
     const std::string info_rml = std::format(
         "<h2>{}</h2>"
         "{}"
-        "<button action='col-equip' field='{}' class='col-equip {}' {}>{}</button>",
+        "<div class='col-actions'><button action='col-equip' field='{}' class='col-equip {}' {}>{}</button>{}</div>",
         markup(preview->name),
         variants_rml.empty() ? "" : std::format("<div class='col-variants'>{}</div>", variants_rml),
-        markup(preview->id), is_equipped ? "es-green-wash" : "es-primary",
-        is_equipped ? "disabled" : "", t(is_equipped ? "Equipped" : "Equip"));
+        markup(preview->id), is_equipped ? "es-control es-green-wash" : "es-primary",
+        is_equipped ? "disabled" : "", t(is_equipped ? "Equipped" : "Equip"),
+        !preview->image_asset.empty() ? "<button action='col-inspect-open' class='es-control'>Inspect</button>" : "");
     set_text(document_, "col-title", t(weapon->label));
     set_text(document_, "col-info", info_rml);
 
@@ -268,7 +362,7 @@ void PlayerScreens::update_collection()
                 sel = true;
                 shown = s;
             }
-            if (s->id == equipped_id) {
+            if (s->matches(equipped_id)) {
                 eq = true;
                 if (!sel) {
                     shown = s;
@@ -277,33 +371,46 @@ void PlayerScreens::update_collection()
         }
         std::string thumb;
         if (!shown->image_asset.empty() && ui_.has_asset(shown->image_asset.substr(1))) {
-            thumb = std::format("<img class='col-tile-img' src='{}'/>", markup(shown->image_asset));
+            thumb = std::format("<div class='col-skin-art' style='decorator: image({} contain)'></div>",
+                                markup(shown->image_asset));
         } else {
             const std::string bar = !shown->swatch.empty()
                 ? std::format("<div class='col-swatch-bar es-line' style='background-color:{};'></div>",
                               markup(shown->swatch))
                 : std::format("<span class='es-muted'>{}</span>", t(weapon->label));
-            thumb = "<div style='height:62px;display:flex;align-items:center;'>" + bar + "</div>";
-        }
-        std::string badge = eq
-            ? std::format("<span class='col-tile-tag es-green'>{}</span>", t("Equipped"))
-            : "";
-        if (group.size() > 1) {
-            badge += std::format("<span class='col-tile-count es-muted'>{} {}</span>",
-                                 group.size(), t("variants"));
+            thumb = "<div class='col-skin-art'>" + bar + "</div>";
         }
         tiles_rml += std::format(
-            "<button action='col-pick' field='{}' class='col-tile es-control {}'>"
-            "{}<span class='col-tile-name es-text'>{}</span>{}</button>",
+            "<button action='col-pick' field='{}' class='col-tile col-skin-tile es-control {}'>"
+            "{}<div class='col-tile-line'><span class='col-tile-name es-text'>{}</span>{}</div></button>",
             markup(shown->id), sel ? "es-red-line es-red-wash" : "es-line",
-            thumb, markup(group.front()->name), badge);
+            thumb, markup(group.front()->name),
+            eq ? std::format("<span class='col-tile-tag es-green'>{}</span>", t("Equipped")) : "");
     }
-    set_text(document_, "col-tiles", tiles_rml);
+    set_tiles(tiles_rml);
 }
 
 bool PlayerScreens::handle_collection_action(const std::string& action, Rml::Element* element)
 {
     const std::string field = element->GetAttribute<Rml::String>("field", {});
+    if (action == "col-weapon-toggle" || action == "col-weapon-pick") {
+        auto* options = document_->GetElementById("col-weapon-options");
+        const bool open = action == "col-weapon-toggle" && options->IsClassSet("hidden");
+        options->SetClass("hidden", !open);
+        document_->GetElementById("collection-weapon")->SetAttribute("aria-expanded", open ? "true" : "false");
+        if (action == "col-weapon-pick" && field != collection_tab_) {
+            collection_tab_ = field;
+            collection_preview_id_.clear();
+            document_->GetElementById("col-tiles")->SetScrollTop(0);
+        }
+        return true;
+    }
+    if (action == "col-inspect-open" || action == "col-inspect-close") {
+        const bool open = action == "col-inspect-open";
+        document_->GetElementById("col-inspect")->SetClass("hidden", !open);
+        if (open) set_text(document_, "col-inspect-content", document_->GetElementById("col-preview")->GetInnerRML());
+        return true;
+    }
     if (action == "col-buddy-weapon") {
         for (const auto* id : {"ghost", "sheriff", "vandal", "phantom", "guardian", "operator"}) {
             if (field == id) { collection_buddy_weapon_ = field; return true; }
@@ -315,24 +422,18 @@ bool PlayerScreens::handle_collection_action(const std::string& action, Rml::Ele
             menus_.save_ui_prefs();
         return true;
     }
-    if (action == "col-tab" && !field.empty()) {
-        if (field == "agents" && menus_.return_to_ == Screen::pause) return true;
-        collection_tab_ = field;
-        collection_preview_id_.clear();
-        return true;
-    }
     if (action == "col-pick" && !field.empty()) {
         collection_preview_id_ = field;
         return true;
     }
     if (action == "col-equip" && !field.empty()) {
-        if (menus_.return_to_ == Screen::pause &&
-            (!menus_.try_practice_skin || !menus_.try_practice_skin(collection_tab_, field))) {
-            menus_.error(t("Could not load skin in practice."));
-            return true;
+        if (menus_.return_to_ == Screen::pause) {
+            const auto failure = t("Could not load skin in practice.");
+            if (!menus_.try_practice_skin || !menus_.try_practice_skin(collection_tab_, field, failure))
+                menus_.error(failure);
+        } else {
+            menus_.equip_collection_skin(collection_tab_, field);
         }
-        menus_.ui_prefs_.equip_skin(collection_tab_, field);
-        menus_.save_ui_prefs();
         return true;
     }
     if (action == "col-equip-agent" && !field.empty()) {
@@ -346,57 +447,90 @@ bool PlayerScreens::handle_collection_action(const std::string& action, Rml::Ele
 
 void PlayerScreens::update_agent_picker()
 {
-    std::string cards;
-    const auto& current = menus_.ui_prefs_.agent;
-    for (size_t i = 0; i < catalog_.agents.size(); ++i) {
-        const auto& agent = catalog_.agents[i];
-        const bool is_on = agent.id == current;
-        const bool is_focus = int(i) == agent_focus_;
-        std::string kit_rml;
-        for (const auto& item : agent.kit) {
-            kit_rml += std::format(
-                "<span class='ap-kit-pill es-bg es-line'>"
-                "<span class='inline es-red-2' style='margin-right:4px;'>{}</span>{}</span>",
-                markup(resolve_key_label(menus_.settings_.binds, item.action)),
-                t(item.label));
+    const bool remote = screen_ == Screen::server_agent_picker;
+    const auto count = remote ? menus_.server_agent_options_.size() : catalog_.agents.size();
+    const auto id_at = [&](size_t index) -> std::string_view {
+        return remote ? std::string_view(menus_.server_agent_options_[index]) : catalog_.agents[index].id;
+    };
+    const auto name_at = [&](size_t index) -> std::string_view {
+        return remote ? duel_agent_display_name(id_at(index)) : catalog_.agents[index].name;
+    };
+    const auto portrait = [&](size_t index) -> std::string {
+        const auto id = id_at(index);
+        const auto* agent = catalog_.find_agent(id);
+        auto asset = resolve_agent_picker_portrait(id, menus_.settings_.duel_color,
+            agent ? std::string_view(agent->face_asset) : std::string_view{},
+            [this](std::string_view candidate) { return has_asset(candidate); });
+        if (asset.empty()) return "<div class='ap-face'></div>";
+        return std::format("<img class='ap-face' src='{}' aria-hidden='true'/>", markup(asset));
+    };
+    auto* list = document_->GetElementById("ap-list");
+    if (list->GetNumChildren() != static_cast<int>(count)) {
+        std::string cards;
+        for (size_t i = 0; i < count; ++i) {
+            const auto name = t(name_at(i));
+            cards += std::format(
+                "<button class='ap-card es-control' action='ap-pick' type='button' field='{}' index='{}' aria-label='{}'>"
+                "{}<span class='ap-name'>{}</span></button>",
+                markup(id_at(i)), i, name, portrait(i), name);
         }
-        const std::string face = ui_.has_asset(agent.face_asset.substr(1))
-            ? std::format("<img class='ap-face es-bg es-line' src='{}'/>", markup(agent.face_asset))
-            : "<div class='ap-face es-bg es-line'></div>";
-        cards += std::format(
-            "<button action='ap-pick' field='{}' index='{}' class='ap-card es-control {}'>"
-            "{}<div class='ap-body'>"
-            "<div class='ap-name-row'>"
-            "<span class='ap-name es-text'><span class='ap-key es-bg es-line-2 es-soft'>{}</span>{}</span>"
-            "{}"
-            "</div>"
-            "<span class='ap-role es-muted'>{}</span>"
-            "<div class='ap-kit'>{}</div>"
-            "</div></button>",
-            markup(agent.id), i,
-            is_on ? "es-red-wash es-red-line" : is_focus ? "es-red-line" : "es-line-2",
-            face, i + 1, markup(agent.name),
-            is_on ? std::format("<span class='es-primary' style='padding:2px 6px;font-size:10px;'>{}</span>",
-                                t("Playing"))
-                  : "",
-            t(agent.role), kit_rml);
+        list->SetInnerRML(cards);
     }
-    set_text(document_, "ap-list", cards);
+    auto selected = count;
+    for (size_t i = 0; i < count; ++i) {
+        const bool picked = remote ? id_at(i) == menus_.server_agent_choice_ : i == static_cast<size_t>(agent_focus_);
+        auto* card = list->GetChild(static_cast<int>(i));
+        const char* pressed = picked ? "true" : "false";
+        if (card->GetAttribute<Rml::String>("aria-pressed", "") != pressed)
+            card->SetAttribute("aria-pressed", pressed);
+        if (picked) selected = i;
+    }
+    std::string kit;
+    if (!remote && selected < count) {
+        for (const auto& item : catalog_.agents[selected].kit) {
+            kit += std::format("<span class='ap-ability'><span class='inline es-red'>{}</span> {}</span>",
+                markup(resolve_key_label(menus_.settings_.binds, item.action)), t(item.label));
+        }
+    }
+    set_text_if_changed(*document_->GetElementById("ap-preview-kit"), kit);
+    set_text_if_changed(*document_->GetElementById("ap-preview-art"), selected < count ? portrait(selected) : "");
+    set_text_if_changed(*document_->GetElementById("ap-preview-name"),
+                        selected < count ? t(name_at(selected)) : "");
+    auto* confirm = document_->GetElementById("ap-confirm");
+    if (selected == count) confirm->SetAttribute("disabled", "");
+    else confirm->RemoveAttribute("disabled");
 }
 
 bool PlayerScreens::handle_agent_action(const std::string& action, Rml::Element* element)
 {
+    const bool remote = screen_ == Screen::server_agent_picker;
+    if (!remote && screen_ != Screen::agent_picker) return false;
     if (action == "ap-pick") {
-        const std::string field = element->GetAttribute<Rml::String>("field", {});
-        if (!field.empty()) {
-            const bool changed = menus_.ui_prefs_.agent != field;
-            menus_.ui_prefs_.agent = field;
+        if (remote) {
+            const auto field = element->GetAttribute<Rml::String>("field", "");
+            const auto picked = std::ranges::find(menus_.server_agent_options_, field);
+            if (picked != menus_.server_agent_options_.end()) menus_.server_agent_choice_ = *picked;
+        } else {
+            agent_focus_ = element->GetAttribute<int>("index", agent_focus_);
+        }
+        update_ = true;
+    } else if (action == "ap-confirm") {
+        if (remote) {
+            action_ = menus_.confirm_server_agent();
+        } else if (agent_focus_ >= 0 && static_cast<size_t>(agent_focus_) < catalog_.agents.size()) {
+            const auto& id = catalog_.agents[static_cast<size_t>(agent_focus_)].id;
+            const bool changed = menus_.ui_prefs_.agent != id;
+            menus_.ui_prefs_.agent = id;
             menus_.save_ui_prefs();
             action_ = changed ? MenuAction::start : MenuAction::resume;
-            return true;
         }
+    } else if (action == "ap-back") {
+        if (remote) menus_.cancel_server_agent_picker();
+        else action_ = MenuAction::resume;
+    } else {
+        return false;
     }
-    return false;
+    return true;
 }
 
 }

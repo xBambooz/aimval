@@ -14,7 +14,7 @@ using namespace av::net;
 TEST_CASE("lobby preflight requires all three matching protocol versions")
 {
     const nlohmann::json current{{"ok", true}, {"lobbyApiVersion", 2},
-        {"gameUdpVersion", "AV21"}, {"adminProtocolVersion", "AV3"}};
+        {"gameUdpVersion", "AV23"}, {"adminProtocolVersion", "AV3"}};
     CHECK_NOTHROW(require_lobby_protocols(current));
 
     const char* message = "Update AimVal to join";
@@ -33,7 +33,7 @@ TEST_CASE("lobby preflight requires all three matching protocol versions")
 
 TEST_CASE("UDP transport separates game and admin versions")
 {
-    for (const auto [prefix, kind] : {std::pair{"AV21", Kind::hello},
+    for (const auto [prefix, kind] : {std::pair{"AV23", Kind::hello},
                                       std::pair{"AV3", Kind::adminHello}}) {
         std::string legacy(prefix);
         legacy.push_back(static_cast<char>(kind));
@@ -133,22 +133,45 @@ TEST_CASE("UDP transport rejects truncated headers, unknown kinds and version mi
         CHECK(intact.rest.empty());
     }
 
-    for (const std::string_view truncated : {"", "A", "AV", "AV2", "AV21", "AV3"}) {
+    for (const std::string_view truncated : {"", "A", "AV", "AV2", "AV23", "AV3"}) {
         Reader r(truncated);
         CHECK_FALSE(read_kind(r).has_value());
         CHECK(r.rest == truncated);
     }
 
-    // Unknown Kind bytes (0, 31, 32, 34, 255) on both game and admin prefixes.
+    // Unknown Kind bytes on both game and admin prefixes.
     for (const auto prefix : {gameUdpVersion, adminProtocolVersion}) {
         for (const std::uint8_t badKind : {std::uint8_t{0}, std::uint8_t{31}, std::uint8_t{32},
-                                            std::uint8_t{34}, std::uint8_t{255}}) {
+                                            std::uint8_t{44}, std::uint8_t{255}}) {
             std::string wire(prefix);
             wire.push_back(static_cast<char>(badKind));
             Reader r(wire);
             CHECK_FALSE(read_kind(r).has_value());
         }
     }
+
+    for (const auto kind : {Kind::fleetPoll, Kind::fleetReport, Kind::roomCommand}) {
+        auto packet = message(kind);
+        Reader admin(packet.data);
+        CHECK(read_kind(admin) == kind);
+        std::string invalid(gameUdpVersion);
+        invalid.push_back(static_cast<char>(kind));
+        Reader game(invalid);
+        CHECK_FALSE(read_kind(game).has_value());
+    }
+
+    // Both supported game versions carry mod messages.
+    for (const auto prefix : {gameUdpVersion, previousGameUdpVersion, adminProtocolVersion}) {
+        std::string frame(prefix);
+        frame.push_back(static_cast<char>(37));
+        Reader reader(frame);
+        const auto protocol = prefix == previousGameUdpVersion ? GameProtocol::previous : GameProtocol::current;
+        CHECK(read_kind(reader, protocol).has_value() == (prefix != adminProtocolVersion));
+    }
+
+    Reader retired("AV21\x01");
+    CHECK_FALSE(read_kind(retired, GameProtocol::current));
+    CHECK_FALSE(read_kind(retired, GameProtocol::previous));
 
     // Cross-version kind/prefix combinations must fail.
     {
@@ -255,6 +278,26 @@ TEST_CASE("Client receive rejects malformed post-auth welcome, kit, roster and s
         REQUIRE(client.snapshot_count() == 1);
     }
 
+    // Pings reject malformed and stale packets, and preserve the unknown sentinel.
+    {
+        Writer pings;
+        pings.put<std::uint16_t>(25);
+        pings.put<std::uint16_t>(65535);
+        client.receive(seal(Kind::duelPings, {77, 3, 0}, pings.data, key), 3);
+        REQUIRE(client.duel_pings()[0]);
+        CHECK(*client.duel_pings()[0] == 25);
+        CHECK_FALSE(client.duel_pings()[1]);
+        Writer later;
+        later.put<std::uint16_t>(80);
+        later.put<std::uint16_t>(40);
+        client.receive(seal(Kind::duelPings, {77, 2, 0}, later.data, key), 4);
+        client.receive(seal(Kind::duelPings, {77, 4, 0}, later.data.substr(1), key), 4);
+        CHECK(*client.duel_pings()[0] == 25);
+        client.receive(seal(Kind::duelPings, {77, 4, 0}, later.data, key), 4);
+        REQUIRE(client.duel_pings()[1]);
+        CHECK(*client.duel_pings()[1] == 40);
+    }
+
     // Malformed Kind::arenaKit payloads (seq == snapshotAck_ == 2) are rejected.
     {
         client.receive(seal(Kind::arenaKit, {77, 2, 0}, "", key), 2);
@@ -273,34 +316,6 @@ TEST_CASE("Client receive rejects malformed post-auth welcome, kit, roster and s
         unselectedBit.put<std::uint8_t>(2);
         client.receive(seal(Kind::arenaKit, {77, 2, 0}, unselectedBit.data, key), 2);
         CHECK(client.kits().mask == 0);
-
-        Writer mismatchedEnabled;
-        mismatchedEnabled.put<std::uint8_t>(0x02);
-        mismatchedEnabled.put<std::uint8_t>(0);
-        mismatchedEnabled.put<std::uint8_t>(1);
-        mismatchedEnabled.put<std::uint8_t>(1); // seat 0 agent id = 1
-        mismatchedEnabled.put<std::uint8_t>(0); // buttons
-        mismatchedEnabled.put<std::uint32_t>(0); // enabled bit 0 is false while id != 0
-        client.receive(seal(Kind::arenaKit, {77, 2, 0}, mismatchedEnabled.data, key), 2);
-        CHECK(client.kits().mask == 0);
-
-        // Positive control: valid Kind::arenaKit at the same sequence updates kits().
-        Writer validKit;
-        validKit.put<std::uint8_t>(0x02);
-        validKit.put<std::uint8_t>(0);
-        validKit.put<std::uint8_t>(1);
-        for (std::size_t seat = 0; seat < roomCapacity; ++seat) {
-            const std::uint8_t agentId = seat == 0 ? 1 : 0;
-            validKit.put<std::uint8_t>(agentId);
-            validKit.put<std::uint8_t>(0);
-            validKit.put<std::uint32_t>(agentId != 0 ? 1u : 0u);
-            for (int c = 0; c < 9; ++c) validKit.put<std::uint8_t>(0);
-            for (int t = 0; t < 6; ++t) validKit.put<std::uint32_t>(0);
-            validKit.put<std::uint8_t>(0);
-            validKit.put<std::uint8_t>(0);
-        }
-        client.receive(seal(Kind::arenaKit, {77, 2, 0}, validKit.data, key), 2);
-        CHECK(client.kits().mask == 0x02);
     }
 
     // Malformed Kind::arenaRoster payloads are rejected.

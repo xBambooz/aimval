@@ -1,4 +1,5 @@
 #include "valorant_import.hpp"
+#include "av/input/raw_input.hpp"
 
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
@@ -291,20 +292,35 @@ void boolean(const std::optional<std::string>& raw, const char* label, const cha
 }
 
 // Port: open-aim app/valorant-import.js:111-139 @e2f5531.
-void riot_settings(const std::string& text, ValorantImport& result)
+void riot_settings(const std::string& text, bool local_profile, ValorantImport& result)
 {
     Ini ini(text);
     const auto thousandths = [](double v) { return std::round(v * 1000) / 1000; };
-    number(ini.setting("MouseSensitivity"), "Mouse sensitivity", .001, 10, result, {},
+    const auto mouse_float = [&](const char* key) -> std::optional<std::string> {
+        auto value = ini.read(std::string("Settings:EAresFloatSettingName::") + key);
+        if (value) return value;
+        // A wrong-typed setting is malformed and should never trigger the default.
+        return ini.setting(key) ? std::optional<std::string>("") : std::nullopt;
+    };
+    const auto hip = mouse_float("MouseSensitivity");
+    const auto hip_value = hip ? parse_number(*hip) : std::nullopt;
+    // A saved local profile can omit the roaming ADS and scope defaults. Loose copies may be partial.
+    const bool use_mouse_defaults = local_profile && hip_value && *hip_value >= .001 && *hip_value <= 10;
+    const auto multiplier = [&](const char* key) -> std::optional<std::string> {
+        auto value = mouse_float(key);
+        if (value || !use_mouse_defaults) return value;
+        return "1";
+    };
+    number(hip, "Mouse sensitivity", .001, 10, result,
+           [](double v) { return std::clamp(v, .001, 10.); },
            [](PlayerSettings& s, double v) { s.sensitivity = v; });
-    number(ini.setting("MouseSensitivityADS"), "ADS sensitivity", .01, 10, result, thousandths,
+    const auto multiplier_range = [](double v) { return std::clamp(v, .01, 10.); };
+    number(multiplier("MouseSensitivityADS"), "ADS sensitivity", .01, 10, result, multiplier_range,
            [](PlayerSettings& s, double v) { s.ads = v; });
-    number(ini.setting("MouseSensitivityZoomed"), "Scoped sensitivity", .01, 10, result,
-           thousandths, [](PlayerSettings& s, double v) { s.scope = v; });
+    number(multiplier("MouseSensitivityZoomed"), "Scoped sensitivity", .01, 10, result,
+           multiplier_range, [](PlayerSettings& s, double v) { s.scope = v; });
     number(ini.setting("OverallVolume"), "Master volume", 0, 1, result, {},
            [](PlayerSettings& s, double v) { s.volume = static_cast<float>(v); });
-    boolean(ini.setting("LeftHanded"), "Weapon hand", "Left", "Right", result,
-            [](PlayerSettings& s, bool v) { s.left_handed = v; });
     boolean(ini.setting("InvertMouse"), "Invert mouse Y", "On", "Off", result,
             [](PlayerSettings& s, bool v) { s.invert_mouse_y = v; });
     boolean(ini.setting("DefaultToWalk"), "Default movement: walk", "On", "Off", result,
@@ -316,6 +332,51 @@ void riot_settings(const std::string& text, ValorantImport& result)
         auto raw = ini.setting(key);
         return raw ? raw : std::optional<std::string>(fallback);
     };
+    // Desktop defaults from SDA_Bool_* in VALORANT_13.09 (console-only overrides ignored).
+    boolean(or_default("LeftHanded", "False"), "Viewmodel Position", "Left", "Right", result,
+            [](PlayerSettings& s, bool v) { s.left_handed = v; });
+    boolean(or_default("HoldInputForADS", "False"), "Aim down sights", "Hold", "Toggle", result,
+            [](PlayerSettings& s, bool v) { s.ads_toggle = !v; });
+    boolean(or_default("HoldInputForSniperScopes", "False"), "Sniper rifle aim", "Hold", "Toggle",
+            result, [](PlayerSettings& s, bool v) { s.sniper_ads_toggle = !v; });
+    boolean(or_default("CycleThroughSniperZoomLevels", "True"), "2x zoom (toggle scope)",
+            "Second click", "2x key only", result,
+            [](PlayerSettings& s, bool v) { s.scope_zoom_key_only = !v; });
+    boolean(or_default("AutoEquipPrioritizeStrongest", "False"), "Auto-equip prioritizes",
+            "Strongest", "Most recently equipped", result,
+            [](PlayerSettings& s, bool v) { s.auto_equip_strongest = v; });
+    boolean(or_default("AutoEquipSkipsMelee", "False"), "Don't auto-equip melee", "On", "Off",
+            result, [](PlayerSettings& s, bool v) { s.auto_equip_skip_melee = v; });
+    boolean(or_default("ShowBlood", "True"), "Damage effect", "Blood", "Sparks", result,
+            [](PlayerSettings& s, bool v) {
+                s.headshot_effect = v ? HeadshotEffect::blood : HeadshotEffect::sparks;
+            });
+    // The rest change only when VALORANT saved them.
+    const auto shown = [&](const char* key, const char* label,
+                           std::function<void(PlayerSettings&, bool)> apply) {
+        number(ini.setting(key), label, 0, 3, result, {},
+               [apply](PlayerSettings& s, double v) { apply(s, v != 0); });
+    };
+    shown("PlayerPerfShowFrameRate", "Performance counter",
+          [](PlayerSettings& s, bool v) { s.performance_counter = v; });
+    shown("PlayerPerfShowNetworkRtt", "Network RTT",
+          [](PlayerSettings& s, bool v) { s.show_network_rtt = v; });
+    shown("PlayerPerfShowPacketLossPercentage", "Packet loss",
+          [](PlayerSettings& s, bool v) { s.show_packet_loss = v; });
+    const auto whole = [](double v) { return std::round(v); };
+    number(ini.setting("NvidiaReflexLowLatencySetting"), "NVIDIA Reflex", 0, 2, result, whole,
+           [](PlayerSettings& s, double v) { s.reflex = static_cast<int>(v); });
+    number(ini.setting("AnisotropicFiltering"), "Anisotropic Filtering", 1, 16, result, whole,
+           [](PlayerSettings& s, double v) { s.anisotropic_filtering = static_cast<int>(v); });
+    boolean(ini.setting("LimitFramerateInBackground"), "Limit FPS in background", "On", "Off",
+            result, [](PlayerSettings& s, bool v) { s.limit_fps_background = v; });
+    number(ini.setting("MaxFramerateInBackground"), "Max FPS in background", 1, 10000, result,
+           whole, [](PlayerSettings& s, double v) { s.max_fps_background = static_cast<int>(v); });
+    // MaxFramerateAlways stays saved while its limit is off.
+    if (const auto limit = ini.setting("LimitFramerateAlways"); limit && parse_bool(*limit) == true) {
+        number(ini.setting("MaxFramerateAlways"), "FPS cap", 1, 10000, result, whole,
+               [](PlayerSettings& s, double v) { s.cap = static_cast<int>(v); });
+    }
     boolean(or_default("MinimapRotates", "True"), "Minimap rotate", "On", "Off", result,
             [](PlayerSettings& s, bool v) { s.minimap_rotates = v; });
     boolean(or_default("MinimapTranslates", "True"), "Minimap keeps player centered", "On",
@@ -345,8 +406,8 @@ void riot_settings(const std::string& text, ValorantImport& result)
         crosshair_profiles(*raw, result);
     }
     result.warnings.push_back(
-        "Only saved values are imported. Blood, corpses, agent abilities, "
-        "voice, chat, skins and graphics options are not imported.");
+        "Corpses, voice, chat, skins, anti-aliasing and graphics quality options are not "
+        "imported.");
     result.warnings.push_back(
         "Focus mode, spectator-only and resolution scaling crosshair behavior is not "
         "reproduced.");
@@ -364,7 +425,7 @@ void display_settings(const std::string& text, ValorantImport& result)
         if (const auto value = parse_bool(*raw)) {
             result.warnings.push_back(std::string("Aspect ratio method (") +
                                       (*value ? "letterbox" : "fill") +
-                                      "): AimVal always renders at the display's shape.");
+                                      "). Choose AIMVAL's aspect ratio method in Video settings.");
         } else {
             result.warnings.push_back("Aspect ratio method: invalid boolean.");
         }
@@ -376,7 +437,7 @@ void display_settings(const std::string& text, ValorantImport& result)
         if (w && h && *w == std::floor(*w) && *h == std::floor(*h) && *w >= 640 && *w <= 7680 &&
             *h >= 480 && *h <= 4320 && *w / *h >= 1 && *w / *h <= 4) {
             result.warnings.push_back(std::format(
-                "Render resolution {}x{}: AimVal renders at the window size.", *w, *h));
+                "Render resolution {}x{}. Choose AIMVAL's resolution in Video settings.", *w, *h));
         } else {
             result.warnings.push_back("Resolution is outside the supported range.");
         }
@@ -391,6 +452,19 @@ void display_settings(const std::string& text, ValorantImport& result)
 void bindings(const std::string& text, ValorantImport& result)
 {
     static const std::map<std::string, std::pair<std::string, std::string>> actions{
+        // VALORANT's own action names (ShooterGame/Config/DefaultInput.ini). Its abilities are
+        // Grenade (C), Ability1 (Q) and Ability2 (E); AIMVAL numbers the same keys 1 to 3.
+        {"Activate_Primary", {"equipPrimary", "primary weapon"}},
+        {"Activate_Secondary", {"equipSecondary", "secondary weapon"}},
+        {"Activate_Melee", {"equipMelee", "melee"}}, {"Activate_Level", {"equipSpike", "spike"}},
+        {"EquipLastUsed", {"equipLast", "last equipped weapon"}},
+        {"Activate_GrenadeAbility", {"ability1", "ability 1"}},
+        {"Activate_Ability1", {"ability2", "ability 2"}},
+        {"Activate_Ability2", {"ability3", "ability 3"}},
+        {"Activate_Ultimate", {"ultimate", "ultimate"}}, {"UseObject", {"use", "use"}},
+        {"ToggleZoomLevel", {"adsZoom2", "toggle zoom level"}}, {"ToggleMap", {"bigMap", "map"}},
+        {"ToggleShop", {"buyMenu", "buy menu"}}, {"AllChat", {"allChat", "global chat"}},
+        {"PrimaryTrigger", {"fire", "fire"}}, {"SecondaryTrigger", {"ads", "aim down sights"}},
         {"Forward", {"moveForward", "forward"}}, {"Backward", {"moveBack", "backward"}},
         {"Left", {"moveLeft", "left"}}, {"Right", {"moveRight", "right"}},
         {"Jump", {"jump", "jump"}}, {"Crouch", {"crouch", "crouch"}},
@@ -399,6 +473,7 @@ void bindings(const std::string& text, ValorantImport& result)
         {"EquipPrimary", {"equipPrimary", "primary weapon"}},
         {"EquipMelee", {"equipMelee", "melee"}}, {"Inspect", {"inspect", "inspect"}},
         {"ShowMap", {"bigMap", "map"}}, {"BuyMenu", {"buyMenu", "buy menu"}},
+        {"ShowScoreboard", {"scoreboard", "scoreboard"}},
     };
     static const std::map<std::string, unsigned> keys{
         {"None", 0}, {"LeftMouseButton", VK_LBUTTON}, {"MiddleMouseButton", VK_MBUTTON},
@@ -419,8 +494,32 @@ void bindings(const std::string& text, ValorantImport& result)
     if (!doc.is_object() || !doc.contains("actionMappings") || !doc["actionMappings"].is_array()) {
         throw std::runtime_error("Invalid key bindings file.");
     }
-    for (const auto& entry : doc["actionMappings"]) {
+    auto entries = doc["actionMappings"];
+    // Movement is saved as axes: MoveForward and MoveRight, one key per direction.
+    if (const auto axes = doc.find("axisMappings"); axes != doc.end() && axes->is_array()) {
+        for (auto entry : *axes) {
+            const auto name = entry.is_object() ? entry.value("name", json("")) : json("");
+            const auto scale = entry.is_object() ? entry.value("scale", json(0)) : json(0);
+            const bool forward = name == "MoveForward";
+            if ((!forward && name != "MoveRight") || !scale.is_number() || scale == 0) {
+                ++result.unhandled;
+                continue;
+            }
+            const bool positive = scale.get<double>() > 0;
+            entry["name"] = forward ? (positive ? "Forward" : "Backward")
+                                    : (positive ? "Right" : "Left");
+            entries.push_back(std::move(entry));
+        }
+    }
+    std::optional<bool> wheel_cycle;
+    for (const auto& entry : entries) {
         try {
+            if (const auto name = entry.value("name", "");
+                name == "NextWeapon" || name == "PrevWeapon") {
+                wheel_cycle = wheel_cycle.value_or(false) ||
+                    entry.value("key", "").starts_with("MouseScroll");
+                continue;
+            }
             const auto action = actions.find(entry.value("name", ""));
             const auto name = entry.value("key", "");
             const auto key = keys.find(name);
@@ -436,7 +535,9 @@ void bindings(const std::string& text, ValorantImport& result)
                 continue;
             }
             const auto index = slot.get<unsigned>();
-            const unsigned code = letter ? static_cast<unsigned>(name[0]) : key->second;
+            const unsigned layout_code = letter ? static_cast<unsigned>(name[0]) : key->second;
+            const unsigned code = (layout_code >= '0' && layout_code <= '9')
+                ? layout_code : av::physical_key_from_layout(layout_code);
             const auto id = action->second.first;
             result.changes.push_back({
                 std::format("Key: {} ({})", action->second.second, index + 1),
@@ -447,14 +548,29 @@ void bindings(const std::string& text, ValorantImport& result)
             ++result.unhandled;
         }
     }
-    if (const auto axes = doc.find("axisMappings"); axes != doc.end() && axes->is_array()) {
-        result.unhandled += static_cast<int>(axes->size());
+    if (wheel_cycle) {
+        result.changes.push_back({"Scroll weapon cycle", *wheel_cycle ? "On" : "Off",
+                                  [on = *wheel_cycle](PlayerSettings& s) { s.scroll_cycle = on; }});
     }
     result.warnings.push_back(
         "Bindings files may hold only overrides. Agent bindings, modifier combinations and "
         "unsupported actions are skipped.");
 }
 
+}
+
+std::string keybind_character(unsigned key)
+{
+    if (key >= '0' && key <= '9') return std::string(1, static_cast<char>(key));
+    const auto scan = av::physical_key_scan(key);
+    if (!scan) return {};
+    const auto layout_key = MapVirtualKeyW(scan, MAPVK_VSC_TO_VK);
+    const auto character = static_cast<wchar_t>(MapVirtualKeyW(layout_key, MAPVK_VK_TO_CHAR) & 0xffff);
+    char utf8[4]{};
+    const auto count = character > L' '
+        ? WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, &character, 1, utf8, sizeof(utf8), nullptr, nullptr)
+        : 0;
+    return std::string(utf8, count);
 }
 
 std::string format_keybind_code(unsigned vk)
@@ -468,9 +584,13 @@ std::string format_keybind_code(unsigned vk)
     case VK_XBUTTON2: return "Mouse 5";
     case 255: return "Wheel up";
     case 256: return "Wheel down";
+    case 257: return "Wheel left";
+    case 258: return "Wheel right";
     default: break;
     }
-    const auto scan = MapVirtualKeyW(vk, MAPVK_VK_TO_VSC_EX);
+    if (auto character = keybind_character(vk); !character.empty()) return character;
+    auto scan = av::physical_key_scan(vk);
+    if (!scan) scan = MapVirtualKeyW(vk, MAPVK_VK_TO_VSC_EX);
     char name[32]{};
     const auto code = ((scan & 0xff) << 16) | ((scan & 0xff00) ? (1 << 24) : 0);
     return GetKeyNameTextA(code, name, sizeof(name)) ? std::string(name) : std::to_string(vk);
@@ -522,7 +642,7 @@ HANDLE open_valorant_settings(const fs::path& file)
     return handle;
 }
 
-ValorantImport read_valorant(const std::vector<fs::path>& files)
+ValorantImport read_valorant(const std::vector<fs::path>& files, const fs::path& config_root)
 {
     constexpr auto max_size = 2 * 1024 * 1024;
     if (files.size() > 3) {
@@ -568,7 +688,15 @@ ValorantImport read_valorant(const std::vector<fs::path>& files)
             text.erase(0, 3);
         }
         if (name == L"riotusersettings.ini") {
-            riot_settings(text, result);
+            std::error_code ec;
+            const auto source_dir = fs::weakly_canonical(file, ec).parent_path();
+            const bool account_folder = !ec &&
+                _wcsicmp(source_dir.filename().c_str(), L"Windows") == 0 &&
+                source_dir.parent_path() != source_dir.parent_path().parent_path();
+            const auto local_root = fs::weakly_canonical(config_root, ec);
+            const bool local_profile = !config_root.empty() && account_folder && !ec &&
+                _wcsicmp(source_dir.parent_path().parent_path().c_str(), local_root.c_str()) == 0;
+            riot_settings(text, local_profile, result);
         } else if (name == L"gameusersettings.ini") {
             display_settings(text, result);
         } else {

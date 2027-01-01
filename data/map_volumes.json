@@ -1,0 +1,184 @@
+{
+"ascent": {
+  "pawn": {"count": 613, "add": [
+    {"name": "BP_BlockingVolume210_0", "shape": "Box_For_Volumes", "m": [0.0, 0.02, 0.0, -45.15847, 0.0, 0.0, 0.145, 12.937568, -0.045, 0.0, 0.0, -52.91176]}
+  ]},
+  "projectile": {"count": 76, "add": [
+    {"name": "BP_ProjectileBlockingVolume28_2", "shape": "Box_For_Volumes", "m": [-0.009932, 0.000794, -0.000884, -70.364263, -0.000885, 2e-05, 0.009961, -0.96691, -0.000758, -0.010423, -4.9e-05, 24.032505]},
+    {"name": "BP_ProjectileBlockingVolume_C_1", "shape": "Box_For_Volumes", "m": [0.0, 0.1125, 0.0, -58.25, 0.0, 0.0, 0.0125, 0.0, -0.005, 0.0, 0.0, 31.0]}
+  ]}
+},
+"infinity": {
+  "projectile": {"count": 65, "add": [
+    {"name": "BP_ProjectileBlockingVolume38", "shape": "Box_For_Volumes", "m": [-0.0, -0.007696, 0.0, -5.33076, 0.0, 0.0, 0.01, 7.960939, 0.015, -0.0, 0.0, -46.014165]},
+    {"name": "BP_ProjectileBlockingVolume14", "shape": "Box_For_Volumes", "m": [-0.0, -0.0725, 0.0, -11.749729, 0.0, 0.0, 0.039375, 3.249999, 0.0025, -0.0, 0.0, -59.99997]},
+    {"name": "BP_ProjectileBlockingVolume14_0", "shape": "Box_For_Volumes", "m": [-0.0, -0.0725, 0.0, 7.750271, 0.0, 0.0, 0.039375, 3.249999, 0.0025, -0.0, 0.0, -59.99896]},
+    {"name": "BP_ProjectileBlockingVolume29_0", "shape": "Box_For_Volumes", "m": [-0.0, -0.0025, 0.0, 11.96, 0.0, 0.0, 0.02, 7.999999, 0.0075, -0.0, 0.0, -38.49997]}
+  ]}
+},
+"jam": {
+  "pawn": {"count": 663, "add": [
+    {"name": "BP_BlockingVolume158", "shape": "Box_For_Volumes", "m": [1e-06, 0.045291, 0.0, -20.024412, 0.0, 0.0, 0.3, 0.51299, -0.063647, 0.0, 0.0, -50.994634]},
+    {"name": "BP_BlockingVolume623", "shape": "Box_For_Volumes", "m": [0.0, 0.011542, 0.0, -17.69971, 0.0, 0.0, 0.3, 0.51302, -0.01377, 0.0, 0.0, -42.316567]},
+    {"name": "BP_BlockingVolume624", "shape": "Box_For_Volumes", "m": [0.012008, 0.005819, 0.0, -17.697833, 0.0, 0.0, 0.300096, 0.51302, -0.006933, 0.010079, 0.0, -42.31967]},
+    {"name": "BP_BlockingVolume625", "shape": "Box_For_Volumes", "m": [0.003848, 0.010079, 0.0, -17.699689, 0.0, 0.0, 0.300096, 0.51302, -0.006664, 0.005819, 0.0, -43.69123]},
+    {"name": "BP_BlockingVolume626", "shape": "Box_For_Volumes", "m": [-0.0, -0.011542, 0.0, -15.336957, 0.0, 0.0, 0.3, 0.51302, 0.01377, -0.0, 0.0, -53.0018]},
+    {"name": "BP_BlockingVolume627_9", "shape": "Box_For_Volumes", "m": [0.0, 0.011542, 0.0, 54.864907, 0.0, 0.0, 0.3, 2.66089, -0.01377, 0.0, 0.0, -51.816797]},
+    {"name": "BP_BlockingVolume628", "shape": "Box_For_Volumes", "m": [-0.002898, -0.010079, 0.0, -15.336973, 0.0, 0.0, 0.300096, 0.51302, 0.00502, -0.005819, 0.0, -51.62714]},
+    {"name": "BP_BlockingVolume629", "shape": "Box_For_Volumes", "m": [0.012008, 0.005819, 0.0, 54.870283, 0.0, 0.0, 0.300096, 2.66089, -0.006933, 0.010079, 0.0, -51.813716]},
+    {"name": "BP_BlockingVolume630", "shape": "Box_For_Volumes", "m": [0.003848, 0.010079, 0.0, 54.864927, 0.0, 0.0, 0.300096, 2.66089, -0.006664, 0.005819, 0.0, -53.191455]},
+    {"name": "BP_BlockingVolume631", "shape": "Box_For_Volumes", "m": [-0.0, -0.011542, 0.0, 49.22752, 0.0, 0.0, 0.3, 2.660891, 0.01377, -0.0, 0.0, -59.4262]},
+    {"name": "BP_BlockingVolume632", "shape": "Box_For_Volumes", "m": [-0.006961, -0.005819, 0.0, 49.22671, 0.0, 0.0, 0.300096, 2.660891, 0.004019, -0.010079, 0.0, -59.437197]},
+    {"name": "BP_BlockingVolume633", "shape": "Box_For_Volumes", "m": [-0.003848, -0.008404, 0.0, 49.2275, 0.0, 0.0, 0.300096, 2.660891, 0.006664, -0.004852, 0.0, -58.051543]}
+  ]}
+},
+"juliett": {
+  "projectile": {"count": 74, "add": [
+    {"name": "BP_ProjectileBlockingVolume23_0", "shape": "Box_For_Volumes", "m": [0.0, 0.122596, -0.0, 21.67839, 0.000721, -0.0, -0.001491, 8.345978, 0.005176, -0.0, 0.000208, 2.218283]},
+    {"name": "BP_ProjectileBlockingVolume23_1", "shape": "Box_For_Volumes", "m": [-3e-05, 0.004315, -0.000387, 33.926445, 4.2e-05, -0.001038, -0.001605, 8.363505, 0.001906, 9.1e-05, 2.9e-05, 2.23558]},
+    {"name": "BP_ProjectileBlockingVolume24_2", "shape": "Box_For_Volumes", "m": [-0.009853, 0.0, -0.0, 48.117544, 0.0, 0.013913, -0.0, 9.718902, 0.0, -0.0, -0.0248, -19.892324]},
+    {"name": "BP_ProjectileBlockingVolume24_3", "shape": "Box_For_Volumes", "m": [-0.01084, 0.0, -0.0, 48.10131, 0.0, 0.018255, -0.0, 9.732138, 0.0, -0.0, -0.01331, -20.963406]},
+    {"name": "BP_ProjectileBlockingVolume34_1", "shape": "Slope_For_VolumesV2", "m": [0.0, -0.0, -0.039753, -58.299893, 0.0, -0.033655, 0.0, 4.628446, 0.069441, 0.0, 0.0, -17.334818]}
+  ]}
+},
+"plummet": {
+  "pawn": {"count": 987, "add": [
+    {"name": "BP_BlockingVolume_C_58", "shape": "Box_For_Volumes", "m": [0.0, 0.005, 0.0, 28.0, 0.0, 0.0, 0.3, 11.5, -0.0075, 0.0, 0.0, -99.5]},
+    {"name": "BP_BlockingVolume_C_59", "shape": "Box_For_Volumes", "m": [0.005, -0.0, 0.0, 59.5, 0.0, 0.0, 0.035, 2.0, -0.0, -0.0249, 0.0, -21.508103]},
+    {"name": "BP_BlockingVolume_C_63", "shape": "SuperGrid_Arch1", "m": [0.0, -0.005, 0.0, 64.99999, 0.0, 0.0, -0.0175, 4.0, -0.025, 0.0, 0.0, -21.5]},
+    {"name": "BP_BlockingVolume_C_64", "shape": "Box_For_Volumes", "m": [-0.005, -0.0, 0.0, 65.0, 0.0, 0.0, 0.035, 2.0, -0.0, 0.025, 0.0, -24.0]}
+  ]},
+  "projectile": {"count": 0, "add": [
+    {"name": "BP_ProjectileBlockingVolume_C_1", "shape": "ArchThin_For_Volumes", "m": [-0.0, 0.03, 0.0, 37.843982, 0.0, 0.0, 0.03138, 3.75, 0.075, 0.0, 0.0, -31.25]},
+    {"name": "BP_ProjectileBlockingVolume_C_10", "shape": "Box_For_Volumes", "m": [-0.0025, 0.0, 0.0, 3.25, 0.0, 0.0, 0.06, 1.0, -0.0, -0.0275, 0.0, -97.25]},
+    {"name": "BP_ProjectileBlockingVolume_C_11", "shape": "Box_For_Volumes", "m": [-0.0, -0.04, 0.0, 3.0, 0.0, 0.0, 0.06, 1.0, 0.0025, -0.0, 0.0, -104.25]},
+    {"name": "BP_ProjectileBlockingVolume_C_12", "shape": "Box_For_Volumes", "m": [-0.06, 0.0, 0.0, 15.0, 0.0, 0.0, 0.0025, 5.25, -0.0, -0.02, 0.0, -97.0]},
+    {"name": "BP_ProjectileBlockingVolume_C_13", "shape": "Box_For_Volumes", "m": [-0.06, 0.0, 0.0, 61.0, 0.0, 0.0, 0.0025, 2.75, -0.0, -0.02, 0.0, -82.5]},
+    {"name": "BP_ProjectileBlockingVolume_C_14", "shape": "Box_For_Volumes", "m": [-0.06, 0.0, 0.0, 104.0, 0.0, 0.0, 0.0025, 0.75, -0.0, -0.02, 0.0, -87.0]},
+    {"name": "BP_ProjectileBlockingVolume_C_15", "shape": "Box_For_Volumes", "m": [-0.005, 0.0, 0.0, 104.5, 0.0, 0.0, 0.09, 1.0, -0.0, -0.02, 0.0, -87.0]},
+    {"name": "BP_ProjectileBlockingVolume_C_16", "shape": "Box_For_Volumes", "m": [-0.005, 0.0, 0.0, 98.0, 0.0, 0.0, 0.09, 1.0, -0.0, -0.02, 0.0, -87.0]},
+    {"name": "BP_ProjectileBlockingVolume_C_17", "shape": "Box_For_Volumes", "m": [-0.005, 0.0, 0.0, 61.5, 0.0, 0.0, 0.075, 2.75, -0.0, -0.02, 0.0, -82.5]},
+    {"name": "BP_ProjectileBlockingVolume_C_18", "shape": "Box_For_Volumes", "m": [-0.005, 0.0, 0.0, 55.0, 0.0, 0.0, 0.075, 2.75, -0.0, -0.02, 0.0, -82.5]},
+    {"name": "BP_ProjectileBlockingVolume_C_19", "shape": "Box_For_Volumes", "m": [-0.005, 0.0, 0.0, 15.5, 0.0, 0.0, 0.075, 5.5, -0.0, -0.02, 0.0, -97.0]},
+    {"name": "BP_ProjectileBlockingVolume_C_2", "shape": "ArchThin_For_Volumes", "m": [0.0, -0.032899, 0.0, 44.122144, 0.0, 0.0, 0.03138, 3.75, -0.075, 0.0, 0.0, -23.75]},
+    {"name": "BP_ProjectileBlockingVolume_C_20", "shape": "Box_For_Volumes", "m": [-0.005, 0.0, 0.0, 9.0, 0.0, 0.0, 0.075, 5.5, -0.0, -0.02, 0.0, -97.0]},
+    {"name": "BP_ProjectileBlockingVolume_C_21", "shape": "Box_For_Volumes", "m": [-0.0225, 0.0, 0.0, 40.25, 0.0, 0.0, 0.040758, 1.0, -0.0, -0.02, 0.0, -89.0]},
+    {"name": "BP_ProjectileBlockingVolume_C_22", "shape": "Box_For_Volumes", "m": [0.0075, 0.0, 0.0, 40.0, 0.0, 0.0, 0.03, 1.0, 0.0, -0.05, 0.0, -84.0]},
+    {"name": "BP_ProjectileBlockingVolume_C_23", "shape": "Box_For_Volumes", "m": [0.0, -0.065, 0.0, 40.5, 0.0, 0.0, 0.0325, 1.0, -0.0075, -0.0, 0.0, -97.0]},
+    {"name": "BP_ProjectileBlockingVolume_C_24", "shape": "Box_For_Volumes", "m": [-0.005, 0.0, 0.0, 85.5288, 0.0, 0.0, 0.0625, 2.0, -0.0, -0.055, 0.0, -77.25]},
+    {"name": "BP_ProjectileBlockingVolume_C_25", "shape": "ArchThin_For_Volumes", "m": [-0.0, 0.027, 0.0, 59.45355, 0.0, 0.0, 0.028495, 3.75, 0.019835, 0.0, 0.0, -23.757197]},
+    {"name": "BP_ProjectileBlockingVolume_C_26", "shape": "ArchThin_For_Volumes", "m": [0.0, -0.029899, 0.0, 65.10391, 0.0, 0.0, 0.028495, 3.75, -0.019835, 0.0, 0.0, -21.77372]},
+    {"name": "BP_ProjectileBlockingVolume_C_27", "shape": "Box_For_Volumes", "m": [0.005, 0.0, 0.0, 73.5, 0.0, 0.0, 0.0625, 2.0, -0.0, 0.1175, 0.0, -87.75]},
+    {"name": "BP_ProjectileBlockingVolume_C_28", "shape": "Box_For_Volumes", "m": [0.0, -0.0725, 0.0, 78.4751, 0.0, 0.0, 0.0625, 2.0, 0.024612, 0.0, 0.0, -91.95856]},
+    {"name": "BP_ProjectileBlockingVolume_C_29", "shape": "Box_For_Volumes", "m": [0.0, -0.030483, 0.0, 81.5, 0.0, 0.0, 0.0075, 7.25, 0.025, 0.0, 0.0, -92.0]},
+    {"name": "BP_ProjectileBlockingVolume_C_3", "shape": "Box_For_Volumes", "m": [0.0, 0.01, 0.0, 13.0, 0.0, 0.0, 0.08, 1.0, -0.03, 0.0, 0.0, -69.0]},
+    {"name": "BP_ProjectileBlockingVolume_C_30", "shape": "Box_For_Volumes", "m": [0.0, -0.1, 0.0, 81.25, 0.0, 0.0, 0.0625, 2.0, 0.0025, 0.0, 0.0, -95.27047]},
+    {"name": "BP_ProjectileBlockingVolume_C_31", "shape": "Box_For_Volumes", "m": [-0.0025, 0.0, 0.0, 81.78837, 0.0, 0.0, 0.0625, 3.742531, -0.0, -0.055, 0.0, -89.5]},
+    {"name": "BP_ProjectileBlockingVolume_C_32", "shape": "Box_For_Volumes", "m": [0.0, -0.0425, 0.0, 86.0, 0.0, 0.0, 0.0625, 2.0, 0.0025, 0.0, 0.0, -87.26165]},
+    {"name": "BP_ProjectileBlockingVolume_C_33", "shape": "Box_For_Volumes", "m": [-0.005, 0.0, 0.0, 122.5, 0.0, 0.0, 0.0075, 3.0, -0.0, -0.035, 0.0, -68.0]},
+    {"name": "BP_ProjectileBlockingVolume_C_34", "shape": "Box_For_Volumes", "m": [0.0, 0.0275, 0.0, 116.0, 0.0, 0.0, 0.0025, 2.25, -0.005, 0.0, 0.0, -64.5]},
+    {"name": "BP_ProjectileBlockingVolume_C_35", "shape": "Box_For_Volumes", "m": [0.0, 0.0325, 0.0, 80.346206, 0.0, 0.0, 0.085, 2.0, -0.005, 0.0, 0.0, -75.442915]},
+    {"name": "BP_ProjectileBlockingVolume_C_36", "shape": "Box_For_Volumes", "m": [-0.005, 0.0, 0.0, 122.5, 0.0, 0.0, 0.005, 4.25, -0.0, -0.0525, 0.0, -72.5]},
+    {"name": "BP_ProjectileBlockingVolume_C_37", "shape": "Box_For_Volumes", "m": [0.0, 0.0175, 0.0, 74.096206, 0.0, 0.0, 0.09, 2.0, -0.005, 0.0, 0.0, -75.442915]},
+    {"name": "BP_ProjectileBlockingVolume_C_38", "shape": "Box_For_Volumes", "m": [0.0, 0.0725, 0.0, 74.096206, 0.0, 0.0, 0.05, 8.25, -0.005, 0.0, 0.0, -75.442915]},
+    {"name": "BP_ProjectileBlockingVolume_C_39", "shape": "ArchThin_For_Volumes", "m": [-0.0, -0.0, 0.019438, 83.10846, 0.0625, 0.0, 0.0, 2.0, 0.0, -0.021434, -0.0, -75.955537]},
+    {"name": "BP_ProjectileBlockingVolume_C_4", "shape": "Box_For_Volumes", "m": [0.0, 0.01, 0.0, 6.0, 0.0, 0.0, 0.08, 1.0, -0.03, 0.0, 0.0, -69.0]},
+    {"name": "BP_ProjectileBlockingVolume_C_40", "shape": "ArchThin_For_Volumes", "m": [-0.0, -0.0, -0.02028, 75.97865, 0.0625, -0.0, -0.0, 2.0, 0.0, 0.022154, -0.0, -89.5]},
+    {"name": "BP_ProjectileBlockingVolume_C_41", "shape": "ArchThin_For_Volumes", "m": [-0.0, -0.006576, 0.0, 81.5, 0.0625, -0.0, 0.0, 2.0, 0.0, -0.0, -0.004703, -94.55759]},
+    {"name": "BP_ProjectileBlockingVolume_C_42", "shape": "Box_For_Volumes", "m": [0.0, 0.02, 0.0, 1.0, 0.0, 0.0, 0.02, 1.0, -0.02, 0.0, 0.0, -88.0]},
+    {"name": "BP_ProjectileBlockingVolume_C_43", "shape": "Box_For_Volumes", "m": [0.0, 0.0125, 0.0, 2.75, 0.0, 0.0, 0.01, 1.0, -0.01, 0.0, 0.0, -89.0]},
+    {"name": "BP_ProjectileBlockingVolume_C_44", "shape": "Box_For_Volumes", "m": [0.0, 0.02, 0.0, 16.0, 0.0, 0.0, 0.02, 1.0, -0.02, 0.0, 0.0, -95.0]},
+    {"name": "BP_ProjectileBlockingVolume_C_45", "shape": "Box_For_Volumes", "m": [0.0, 0.02, 0.0, 17.0, 0.0, 0.0, 0.02, 1.0, -0.02, 0.0, 0.0, -74.0]},
+    {"name": "BP_ProjectileBlockingVolume_C_46", "shape": "Box_For_Volumes", "m": [0.0, 0.04, 0.0, 13.0, 0.0, 0.0, 0.04, 1.0, -0.02, 0.0, 0.0, -67.0]},
+    {"name": "BP_ProjectileBlockingVolume_C_47", "shape": "Box_For_Volumes", "m": [0.0, 0.02, 0.0, 25.0, 0.0, 0.0, 0.02, 2.0, -0.02, 0.0, 0.0, -57.0]},
+    {"name": "BP_ProjectileBlockingVolume_C_48", "shape": "Box_For_Volumes", "m": [0.0, 0.02, 0.0, 53.0, 0.0, 0.0, 0.04, 2.0, -0.02, 0.0, 0.0, -54.0]},
+    {"name": "BP_ProjectileBlockingVolume_C_49", "shape": "Box_For_Volumes", "m": [0.0, 0.02, 0.0, 74.0, 0.0, 0.0, 0.02, 2.0, -0.06, 0.0, 0.0, -76.0]},
+    {"name": "BP_ProjectileBlockingVolume_C_5", "shape": "Box_For_Volumes", "m": [0.0, 0.0025, 0.0, 17.0, 0.0, 0.0, 0.04, 1.0, -0.05, 0.0, 0.0, -83.0]},
+    {"name": "BP_ProjectileBlockingVolume_C_50", "shape": "Box_For_Volumes", "m": [0.0, 0.01, 0.0, 74.0, 0.0, 0.0, 0.01, 2.0, -0.01, 0.0, 0.0, -82.0]},
+    {"name": "BP_ProjectileBlockingVolume_C_51", "shape": "Box_For_Volumes", "m": [0.0, 0.02, 0.0, 90.0, 0.0, 0.0, 0.02, 1.0, -0.02, 0.0, 0.0, -67.0]},
+    {"name": "BP_ProjectileBlockingVolume_C_52", "shape": "Box_For_Volumes", "m": [0.0, 0.02, 0.0, 116.0, 0.0, 0.0, 0.02, 1.0, -0.02, 0.0, 0.0, -69.0]},
+    {"name": "BP_ProjectileBlockingVolume_C_53", "shape": "Box_For_Volumes", "m": [0.0, 0.04, 0.0, 118.0, 0.0, 0.0, 0.04, 1.0, -0.02, 0.0, 0.0, -79.0]},
+    {"name": "BP_ProjectileBlockingVolume_C_54", "shape": "Box_For_Volumes", "m": [0.0, 0.02, 0.0, 120.0, 0.0, 0.0, 0.0225, 0.75, -0.02, 0.0, 0.0, -77.0]},
+    {"name": "BP_ProjectileBlockingVolume_C_55", "shape": "Box_For_Volumes", "m": [0.0, 0.02, 0.0, 110.0, 0.0, 0.0, 0.04, 1.0, -0.02, 0.0, 0.0, -85.0]},
+    {"name": "BP_ProjectileBlockingVolume_C_56", "shape": "Box_For_Volumes", "m": [0.0, 0.02, 0.0, 96.0, 0.0, 0.0, 0.02, 1.0, -0.02, 0.0, 0.0, -89.0]},
+    {"name": "BP_ProjectileBlockingVolume_C_57", "shape": "Box_For_Volumes", "m": [0.0, 0.02, 0.0, 63.5, 0.0, 0.0, 0.04, 3.0, -0.02, 0.0, 0.0, -106.0]},
+    {"name": "BP_ProjectileBlockingVolume_C_58", "shape": "Box_For_Volumes", "m": [0.0, 0.02, 0.0, 62.0, 0.0, 0.0, 0.04, 1.0, -0.04, 0.0, 0.0, -78.5]},
+    {"name": "BP_ProjectileBlockingVolume_C_59", "shape": "Box_For_Volumes", "m": [0.0, 0.02, 0.0, 89.0, 0.0, 0.0, 0.03, 1.0, -0.02, 0.0, 0.0, -50.0]},
+    {"name": "BP_ProjectileBlockingVolume_C_6", "shape": "Box_For_Volumes", "m": [0.0, 0.0025, 0.0, 0.75, 0.0, 0.0, 0.055, 1.0, -0.05, 0.0, 0.0, -78.5]},
+    {"name": "BP_ProjectileBlockingVolume_C_60", "shape": "Cylinder_For_Volumes", "m": [0.0, 0.0375, 0.0, 102.15064, 0.0, 0.0, -0.0075, 1.020053, -0.0375, 0.0, 0.0, -54.487383]},
+    {"name": "BP_ProjectileBlockingVolume_C_61", "shape": "Cylinder_For_Volumes", "m": [0.0, 0.025, 0.0, 105.56531, 0.0, 0.0, -0.0075, 0.999519, -0.025, 0.0, 0.0, -71.00284]},
+    {"name": "BP_ProjectileBlockingVolume_C_62", "shape": "Box_For_Volumes", "m": [-0.00684, -0.037588, 0.0, 97.77035, 0.0, 0.0, 0.04, 1.0, -0.018794, 0.01368, 0.0, -75.12227]},
+    {"name": "BP_ProjectileBlockingVolume_C_63", "shape": "Box_For_Volumes", "m": [0.0, 0.0425, 0.0, 57.75, 0.0, 0.0, 0.025, 2.0, -0.02, 0.0, 0.0, -44.0]},
+    {"name": "BP_ProjectileBlockingVolume_C_64", "shape": "Box_For_Volumes", "m": [0.0, 0.02, 0.0, 41.0, 0.0, 0.0, 0.025, 2.0, -0.02, 0.0, 0.0, -46.0]},
+    {"name": "BP_ProjectileBlockingVolume_C_65", "shape": "Box_For_Volumes", "m": [-0.008452, 0.018126, 0.0, 7.432929, 0.0, 0.0, 0.025, 1.0, -0.018126, -0.008452, 0.0, -82.13021]},
+    {"name": "BP_ProjectileBlockingVolume_C_66", "shape": "Box_For_Volumes", "m": [-0.008452, 0.018126, 0.0, 6.042929, 0.0, 0.0, 0.04, 1.0, -0.018126, -0.008452, 0.0, -80.37867]},
+    {"name": "BP_ProjectileBlockingVolume_C_67", "shape": "Box_For_Volumes", "m": [0.0, -0.0525, 0.0, 40.0, 0.0, 0.0, 0.0525, 4.5, -0.0075, -0.0, 0.0, -97.11778]},
+    {"name": "BP_ProjectileBlockingVolume_C_68", "shape": "Box_For_Volumes", "m": [0.0, 0.0125, 0.0, 57.75, 0.0, 0.0, 0.015, 2.0, -0.01, 0.0, 0.0, -43.0]},
+    {"name": "BP_ProjectileBlockingVolume_C_69", "shape": "Box_For_Volumes", "m": [0.0, 0.01, 0.0, 60.25, 0.0, 0.0, 0.00689, 2.0, -0.01, 0.0, 0.0, -52.25]},
+    {"name": "BP_ProjectileBlockingVolume_C_7", "shape": "Box_For_Volumes", "m": [-0.02, 0.0, 0.0, 5.0, 0.0, 0.0, 0.06, 1.0, -0.0, -0.0025, 0.0, -97.0]},
+    {"name": "BP_ProjectileBlockingVolume_C_70", "shape": "Box_For_Volumes", "m": [-0.001795, -0.004041, 0.000859, 5.33415, 0.000962, -0.0, 0.006408, 10.077387, -0.003108, 0.002333, 0.001487, -96.96385]},
+    {"name": "BP_ProjectileBlockingVolume_C_71", "shape": "Box_For_Volumes", "m": [0.0, 0.175, 0.0, 47.5, 0.0, 0.0, -0.0025, 2.0, -0.005, 0.0, 0.0, -21.25]},
+    {"name": "BP_ProjectileBlockingVolume_C_72", "shape": "Box_For_Volumes", "m": [0.005, 0.0, 0.0, 64.75, 0.0, 0.0, -0.0025, 2.0, -0.0, 0.2025, 0.0, -21.25]},
+    {"name": "BP_ProjectileBlockingVolume_C_73", "shape": "Box_For_Volumes", "m": [0.005, 0.0, 0.0, 52.75, 0.0, 0.0, -0.0025, 2.0, -0.0, 0.1475, 0.0, -15.75]},
+    {"name": "BP_ProjectileBlockingVolume_C_74", "shape": "Box_For_Volumes", "m": [0.0, 0.11, 0.0, 41.75, 0.0, 0.0, -0.0025, 2.0, -0.005, 0.0, 0.0, -15.25]},
+    {"name": "BP_ProjectileBlockingVolume_C_75", "shape": "Box_For_Volumes", "m": [0.0075, 0.0, 0.0, 37.5, 0.0, 0.0, -0.0025, 2.0, -0.0, 0.0275, 0.0, -23.0]},
+    {"name": "BP_ProjectileBlockingVolume_C_76", "shape": "Box_For_Volumes", "m": [0.0, 0.0, 0.100097, 7.040449, 0.0, -0.002116, 0.0, 1.0, -0.003988, 0.0, 0.0, -72.046445]},
+    {"name": "BP_ProjectileBlockingVolume_C_77", "shape": "Box_For_Volumes", "m": [-0.00497, -0.0, 0.0, 17.040449, 0.0, -0.002116, 0.0, 1.0, -0.0, -0.0, -0.021593, -72.296445]},
+    {"name": "BP_ProjectileBlockingVolume_C_78", "shape": "Box_For_Volumes", "m": [0.0, 0.0, 0.090531, 19.0, 0.0, -0.002474, 0.0, 1.0, -0.00497, -0.0, 0.0, -74.0]},
+    {"name": "BP_ProjectileBlockingVolume_C_79", "shape": "Box_For_Volumes", "m": [-0.00497, 0.0, 0.0, 28.0, 0.0, -0.002474, 0.0, 1.000002, -0.0, -0.0, -0.223923, -74.0]},
+    {"name": "BP_ProjectileBlockingVolume_C_8", "shape": "Box_For_Volumes", "m": [-0.01, 0.0, 0.0, 5.0, 0.0, 0.0, 0.06, 1.0, -0.0, -0.0025, 0.0, -93.75]},
+    {"name": "BP_ProjectileBlockingVolume_C_80", "shape": "Box_For_Volumes", "m": [-0.021826, 0.0, 1e-05, 17.040449, 0.000198, 0.0, 0.001086, 4.942783, -0.0, -0.050404, 0.0, -82.9851]},
+    {"name": "BP_ProjectileBlockingVolume_C_81", "shape": "Box_For_Volumes", "m": [-0.021631, 0.0, 0.0, 30.530095, 0.0, 0.0, 0.001086, 5.975829, -0.0, -0.098835, 0.0, -87.24975]},
+    {"name": "BP_ProjectileBlockingVolume_C_82", "shape": "Box_For_Volumes", "m": [-0.00497, 0.0, 0.0, 21.0, 0.0, -0.002474, 0.0, 1.000002, -0.0, -0.0, -0.0975, -99.0]},
+    {"name": "BP_ProjectileBlockingVolume_C_83", "shape": "Box_For_Volumes", "m": [-0.003514, 0.0, 0.037123, 21.0, 0.0, -0.002474, 0.0, 1.000002, -0.003514, -0.0, -0.037123, -108.25]},
+    {"name": "BP_ProjectileBlockingVolume_C_84", "shape": "Box_For_Volumes", "m": [0.0, 0.0, 0.17, 24.149548, 0.0, -0.002474, 0.0, 1.000002, -0.01, -0.0, 0.0, -111.14808]},
+    {"name": "BP_ProjectileBlockingVolume_C_85", "shape": "Box_For_Volumes", "m": [0.0, 0.0, 0.010922, 40.096848, 0.0, -0.002474, 0.0, 1.015515, -0.004684, 0.0, 0.0, -106.13922]},
+    {"name": "BP_ProjectileBlockingVolume_C_86", "shape": "Cylinder_For_Volumes", "m": [0.0, 0.013099, 0.0, 90.16074, 0.0, 0.0, -0.0075, 0.99999, -0.013099, 0.0, 0.0, -84.31636]},
+    {"name": "BP_ProjectileBlockingVolume_C_87", "shape": "Cylinder_For_Volumes", "m": [0.0, 0.013099, 0.0, 90.16074, 0.0, 0.0, -0.0075, 0.99999, -0.013099, 0.0, 0.0, -85.69113]},
+    {"name": "BP_ProjectileBlockingVolume_C_88", "shape": "Cylinder_For_Volumes", "m": [0.0, 0.013099, 0.0, 90.78131, 0.0, 0.0, -0.0075, 0.99999, -0.013099, 0.0, 0.0, -85.00481]},
+    {"name": "BP_ProjectileBlockingVolume_C_89", "shape": "Box_For_Volumes", "m": [0.0, 0.008513, 0.0, -1.387856, 0.0, 0.0, 0.042881, 8.213218, -0.122542, 0.0, 0.0, -41.18342]},
+    {"name": "BP_ProjectileBlockingVolume_C_9", "shape": "Box_For_Volumes", "m": [-0.01, 0.0, 0.0, 5.0, 0.0, 0.0, 0.0325, 6.0, -0.0, -0.03, 0.0, -94.0]},
+    {"name": "BP_ProjectileBlockingVolume_C_90", "shape": "Box_For_Volumes", "m": [0.0, 0.0175, 0.0, 81.0, 0.0, 0.0, 0.0025, 8.312558, -0.0575, 0.0, 0.0, -42.5]},
+    {"name": "BP_ProjectileBlockingVolume_C_91", "shape": "Box_For_Volumes", "m": [0.0, 0.008513, 0.0, -1.387856, -0.034438, 0.0, 0.015881, 11.256646, -0.019883, 0.0, -0.027507, -38.892573]},
+    {"name": "BP_ProjectileBlockingVolume_C_92", "shape": "Box_For_Volumes", "m": [0.0, -0.028284, 0.008839, -1.0, 0.0, -0.028284, -0.008839, 3.25, -0.1825, 0.0, 0.0, -72.25]},
+    {"name": "BP_ProjectileBlockingVolume_C_93", "shape": "Box_For_Volumes", "m": [0.044924, 0.0, 0.0, -0.74697, 0.0, 0.0, 0.025, 1.0, -0.0, 0.001555, 0.0, -91.53517]},
+    {"name": "BP_ProjectileBlockingVolume_C_94", "shape": "Box_For_Volumes", "m": [0.0, -0.001555, 0.0, -0.996914, 0.0, 0.0, 0.024898, 1.0, 0.020021, 0.0, 0.0, -93.74733]},
+    {"name": "BP_ProjectileBlockingVolume_C_96", "shape": "Box_For_Volumes", "m": [0.044924, 0.0, -0.0, -0.74697, 0.0, -0.000403, 0.002415, 3.5, -0.0, 0.001502, 0.000647, -91.53517]}
+  ]}
+},
+"port": {
+  "pawn": {"count": 723, "add": [
+    {"name": "BP_BlockingVolume2", "shape": "Box_For_Volumes", "m": [0.0, 0.0, 2.005525, 16.500719, 0.0, 2.240169, 0.0, 4.529138, -3.215817, 0.0, 0.0, 66.252085]}
+  ]},
+  "projectile": {"count": 62, "add": [
+    {"name": "BP_BlockingVolume110_0", "shape": "Box_For_Volumes", "m": [-2.195678, 0.0, 0.0, 13.948046, 0.0, 12.75, 0.0, 1.0, -0.0, 0.0, -0.25, -2.89215]}
+  ]}
+},
+"rook": {
+  "pawn": {"count": 800, "add": [
+    {"name": "BP_BlockingVolume5_0", "shape": "Box_For_Volumes", "m": [0.0, 0.005, 0.0, 3.96498, 0.0, 0.0, 0.4425, 3.0, -0.040903, 0.0, 0.0, -11.579012]},
+    {"name": "BP_BlockingVolume5_1", "shape": "Box_For_Volumes", "m": [0.0, 0.092512, 0.0, 3.53074, 0.0, 0.0, 0.307189, 17.879077, -0.115907, 0.0, 0.0, -7.703951]},
+    {"name": "BP_BlockingVolume601_0", "shape": "Box_For_Volumes", "m": [-0.0075, 0.0, 0.0, -51.6078, 0.0, 0.0, 0.4425, 14.554233, -0.0, -0.055, 0.0, -30.616184]}
+  ]}
+},
+"triad": {
+  "pawn": {"count": 511, "add": [
+    {"name": "BP_BlockingVolume20_0", "shape": "Box_For_Volumes", "m": [0.0, 0.0175, 0.0, -102.0105, 0.01875, 0.0, 0.242487, 11.241869, -0.032476, 0.0, 0.14, -73.005576]},
+    {"name": "BP_BlockingVolume408", "shape": "Box_For_Volumes", "m": [0.0, 0.01, 0.0, -102.5, 0.0, 0.0, 0.01, 3.0, -0.01, 0.0, 0.0, -40.0]},
+    {"name": "BP_BlockingVolume5_0", "shape": "Box_For_Volumes", "m": [0.0, 0.012368, 0.0, -39.706816, 0.0, 0.0, 0.2, 4.966606, -0.079016, 0.0, 0.0, 7.360309]},
+    {"name": "BP_BlockingVolume5_1", "shape": "Box_For_Volumes", "m": [0.0, 0.010568, 0.004747, -39.706816, 0.0, -0.006424, 0.007809, 4.966606, -0.079016, 0.0, 0.0, 7.360309]},
+    {"name": "BP_BlockingVolume89_2", "shape": "Box_For_Volumes", "m": [-0.007354, 0.0, 0.0, -38.937683, 0.0, 0.0, 0.105, 5.10174, -0.0, -0.003136, 0.0, 16.787952]}
+  ]},
+  "projectile": {"count": 83, "add": [
+    {"name": "BP_ProjectileBlockingVolume10_0", "shape": "Box_For_Volumes", "m": [0.0, 0.00908, 0.0, -62.82652, 0.0, 0.0, 0.009544, 3.0, -0.017856, 0.0, 0.0, -29.0]},
+    {"name": "BP_ProjectileBlockingVolume10_1", "shape": "Box_For_Volumes", "m": [-0.019522, 0.0, 0.0, -57.0, 0.0, 0.0, 0.008598, 3.0, -0.0, -0.00908, 0.0, -48.49999]},
+    {"name": "BP_ProjectileBlockingVolume10_4", "shape": "Box_For_Volumes", "m": [0.0, 0.009996, 0.0, -60.0, 0.0, 0.0, 0.010126, 3.0, -0.01683, 0.0, 0.0, -30.31856]},
+    {"name": "BP_ProjectileBlockingVolume22_0", "shape": "Box_For_Volumes", "m": [0.0, 0.0025, 0.0, -88.8361, 0.0, 0.0, 0.03, 6.941935, -0.07, 0.0, 0.0, -31.356826]},
+    {"name": "BP_ProjectileBlockingVolume28_0", "shape": "Box_For_Volumes", "m": [-0.000746, 0.014314, 0.0, -94.26288, 0.0, 0.0, 0.0375, 3.0, -0.02139, -0.000499, 0.0, -4.956274]},
+    {"name": "BP_ProjectileBlockingVolume28_3", "shape": "Box_For_Volumes", "m": [0.000956, 0.014309, 0.0, -94.35253, 0.0, 0.0, 0.012702, 5.488352, -0.021382, 0.00064, 0.0, -5.025699]},
+    {"name": "BP_ProjectileBlockingVolume29_2", "shape": "Box_For_Volumes", "m": [0.0, 0.009897, 0.0, -101.31437, 0.0, 0.0, 0.018328, 3.0, -0.02, 0.0, 0.0, -72.07436]},
+    {"name": "BP_ProjectileBlockingVolume29_3", "shape": "Box_For_Volumes", "m": [0.0, 0.020175, 0.0, -102.0, 0.0, 0.0, 0.01, 3.0, -0.020702, 0.0, 0.0, -71.95899]},
+    {"name": "BP_ProjectileBlockingVolume7_5", "shape": "Box_For_Volumes", "m": [-0.007357, 0.015761, 0.0, -57.15994, 0.0, 0.0, 0.012809, 0.699994, -0.005985, -0.019374, 0.0, 20.892957]}
+  ]}
+}
+}

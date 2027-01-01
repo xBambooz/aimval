@@ -3,6 +3,7 @@
 #include "av/core/clock.hpp"
 #include "av/core/file_layers.hpp"
 #include "av/core/log.hpp"
+#include "menu_clip.hpp"
 #include "rml_d3d11.hpp"
 
 #include <RmlUi/Core.h>
@@ -11,7 +12,9 @@
 
 #include <cstdio>
 #include <cstdlib>
+#include <fstream>
 #include <optional>
+#include <regex>
 #include <stdexcept>
 #include <vector>
 
@@ -84,6 +87,41 @@ std::vector<FileLayers> build_content_layers(const std::filesystem::path& data)
     return layers;
 }
 
+std::optional<std::filesystem::path> installed_home_movie()
+{
+    const auto* program_data = _wgetenv(L"ProgramData");
+    if (!program_data) return std::nullopt;
+    const auto metadata = std::filesystem::path(program_data) /
+        "Riot Games/Metadata/valorant.live/valorant.live.product_settings.yaml";
+    std::ifstream settings(metadata);
+    std::string line;
+    constexpr std::string_view prefix = "product_install_full_path: \"";
+    while (std::getline(settings, line)) {
+        if (line.starts_with(prefix) && line.ends_with('"')) {
+            const auto path = line.substr(prefix.size(), line.size() - prefix.size() - 1);
+            const auto utf8 = std::u8string_view(reinterpret_cast<const char8_t*>(path.data()), path.size());
+            const auto movies = std::filesystem::path(utf8) / "ShooterGame/Content/Movies/Menu";
+            const std::regex pattern(R"((\d{1,4})_(\d{1,4})_Homescreen\.mp4)");
+            std::pair<int, int> latest{-1, -1};
+            std::optional<std::filesystem::path> movie;
+            std::error_code error;
+            std::filesystem::directory_iterator entry(movies, error), end;
+            for (; !error && entry != end; entry.increment(error)) {
+                const auto name = entry->path().filename().string();
+                std::smatch match;
+                if (!std::regex_match(name, match, pattern) || !entry->is_regular_file()) continue;
+                const std::pair version{std::stoi(match[1]), std::stoi(match[2])};
+                if (version > latest) {
+                    movie = entry->path();
+                    latest = version;
+                }
+            }
+            return movie;
+        }
+    }
+    return std::nullopt;
+}
+
 class LayerFiles final : public Rml::FileInterface {
 public:
     explicit LayerFiles(const std::filesystem::path& data)
@@ -102,6 +140,11 @@ public:
             if (lobby_cache_.empty()) {
                 lobby_cache_ = std::filesystem::path(appdata) / "AimVal" / "lobby-cache";
             }
+        }
+        if (lobby_cache_.empty()) {
+            std::error_code error;
+            const auto temp = std::filesystem::temp_directory_path(error);
+            if (!error) lobby_cache_ = temp / "AimVal" / "lobby-cache";
         }
     }
 
@@ -154,7 +197,22 @@ public:
             return reinterpret_cast<Rml::FileHandle>(_wfopen(path.c_str(), L"rb"));
         }
         const auto path = resolve_path(name);
-        return path ? reinterpret_cast<Rml::FileHandle>(_wfopen(path->c_str(), L"rb")) : 0;
+        std::FILE* file = path ? _wfopen(path->c_str(), L"rb") : nullptr;
+        if (file && filter && (name.ends_with(".rcss") || name.ends_with(".svg"))) {
+            std::string content;
+            char chunk[4096];
+            for (std::size_t n; (n = std::fread(chunk, 1, sizeof(chunk), file)) > 0;) {
+                content.append(chunk, n);
+            }
+            content = filter(name, std::move(content));
+            std::fclose(file);
+            if (tmpfile_s(&file) != 0) {
+                return 0;
+            }
+            std::fwrite(content.data(), 1, content.size(), file);
+            std::rewind(file);
+        }
+        return reinterpret_cast<Rml::FileHandle>(file);
     }
 
     void Close(Rml::FileHandle file) override { std::fclose(stream(file)); }
@@ -174,6 +232,8 @@ public:
         const auto pos = _ftelli64(stream(file));
         return pos < 0 ? 0 : static_cast<size_t>(pos);
     }
+
+    std::function<std::string(std::string_view, std::string)> filter;
 
 private:
     static std::FILE* stream(Rml::FileHandle file)
@@ -264,7 +324,10 @@ int key_modifiers()
 
 struct RmlContext::Impl {
     Impl(ID3D11Device* device, ID3D11DeviceContext* gpu, const std::filesystem::path& data)
-        : renderer(device, gpu), files(data)
+        : renderer(device, gpu), files(data),
+          clips(renderer, [this](std::string_view path) {
+              return path == "@installed-home-movie" ? installed_home_movie() : files.resolve_path(path);
+          })
     {
         Rml::SetRenderInterface(&renderer);
         Rml::SetSystemInterface(&clock);
@@ -279,10 +342,18 @@ struct RmlContext::Impl {
             clear_interfaces();
             throw std::runtime_error("Could not create the RmlUi menu context");
         }
+        Rml::Factory::RegisterElementInstancer("menu-clip", &clips);
 
         Rml::LoadFontFace("@bahnschrift.ttf");
         Rml::LoadFontFace("@segoeui.ttf", true);
         Rml::LoadFontFace("@segoeuib.ttf");
+        for (const char* font : {"/ui/screens/fonts/Roboto-Regular.woff2",
+                                 "/ui/screens/fonts/Roboto-Medium.woff2",
+                                 "/ui/screens/fonts/Roboto-Bold.woff2"}) {
+            if (files.resolve_path(font)) {
+                Rml::LoadFontFace(font);
+            }
+        }
         for (const char* fallback : {"@malgun.ttf", "@YuGothR.ttc", "@msyh.ttc"}) {
             if (Rml::FileHandle handle = files.Open(fallback)) {
                 files.Close(handle);
@@ -307,7 +378,9 @@ struct RmlContext::Impl {
     RmlD3D11 renderer;
     LayerFiles files;
     FrameClock clock;
+    MenuClips clips;
     Rml::Context* ctx{};
+    bool minimized{};
 };
 
 RmlContext::RmlContext(ID3D11Device* device, ID3D11DeviceContext* gpu,
@@ -318,9 +391,12 @@ RmlContext::~RmlContext() = default;
 
 Rml::Context& RmlContext::context() const { return *impl_->ctx; }
 
+void RmlContext::suspend_clips() { impl_->clips.update(true); }
+
 void RmlContext::render(int width, int height)
 {
     if (width <= 0 || height <= 0) {
+        suspend_clips();
         return;
     }
     const Rml::Vector2i size(width, height);
@@ -328,9 +404,16 @@ void RmlContext::render(int width, int height)
         context().SetDimensions(size);
     }
     context().Update();
+    impl_->clips.update(impl_->minimized);
     impl_->renderer.begin(width, height);
     context().Render();
     impl_->renderer.end();
+}
+
+void RmlContext::set_asset_filter(std::function<std::string(std::string_view, std::string)> filter)
+{
+    impl_->files.filter = std::move(filter);
+    Rml::Factory::ClearStyleSheetCache();
 }
 
 bool RmlContext::has_asset(std::string_view relative_path) const
@@ -355,6 +438,10 @@ bool RmlContext::process_message(void* window_handle, unsigned msg,
         }
     };
     switch (msg) {
+    case WM_SIZE:
+        impl_->minimized = wp == SIZE_MINIMIZED;
+        if (impl_->minimized) suspend_clips();
+        return false;
     case WM_MOUSEMOVE:
         move_pointer();
         return true;

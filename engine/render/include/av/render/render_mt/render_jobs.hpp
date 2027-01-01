@@ -28,6 +28,7 @@ struct JobPoolConfig {
     std::size_t min_grain{64};
     std::size_t inline_threshold{128};
     std::size_t scratch_bytes{4096};
+    void (*on_worker_start)(){}; // runs once on each worker, for example to set its priority
 };
 
 struct JobMetrics {
@@ -133,6 +134,21 @@ public:
         if (in_callback_) throw std::logic_error("nested render job dispatch");
         std::unique_lock owner(admission_);
         if (stopping_.load(std::memory_order_acquire)) throw std::logic_error("render job pool stopped");
+        if (!items) {
+            JobMetrics metrics;
+            metrics.cancelled = frame_stop.stop_requested() || stopping_.load(std::memory_order_acquire);
+            return metrics;
+        }
+
+        // Keep coarse contiguous ranges bounded, including very large inputs.
+        const auto grain = (std::max)(config_.min_grain, ceil_div(items, config_.max_tasks));
+        const auto count = ceil_div(items, grain);
+        // An owner-only group cannot publish to any worker. Avoid constructing
+        // or locking a Group, touching the queue, and waiting on its CV.
+        // A single range has no parallelism regardless of the configured threshold.
+        if (!config_.workers || items <= config_.inline_threshold || count == 1)
+            return run_inline(items, grain, count, fn, frame_stop);
+
         Group group;
         auto wrapper = [&fn](const JobRange& range) { fn(range); };
         using Wrapper = decltype(wrapper);
@@ -141,15 +157,6 @@ public:
             (*static_cast<Wrapper*>(p))(range);
         };
         group.frame_stop = frame_stop;
-        if (!items) {
-            group.metrics.cancelled = frame_stop.stop_requested() || stopping_.load(std::memory_order_acquire);
-            return group.metrics;
-        }
-
-        const bool serial = !config_.workers || items <= config_.inline_threshold;
-        // Keep coarse contiguous ranges bounded, including very large inputs.
-        const auto grain = (std::max)(config_.min_grain, ceil_div(items, config_.max_tasks));
-        const auto count = ceil_div(items, grain);
         group.remaining = count;
         group.metrics.tasks = count;
         std::size_t begin = 0;
@@ -157,7 +164,11 @@ public:
             const auto end = begin + (std::min)(grain, items - begin);
             Job job{&group, begin, end, i, Clock::now()};
             begin = end;
-            if (serial) {
+            if (config_.workers > 1 && count <= static_cast<std::size_t>(config_.workers) + 1 && i + 1 == count) {
+                // For small groups, reserve the final range for the already-running owner. For a
+                // two-range group, wake one worker while the owner does useful
+                // work rather than publishing both and immediately sleeping.
+                // Single-worker and larger groups preserve the original queue/saturation policy.
                 execute(job, 0, true, false, false);
                 continue;
             }
@@ -208,6 +219,33 @@ public:
     }
 
 private:
+    template<class F>
+    JobMetrics run_inline(std::size_t items, std::size_t grain, std::size_t count,
+                          F& fn, std::stop_token frame_stop) {
+        JobMetrics m;
+        m.tasks = m.inline_tasks = count;
+        std::exception_ptr first_error;
+        std::size_t begin = 0;
+        for (std::size_t i = 0; i < count; ++i) {
+            const auto end = begin + (std::min)(grain, items - begin);
+            JobRange range{begin, end, i, 0, lanes_[0].scratch, frame_stop, &stopping_};
+            begin = end;
+            const auto start = Clock::now();
+            if (range.stop_requested()) {
+                ++m.skipped;
+            } else {
+                CallbackGuard guard;
+                try { fn(range); }
+                catch (...) { if (!first_error) first_error = std::current_exception(); }
+                ++m.executed;
+                m.service_ns += ns(Clock::now() - start);
+            }
+        }
+        m.cancelled = frame_stop.stop_requested() || stopping_.load(std::memory_order_acquire);
+        if (first_error) std::rethrow_exception(first_error);
+        return m;
+    }
+
     bool try_pop(Job& job) {
         std::lock_guard lock(queue_mutex_);
         if (!size_) return false;
@@ -221,6 +259,7 @@ private:
         return job;
     }
     void worker(std::size_t lane) noexcept {
+        if (config_.on_worker_start) config_.on_worker_start();
         for (;;) {
             Job job;
             {

@@ -356,6 +356,12 @@ std::string I18nCatalog::translate_exact_or_shape(std::string_view text) const
     return std::string(text);
 }
 
+const std::string* I18nCatalog::exact(std::string_view text) const
+{
+    const auto it = exact_.find(text);
+    return it == exact_.end() ? nullptr : &it->second;
+}
+
 std::string I18nCatalog::translate(std::string_view text) const
 {
     if (code_ == "en" || text.empty() || !loaded_) {

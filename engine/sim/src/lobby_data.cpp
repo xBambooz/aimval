@@ -9,6 +9,7 @@
 #include <ctime>
 #include <format>
 #include <fstream>
+#include <iterator>
 #include <set>
 #include <system_error>
 #include <type_traits>
@@ -1056,18 +1057,6 @@ RankEligibility drill_rank_info(const SceneDoc& doc, std::string_view type,
     info.eligible = true;
     info.made = default_lobby_rank(doc);
     info.rank = is_lobby_rank(picked_rank) ? std::string(picked_rank) : info.made;
-    bool holdSite = false;
-    if ((type == "hold" || contains_ci(name, "hold")) && doc.environment.map &&
-        *doc.environment.map != "range") {
-        int n = humanoids;
-        if (const auto it = doc.extras.find("aimShuffle");
-            it != doc.extras.end() && it->is_object() &&
-            it->contains("groups") && (*it)["groups"].is_array()) {
-            n = static_cast<int>((*it)["groups"].size());
-        }
-        holdSite = (n >= 4 && n <= 5);
-    }
-    info.healFrom = holdSite ? "diamond" : "immortal";
     return info;
 }
 
@@ -1159,17 +1148,20 @@ std::string lobby_map_key(std::string_view map_label, std::string_view map_id)
     return map_id.empty() ? "range" : std::string(map_id);
 }
 
-void merge_openvaim_history(std::vector<DrillHistory::RunSummary>& display, const fs::path& file)
+namespace {
+constexpr std::size_t max_cached_runs = 65536;
+constexpr std::size_t max_cached_bytes = 16 * 1024 * 1024;
+
+struct TimedRun {
+    DrillHistory::RunSummary run;
+    int millis{};
+};
+
+std::vector<TimedRun> imported_runs(const json& doc)
 {
-    const auto doc = read_json_or_null(file);
-    if (!doc.is_array()) return;
-    struct TimedRun {
-        DrillHistory::RunSummary run;
-        int millis{};
-    };
-    std::vector<TimedRun> merged;
-    merged.reserve(display.size() + doc.size());
-    for (const auto& run : display) merged.push_back({run, 0});
+    std::vector<TimedRun> imported;
+    if (!doc.is_array()) return imported;
+    imported.reserve(std::min(doc.size(), max_cached_runs));
     for (const auto& item : doc) {
         if (!item.is_object() || !item.contains("record") || !item["record"].is_object()) continue;
         const auto& record = item["record"];
@@ -1199,19 +1191,63 @@ void merge_openvaim_history(std::vector<DrillHistory::RunSummary>& display, cons
         run.playedAt = std::format("{:04d}-{:02d}-{:02d} {:02d}:{:02d}:{:02d}",
             int(ymd.year()), unsigned(ymd.month()), unsigned(ymd.day()),
             int(tod.hours().count()), int(tod.minutes().count()), int(tod.seconds().count()));
-        merged.push_back({std::move(run), int(tod.subseconds().count())});
+        imported.push_back({std::move(run), int(tod.subseconds().count())});
     }
-    if (merged.size() == display.size()) return;
-    std::stable_sort(merged.begin(), merged.end(), [](const auto& a, const auto& b) {
+    std::stable_sort(imported.begin(), imported.end(), [](const auto& a, const auto& b) {
         if (a.run.playedAt != b.run.playedAt) return a.run.playedAt < b.run.playedAt;
         return a.millis < b.millis;
     });
-    display.clear();
-    display.reserve(merged.size());
-    for (auto& entry : merged) {
-        entry.run.id = static_cast<std::int64_t>(display.size()) + 1;
-        display.push_back(std::move(entry.run));
+    return imported;
+}
+} // namespace
+
+void merge_openvaim_history(std::vector<DrillHistory::RunSummary>& display, const fs::path& file)
+{
+    struct Cache {
+        std::string bytes;
+        std::vector<TimedRun> runs;
+    };
+    // The lobby refreshes on the client thread. Only imported rows survive a refresh.
+    thread_local Cache cached;
+    std::vector<TimedRun> uncached;
+    std::error_code error;
+    if (!fs::is_regular_file(file, error)) {
+        cached = {};
+        return;
     }
+    if (fs::file_size(file, error) > max_cached_bytes) {
+        cached = {};
+        uncached = imported_runs(read_json_or_null(file));
+    } else {
+        try {
+            auto bytes = av::read_json_bytes(file);
+            if (bytes != cached.bytes) {
+                cached = {};
+                uncached = imported_runs(json::parse(bytes));
+                if (bytes.size() <= max_cached_bytes && uncached.size() <= max_cached_runs)
+                    cached = {std::move(bytes), std::move(uncached)};
+            }
+        } catch (const std::exception&) {
+            return;
+        }
+    }
+    const auto& imported = cached.bytes.empty() ? uncached : cached.runs;
+    if (imported.empty()) return;
+
+    // Local timestamps have zero milliseconds and precede imports on ties.
+    const auto by_date = &DrillHistory::RunSummary::playedAt;
+    if (!std::ranges::is_sorted(display, {}, by_date)) std::ranges::stable_sort(display, {}, by_date);
+    std::vector<DrillHistory::RunSummary> merged;
+    merged.reserve(display.size() + imported.size());
+    auto local = display.begin();
+    for (const auto& entry : imported) {
+        while (local != display.end() && local->playedAt <= entry.run.playedAt)
+            merged.push_back(std::move(*local++));
+        merged.push_back(entry.run);
+    }
+    std::move(local, display.end(), std::back_inserter(merged));
+    for (std::size_t i = 0; i < merged.size(); ++i) merged[i].id = static_cast<std::int64_t>(i + 1);
+    display = std::move(merged);
 }
 
 // Port: match-lobby.js runsOf and the moment scoring rule in BZb782s6.js @ e2f5531.
@@ -1224,16 +1260,19 @@ void apply_lobby_history(std::vector<LobbyDrillEntry>& entries,
     for (auto& entry : entries) {
         entry.timeBased = entry.type == "moment";
         entry.lastRunId = 0;
+        entry.lastRunPosition = 0;
         entry.bestTime.reset();
         entry.bestScore.reset();
         entry.bestDisplay.clear();
         by_code.emplace(entry.code, &entry);
     }
-    for (const auto& run : runs) {
+    for (std::size_t i = 0; i < runs.size(); ++i) {
+        const auto& run = runs[i];
         const auto it = by_code.find(run.drill);
         if (it == by_code.end()) continue;
         auto& entry = *it->second;
         entry.lastRunId = std::max(entry.lastRunId, run.id);
+        entry.lastRunPosition = i + 1;
         const auto value = run.value(entry.timeBased);
         if (!value) continue;
         auto& best = entry.timeBased ? entry.bestTime : entry.bestScore;

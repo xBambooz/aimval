@@ -12,6 +12,7 @@ struct UiPreferences {
     std::string language{"en"};
     float sfx_volume{1.0f};
     std::string agent{"jett"};
+    std::string theme{"AimVal Red"};
     bool hide_startup_import{false};
     bool auto_restart_on_death{false};
     bool auto_restart_on_win{false};

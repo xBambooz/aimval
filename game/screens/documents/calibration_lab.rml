@@ -7,9 +7,8 @@
 </head>
 <body class="tb-page calibration-screen es-bg es-text es-head">
     <div class="tb es-chrome es-red-bottom">
-        <div class="tb-brand">
-            <img id="brand-logo" class="brand-logo"/>
-            <span id="brand-title" class="tb-word">AimVal</span>
+        <div id="title-brand" class="tb-brand" role="img" aria-label="AimVal">
+            <span class="tb-word">AimVal</span>
         </div>
         <div class="tb-tabs">
             <button id="nav-lobby" action="leave" class="tb-tab"><div class="tb-slant"></div><span id="nav-lobby-l">VALORANT Training</span></button>

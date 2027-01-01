@@ -127,6 +127,13 @@ struct Sandbox {
     }
 };
 
+auto find_fixture_skin(const av::audio::Bank& bank)
+{
+    return std::ranges::find_if(bank.local_skins(), [](const auto& skin) {
+        return skin.directory == "local-test-media";
+    });
+}
+
 bool references(const av::audio::Bank& bank, const std::string& path)
 {
     const auto all = bank.references();
@@ -144,13 +151,29 @@ float peak(const std::vector<float>& samples)
 
 } // namespace
 
+TEST_CASE("Bot movement falloff uses the exported Wwise boot profile")
+{
+    using av::audio::Cue;
+    const av::audio::Bank bank(source_root);
+
+    for (const Cue cue : {Cue::step, Cue::jump, Cue::land}) {
+        const auto mid = bank.spatial_mix(cue, {}, {0, 0, -16}, false);
+        CHECK(mid.gain == doctest::Approx(.20389273f));
+        CHECK(mid.low_pass_hz > 0.f);
+        const auto cutoff = bank.spatial_mix(cue, {}, {0, 3, -34}, false);
+        CHECK(cutoff.gain == 0.f);
+        CHECK(cutoff.pitch == 1.f);
+    }
+}
+
 TEST_CASE("A registry skin with every declared file adds its sounds to the bank")
 {
     const Sandbox sandbox;
     sandbox.files(3, 5);
     const av::audio::Bank bank(sandbox.root);
-    REQUIRE(bank.local_skins().size() == 1);
-    const auto& skin = bank.local_skins().front();
+    const auto fixture = find_fixture_skin(bank);
+    REQUIRE(fixture != bank.local_skins().end());
+    const auto& skin = *fixture;
     CHECK(skin.id == "local-test-");
     CHECK(skin.directory == "local-test-media");
     CHECK(skin.variants == 3);
@@ -167,7 +190,7 @@ TEST_CASE("A registry skin with a missing file is left out so shared installs st
     const Sandbox sandbox;
     sandbox.files(3, 4);
     const av::audio::Bank bank(sandbox.root);
-    CHECK(bank.local_skins().empty());
+    CHECK(find_fixture_skin(bank) == bank.local_skins().end());
     CHECK_FALSE(references(bank, "media/local-test-media/fire1.wav"));
     for (const auto& reference : bank.references()) {
         CHECK(reference.find("local-test-media") == std::string::npos);
@@ -180,8 +203,9 @@ TEST_CASE("Optional action metadata is parsed, resolved and referenced")
     sandbox.files(2, 5);
     sandbox.actions();
     const av::audio::Bank bank(sandbox.root);
-    REQUIRE(bank.local_skins().size() == 1);
-    const auto& skin = bank.local_skins().front();
+    const auto fixture = find_fixture_skin(bank);
+    REQUIRE(fixture != bank.local_skins().end());
+    const auto& skin = *fixture;
     REQUIRE(skin.equip.size() == 2);
     CHECK(skin.equip.front().path == "media/local-test-media/equip-a.wav");
     CHECK(skin.equip.front().gain == doctest::Approx(0.6f));
@@ -210,10 +234,26 @@ TEST_CASE("A registry skin with a missing action file is left out")
     sandbox.files(2, 5);
     sandbox.actions(false);
     const av::audio::Bank bank(sandbox.root);
-    CHECK(bank.local_skins().empty());
+    CHECK(find_fixture_skin(bank) == bank.local_skins().end());
     for (const auto& reference : bank.references()) {
         CHECK(reference.find("local-test-media") == std::string::npos);
     }
+}
+
+TEST_CASE("A built-in fire pack can use its family's imported inspect and reload")
+{
+    const Sandbox sandbox(R"({"skins":[]})");
+    const auto folder = sandbox.media_dir().parent_path() / "kuronami-vandal";
+    fs::create_directories(folder);
+    tone(folder / "inspect.wav");
+    tone(folder / "reload.wav");
+    std::ofstream(folder / "actions.json") << R"({"actions":{"inspect":1,"reload":1}})";
+    av::audio::Bank bank(sandbox.root);
+    av::audio::Mixer mixer;
+    REQUIRE(bank.play(mixer, av::audio::Cue::inspect, "vandal", "kuronami-vandal-standard"));
+    CHECK(bank.last_clip().path == "media/kuronami-vandal/inspect.wav");
+    REQUIRE(bank.play(mixer, av::audio::Cue::reload, "vandal", "kuronami-vandal-purple"));
+    CHECK(bank.last_clip().path == "media/kuronami-vandal/reload.wav");
 }
 
 TEST_CASE("Equip and reload cues dispatch to a registry skin's action metadata")
@@ -221,10 +261,17 @@ TEST_CASE("Equip and reload cues dispatch to a registry skin's action metadata")
     const Sandbox sandbox(action_registry);
     sandbox.files(2, 5);
     sandbox.actions();
+    tone(sandbox.media_dir() / "reload.wav");
+    tone(sandbox.media_dir() / "inspect.wav");
+    std::ofstream(sandbox.media_dir() / "actions.json") << R"({"actions":{"reload":1,"inspect":1}})";
     av::audio::Bank bank(sandbox.root);
-    REQUIRE(bank.local_skins().size() == 1);
+    REQUIRE(find_fixture_skin(bank) != bank.local_skins().end());
+    CHECK_FALSE(references(bank, "media/local-test-media/reload.wav"));
     av::audio::Mixer mixer;
     REQUIRE_FALSE(mixer.playback_device_open());
+    REQUIRE(bank.play(mixer, av::audio::Cue::inspect, "vandal", "local-test-one"));
+    CHECK(bank.last_clip().path == "media/local-test-media/inspect.wav");
+    CHECK(references(bank, bank.last_clip().path));
     // Every cue fires from a real, decodable clip, so the bank reports the routing decision.
     CHECK(bank.play(mixer, av::audio::Cue::equip, "vandal", "local-test-one"));
     CHECK(bank.play(mixer, av::audio::Cue::reload, "vandal", "local-test-one"));
@@ -329,4 +376,158 @@ TEST_CASE("The Prelude to Chaos sounds resolve and decode when the assets layer 
     // A skin id that does not belong to the family is not routed to the Prelude actions.
     CHECK(bank.play(mixer, av::audio::Cue::equip, "vandal", "primordium-vandal") ==
           bank.resolve("media/primordium-vandal/equip.wav").has_value());
+}
+
+TEST_CASE("An editor skin requires all five local kill clips")
+{
+    const Sandbox sandbox(R"({"skins":[{"family":"local-test","weapon":"vandal",
+                                        "media":"local-test-media"}]})");
+    sandbox.files(1, 5);
+    {
+        const av::audio::Bank bank(sandbox.root);
+        const auto fixture = find_fixture_skin(bank);
+        REQUIRE(fixture != bank.local_skins().end());
+        CHECK(fixture->kill_extension == ".mp3");
+        CHECK(fixture->kill_gain == doctest::Approx(.65f));
+        CHECK(references(bank, "media/local-test-media/kill5.mp3"));
+    }
+    tone(sandbox.media_dir() / "kill2.mp3");
+    tone(sandbox.media_dir() / "kill2-headshot.mp3");
+    tone(sandbox.media_dir() / "kill3.mp3");
+    {
+        av::audio::Bank bank(sandbox.root);
+        av::audio::Mixer mixer;
+        const auto kill = [&](unsigned stage) {
+            CHECK(bank.play(mixer, av::audio::Cue::kill, "vandal", "local-test-one", stage));
+            return bank.last_clip().path;
+        };
+        CHECK(kill(2) == "media/local-test-media/kill2.mp3");
+        CHECK(kill(2 + av::audio::Bank::headshot_kill) == "media/local-test-media/kill2-headshot.mp3");
+        CHECK(kill(3 + av::audio::Bank::headshot_kill) == "media/local-test-media/kill3.mp3");
+    }
+    const auto legacy = sandbox.media_dir().parent_path() / "local-test";
+    touch(legacy / "actions.json");
+    tone(legacy / "equip.wav");
+    {
+        av::audio::Bank bank(sandbox.root);
+        av::audio::Mixer mixer;
+        CHECK(bank.play(mixer, av::audio::Cue::equip, "vandal", "local-test-one"));
+        CHECK(bank.last_clip().path == "media/local-test/equip.wav");
+    }
+    fs::remove(sandbox.media_dir() / "kill5.mp3");
+    std::ofstream(sandbox.media_dir() / "actions.json") << R"({"actions":{"fire1":1}})";
+    const av::audio::Bank bank(sandbox.root);
+    const auto fixture = find_fixture_skin(bank);
+    REQUIRE(fixture != bank.local_skins().end());
+    CHECK(fixture->kill_extension.empty());
+    CHECK(references(bank, "media/local-test-media/fire1.wav"));
+    CHECK_FALSE(references(bank, "media/local-test-media/kill1.mp3"));
+}
+
+TEST_CASE("Optional sixth kill audio plays through the mixer and falls back for older skins")
+{
+    using av::audio::Bank;
+    using av::audio::Cue;
+    const Sandbox sandbox;
+    sandbox.files(3, 5);
+    const auto media = sandbox.media_dir();
+    tone(media / "kill1.mp3");
+    tone(media / "kill5.mp3");
+
+    const auto check_clip = [](Bank& bank, av::audio::Mixer& mixer, unsigned tier,
+                               std::string_view expected) {
+        mixer.stop();
+        REQUIRE(bank.play(mixer, Cue::kill, "vandal", "local-test-one", tier));
+        CHECK(bank.last_clip().path == expected);
+        std::vector<float> samples(960);
+        REQUIRE(mixer.render(samples));
+        CHECK(peak(samples) > 0.f);
+    };
+    {
+        Bank bank(sandbox.root);
+        av::audio::Mixer mixer;
+        CHECK_FALSE(references(bank, "media/local-test-media/kill6.mp3"));
+        check_clip(bank, mixer, 6, "media/local-test-media/kill5.mp3");
+    }
+
+    tone(media / "kill6.mp3");
+    {
+        Bank bank(sandbox.root);
+        av::audio::Mixer mixer;
+        check_clip(bank, mixer, 6 + Bank::headshot_kill, "media/local-test-media/kill6.mp3");
+    }
+
+    tone(media / "kill6-headshot.mp3");
+    Bank bank(sandbox.root);
+    av::audio::Mixer mixer;
+    CHECK(references(bank, "media/local-test-media/kill6.mp3"));
+    CHECK(references(bank, "media/local-test-media/kill6-headshot.mp3"));
+    bank.preload(mixer, "vandal", "local-test-one");
+    check_clip(bank, mixer, 5, "media/local-test-media/kill5.mp3");
+    check_clip(bank, mixer, 6, "media/local-test-media/kill6.mp3");
+    check_clip(bank, mixer, 7, "media/local-test-media/kill6.mp3");
+    check_clip(bank, mixer, 7 + Bank::headshot_kill, "media/local-test-media/kill6-headshot.mp3");
+    check_clip(bank, mixer, 1, "media/local-test-media/kill1.mp3");
+}
+
+TEST_CASE("Editor skins count consecutive fire takes up to five and cycle them")
+{
+    const Sandbox sandbox(R"({"skins":[{"family":"local-test","weapon":"vandal",
+                                        "media":"local-test-media"}]})");
+    fs::create_directories(sandbox.media_dir());
+    for (unsigned i = 1; i <= 6; ++i) {
+        tone(sandbox.media_dir() / ("fire" + std::to_string(i) + ".wav"));
+    }
+    std::ofstream(sandbox.media_dir() / "actions.json") << R"({"actions":{"fire1":1}})";
+    av::audio::Bank bank(sandbox.root);
+    const auto fixture = find_fixture_skin(bank);
+    REQUIRE(fixture != bank.local_skins().end());
+    CHECK(fixture->fire == "fire");
+    CHECK(fixture->variants == 5);
+    CHECK(references(bank, "media/local-test-media/fire5.wav"));
+    CHECK_FALSE(references(bank, "media/local-test-media/fire6.wav"));
+    av::audio::Mixer mixer;
+    std::vector<std::string> played;
+    for (unsigned i = 0; i < 6; ++i) {
+        REQUIRE(bank.play(mixer, av::audio::Cue::fire, "vandal", "local-test-one"));
+        played.push_back(bank.last_clip().path);
+    }
+    CHECK(played[0] == "media/local-test-media/fire1.wav");
+    CHECK(played[1] == "media/local-test-media/fire2.wav");
+    CHECK(played[4] == "media/local-test-media/fire5.wav");
+    CHECK(played[5] == "media/local-test-media/fire1.wav");
+}
+
+TEST_CASE("Imported local skin wins over hardcoded table entry with the same id")
+{
+    const Sandbox sandbox(R"({"skins":[{"family":"mystbloom-phantom","weapon":"phantom",
+                                        "media":"mystbloom-phantom-local"}]})");
+    const auto media = sandbox.root / "data" / "overrides" / "media" / "mystbloom-phantom-local";
+    fs::create_directories(media);
+    tone(media / "fire1.wav");
+    tone(media / "fire2.wav");
+    std::ofstream(media / "actions.json") << R"({"actions":{"fire1":1}})";
+    av::audio::Bank bank(sandbox.root);
+    av::audio::Mixer mixer;
+    REQUIRE(bank.play(mixer, av::audio::Cue::fire, "phantom", "mystbloom-phantom-standard"));
+    CHECK(bank.last_clip().path == "media/mystbloom-phantom-local/fire1.wav");
+    REQUIRE(bank.play(mixer, av::audio::Cue::fire, "phantom", "mystbloom-phantom-standard"));
+    CHECK(bank.last_clip().path == "media/mystbloom-phantom-local/fire2.wav");
+}
+
+TEST_CASE("An imported skin's own fire level sets how loud it plays")
+{
+    const auto gain = [](const char* actions) {
+        const Sandbox sandbox(R"({"skins":[{"family":"local-test","weapon":"vandal",
+                                            "media":"local-test-media"}]})");
+        fs::create_directories(sandbox.media_dir());
+        tone(sandbox.media_dir() / "fire1.wav");
+        std::ofstream(sandbox.media_dir() / "actions.json") << actions;
+        av::audio::Bank bank(sandbox.root);
+        av::audio::Mixer mixer;
+        REQUIRE(bank.play(mixer, av::audio::Cue::fire, "vandal", "local-test-one"));
+        return bank.last_clip().gain;
+    };
+    const float plain = gain(R"({"actions":{"fire1":1}})");
+    CHECK(gain(R"({"actions":{"fire1":1},"fireDb":-6})") / plain == doctest::Approx(std::pow(10.f, -6.f / 20)).epsilon(.001));
 }

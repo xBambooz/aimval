@@ -1,5 +1,7 @@
 #pragma once
 
+#include "av/core/skin_family.hpp"
+
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -63,10 +65,13 @@ struct TracerSettings {
 
     [[nodiscard]] const TracerLook& player_look(std::string_view skin) const
     {
+        const auto family = av::skin::standard_stem(skin);
+        const TracerLook* family_look = nullptr;
         for (std::size_t i = 0; i < skins.size(); ++i) {
-            if (skin == tracer_skins[i].id && skins[i].enabled) return skins[i];
+            if (skin == tracer_skins[i].id) return skins[i].enabled ? skins[i] : player;
+            if (family == tracer_skins[i].id && skins[i].enabled) family_look = &skins[i];
         }
-        return player;
+        return family_look ? *family_look : player;
     }
 
     TracerLook& look(int index)

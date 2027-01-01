@@ -1,9 +1,14 @@
 #pragma once
 
 #include "client.hpp"
+#include "map_load_identity.hpp"
 #include "drill_session.hpp"
+#include "av/core/tour_de_force_presentation.hpp"
 #include "duel_announcer.hpp"
+#include "hush_hud.hpp"
+#include "snapshot_sight_smokes.hpp"
 #include "killfeed.hpp"
+#include "match_title.hpp"
 #include "duel_scoreboard.hpp"
 #include "scoreboard.hpp"
 #include "av/input/raw_input.hpp"
@@ -17,6 +22,7 @@
 #include <bitset>
 #include <future>
 #include <map>
+#include <memory>
 #include <set>
 #include <utility>
 
@@ -31,6 +37,8 @@ struct RoomConnection {
     bool bot{};
     std::wstring lobby;
     std::string bot_rank;
+    bool this_pc{};
+    std::string server_agent;
 };
 
 // Hosting from this PC is only in the AimVal download, so every attempt fails with that message.
@@ -40,12 +48,12 @@ public:
     enum class State { idle, hosting, joining, connecting, connected, failed, closed };
 
     void start_host(const std::filesystem::path&, RoomRequest, std::string, int, std::wstring_view,
-                    bool = false, bool = false)
+                    bool = false, bool = false, bool = false, bool = false, std::size_t = 0)
     {
         state_ = State::failed;
     }
     void start_join(const std::filesystem::path&, std::string, std::string, int, std::wstring_view,
-                    bool = false, bool = false)
+                    bool = false, bool = false, bool = false)
     {
         role_ = Role::guest;
         state_ = State::failed;
@@ -60,6 +68,7 @@ public:
     [[nodiscard]] const std::string& error() const { return error_; }
     [[nodiscard]] const std::string& opponent_name() const { return empty_; }
     [[nodiscard]] int opponent_color() const { return 1; }
+    [[nodiscard]] bool arena() const { return false; }
     [[nodiscard]] bool ready_to_connect() const { return false; }
     [[nodiscard]] RoomConnection take_connection() { throw std::runtime_error(error_); }
 
@@ -95,7 +104,10 @@ public:
 
     bool step(const av::InputSample&, const PlayerSettings&, const Settings&, double elapsed,
               const std::optional<av::net::ShotView>& displayed, bool active,
-              DrillAudio* audio = nullptr);
+              DrillAudio* audio = nullptr,
+              const DisplayedDuelTarget* displayed_target = nullptr);
+    void set_roster_jump(bool jump) { roster_jump_ = jump; }
+    void set_observed_handedness(bool left_handed) { observed_left_handed_ = left_handed; }
     // Dev aid (--auto-walk): a held move direction that replaces the bound keys.
     void set_auto_move(int forward, int strafe) { auto_move_ = {forward, strafe}; }
     // Capture aid: held buttons applied while --auto-walk moves.
@@ -120,8 +132,14 @@ public:
         return (static_cast<double>(tick_) - 1 + std::clamp(alpha, 0.0, 1.0)) * av::sim::tick_seconds;
     }
     [[nodiscard]] std::string status() const;
+    [[nodiscard]] MatchTitle match_title() const;
     [[nodiscard]] const av::net::Client& client() const { return client_; }
+    void set_turn_locomotion(const av::agents::Locomotion* locomotion) { client_.set_turn_locomotion(locomotion); }
     void select_agent(av::sim::AgentId);
+    void select_practice_agent(std::string_view id);
+    void select_match_agent(std::string_view id);
+    [[nodiscard]] std::uint8_t match_agent_picker_mask() const;
+    [[nodiscard]] std::string_view match_agent_choice() const;
     [[nodiscard]] std::uint8_t allowed_agents() const { return client_.kits().mask; }
     [[nodiscard]] bool abilities_enabled() const { return allowed_agents() != 0; }
     [[nodiscard]] bool force_default_model() const { return client_.kits().forceDefault; }
@@ -131,6 +149,13 @@ public:
         return client_.kits().seats[client_.seat() ^ static_cast<unsigned>(opponent)];
     }
     [[nodiscard]] av::sim::AgentId agent(bool opponent = false) const { return ability_view(opponent).agent; }
+    [[nodiscard]] std::string_view duel_body_look(bool opponent = false) const;
+    // A submitted frame may retain the view returned by duel_body_look. Pin the
+    // fallback look's immutable storage until that frame has been rendered.
+    [[nodiscard]] std::shared_ptr<const std::string> duel_look_storage(bool opponent = false) const
+    {
+        return opponent ? duel_enemy_agent_ : duel_own_agent_;
+    }
     void arena_choice(av::net::ArenaChoice choice, std::uint64_t target = 0);
     [[nodiscard]] const av::net::SmokeTable& smoke_table() const { return smoke_table_; }
     [[nodiscard]] const av::sim::MovementRules& rules() const { return rules_; }
@@ -148,16 +173,36 @@ public:
     [[nodiscard]] std::string_view start_weapon() const { return loadout_.start_weapon(); }
     [[nodiscard]] std::string_view slot_weapon(int slot) const;
     [[nodiscard]] std::string_view remote_start_weapon() const { return remote_primary_weapon_; }
-    [[nodiscard]] std::string_view remote_slot_weapon(int slot) const;
+    [[nodiscard]] std::string_view remote_slot_weapon(int slot, std::string_view sampled_loadout = {}) const;
     [[nodiscard]] double weapon_reload_seconds(std::string_view id) const;
     [[nodiscard]] double weapon_equip_seconds(int slot, std::string_view id) const;
     void set_opponent_name(std::string name) { opponent_name_ = std::move(name); }
     void set_own_name(std::string name) { own_name_ = std::move(name); }
+    void set_duel_agents(std::string_view own, std::string_view enemy)
+    {
+        if (!own.empty() && own != *duel_own_agent_)
+            duel_own_agent_ = std::make_shared<const std::string>(own);
+        if (!enemy.empty() && enemy != *duel_enemy_agent_)
+            duel_enemy_agent_ = std::make_shared<const std::string>(enemy);
+    }
+    void set_duel_colors(int own, int enemy, std::optional<int> color_override)
+    {
+        duel_own_color_ = own;
+        duel_enemy_color_ = enemy;
+        portrait_color_override_ = color_override;
+    }
+    [[nodiscard]] av::net::DuelLook scoreboard_look(std::uint64_t session) const;
     [[nodiscard]] std::string own_label() const { return own_name_.empty() ? "Player" : own_name_; }
     [[nodiscard]] auto duel_scoreboard() const { return duel_scoreboard_stats(scoreboard_results_); }
+    [[nodiscard]] const auto& room_nonce() const { return connection_.token.nonce; }
+    [[nodiscard]] bool match_chat_available() const
+    {
+        return socket_ && client_.status() == av::net::Client::Status::connected;
+    }
     [[nodiscard]] bool pvp_mode() const { return connection_.mode == "pvp"; }
+    [[nodiscard]] int scoreboard_assists(std::uint64_t session) const;
     [[nodiscard]] const std::array<ScoreboardStats, 2>& pvp_scoreboard() const { return pvp_stats_; }
-    [[nodiscard]] ScoreboardHud scoreboard_hud(int own_color, int enemy_color) const;
+    [[nodiscard]] ScoreboardHud scoreboard_hud(const PlayerRankPoll& ranks = {}) const;
     struct ReplicatedAbilityState {
         av::sim::AbilityState state{};
         av::sim::AbilityView view{};
@@ -173,7 +218,7 @@ public:
     [[nodiscard]] std::string viewmodel_weapon(int slot) const;
     void set_skins(av::net::SlotSkins skins)
     {
-        skins[av::net::playerModelSlot] = model_;
+        skins[av::net::playerModelSlot] = model_.empty() ? look_ : model_;
         tracer_skins_ = skins;
         client_.set_skins(std::move(skins));
     }
@@ -185,9 +230,32 @@ public:
         model_ = std::move(model);
         set_skins(tracer_skins_);
     }
+    // Announce the cosmetic look even when the Duel has no ability kit.
+    void set_duel_look(std::string_view agent, int color)
+    {
+        if (selected_agent() == av::sim::AgentId::none && !agent_look_.empty()) agent = agent_look_;
+        auto look = av::net::duel_look(agent, color);
+        if (look == look_) return;
+        look_ = std::move(look);
+        set_skins(tracer_skins_);
+    }
+    [[nodiscard]] av::net::DuelLook opponent_look(int own_color) const
+    {
+        const int other = (own_color + 1) % 8;
+        auto look = av::net::parse_duel_look(client_.remote_skins()[av::net::playerModelSlot])
+            .value_or(av::net::DuelLook{"vulcan", other});
+        if (look.color == own_color) look.color = other;
+        return look;
+    }
     void set_inspect_clips(std::array<bool, 3> clips) { inspect_clips_ = clips; }
+    [[nodiscard]] std::optional<av::net::ObservedView> observed_presentation(double alpha) const;
+    [[nodiscard]] std::string observed_slot_weapon(int slot, double alpha) const;
     [[nodiscard]] int active_slot() const { return loadout_.active(); }
     [[nodiscard]] int magazine() const { return gun_.magazine; }
+    [[nodiscard]] double look_zoom(const PlayerSettings& player) const
+    {
+        return av::sim::look_sensitivity(gun_, loadout_.weapon(), desired_zoom_, player.ads, player.scope);
+    }
     [[nodiscard]] int reserve() const { return loadout_.weapon().reserveAmmo; }
     [[nodiscard]] bool preview() const { return false; }
     [[nodiscard]] bool minimap_enemy_visible() const { return enemy_visible_on_minimap_; }
@@ -206,6 +274,7 @@ public:
     [[nodiscard]] const av::sim::MapDoors& map_doors() const noexcept { return map_doors_; }
     [[nodiscard]] const av::sim::ProjectileWorld* camera_world() const
     {
+        if (door_projectiles_) return &*door_projectiles_;
         return connection_.terrain ? &connection_.terrain->projectiles : nullptr;
     }
     [[nodiscard]] std::array<float, 3> local_feet() const
@@ -214,12 +283,15 @@ public:
         return {static_cast<float>(feet.x), static_cast<float>(feet.y), static_cast<float>(feet.z)};
     }
     [[nodiscard]] bool is_death_paused() const { return paused_death_tick_.has_value(); }
-    void stage_map(std::uint32_t loadId, std::string map,
-                   std::shared_ptr<av::net::MovementMap> terrain);
-    void fail_map_load(std::uint32_t load_id);
+    bool stage_map(const MapLoadIdentity& load, std::shared_ptr<av::net::MovementMap> terrain);
+    void fail_map_load(const MapLoadIdentity& load);
+    bool adopt_authoritative_map(std::string_view map, std::uint32_t map_generation,
+                                 std::shared_ptr<av::net::MovementMap> terrain);
     [[nodiscard]] bool host() const
     {
         const auto& duel = client_.latest().duel;
+        if (connection_.mode == "practice" && duel && !client_.latest().players[0].id)
+            return true;
         return !client_.in_arena() && duel && duel->slot == 0;
     }
     [[nodiscard]] bool paused() const
@@ -227,22 +299,25 @@ public:
         const auto& duel = client_.latest().duel;
         return duel && duel->paused;
     }
+    [[nodiscard]] bool can_change_map() const
+    {
+        return host() || (client_.public_arena() && !client_.watching());
+    }
     void request_map(std::string_view map)
     {
         client_.request_map(map);
-        queued_map_.assign(map);
+        if (host()) queued_map_.assign(map);
     }
     void pause() { client_.duel_control(av::net::DuelControl::pause); }
     void resume() { client_.duel_control(av::net::DuelControl::resume); }
     void end_session() { client_.duel_control(av::net::DuelControl::endSession); }
     void skip_scene() { client_.duel_control(av::net::DuelControl::skip); }
     void flag_scene(av::net::DuelFlagReason reason);
-    // A Duel is loaded and the local player is alive.
+    // A Duel is loaded and accepts loadout changes.
     [[nodiscard]] bool can_buy() const
     {
         const auto& duel = client_.latest().duel;
-        const auto& held = client_.predicted().weapon;
-        return !client_.watching() && duel && av::net::duel_buy_phase(duel->phase) && !(held.slot && !held.health);
+        return !client_.watching() && duel && av::net::duel_buy_phase(duel->phase);
     }
     void buy_weapon(std::string_view weapon) { client_.buy_weapon(weapon); }
     void buy_armor(std::string_view kind)
@@ -254,9 +329,10 @@ public:
 
 private:
     std::string bought_armor_;
+    [[nodiscard]] const av::sim::WeaponDefinition* observed_weapon(const av::net::ObservedSample&) const;
     void reconcile_weapon(const av::net::Snapshot&, const av::net::PlayerState&);
     av::net::PlayerState predict(av::net::PlayerState, const av::sim::PlayerInput&);
-    void combat_feedback(DrillAudio*);
+    void combat_feedback(DrillAudio*, bool streak_announcements);
     void reset_map_doors();
     void sync_map_doors();
     void round_audio(DrillAudio&, const av::net::Snapshot&);
@@ -264,18 +340,27 @@ private:
     void record_result(const av::net::DuelResult&, std::size_t seat);
     RoomConnection connection_;
     av::sim::MapDoors map_doors_;
+    std::optional<std::pair<std::uint32_t, std::uint32_t>> door_audio_round_;
     std::optional<av::sim::CollisionWorld> door_collision_;
+    std::uint32_t wall_generation_ = 0;
+    std::uint64_t standing_walls_ = 0;
+    std::vector<av::sim::ProjectileTriangle> wall_solids_;
+    std::optional<av::sim::ProjectileWorld> door_projectiles_;
     std::filesystem::path root_;
     struct StagedMap {
-        std::uint32_t load_id;
-        std::string name;
+        MapLoadIdentity identity;
         std::shared_ptr<av::net::MovementMap> terrain;
     };
     std::optional<StagedMap> staged_map_;
     av::sim::MovementRules rules_;
+    av::sim::AbilityRules neon_prediction_rules_;
+    av::sim::AbilityState neon_prediction_;
+    std::uint8_t neon_prediction_buttons_ = 0;
     av::sim::WeaponRules weapons_;
     av::net::PlayerLoadoutRules loadout_rules_;
     av::net::SmokeTable smoke_table_;
+    SnapshotSightSmokes minimap_smokes_;
+    std::vector<av::net::RoomEvent> incoming_events_;
     std::map<std::string, double, std::less<>> loadout_armor_;
     av::net::CombatLoadout loadout_;
     std::string remote_primary_weapon_{"vandal"};
@@ -298,6 +383,13 @@ private:
     std::uint32_t predicted_shot_id_{};
     std::array<std::uint32_t, av::net::effectLifetime * 2> predicted_ids_{};
     std::array<std::uint32_t, av::net::effectLifetime * 2> enemy_audio_ids_{};
+    struct MeleeAudioState {
+        std::uint64_t actor{};
+        std::uint16_t age{};
+        std::uint8_t burst{};
+    };
+    std::array<MeleeAudioState, av::net::roomCapacity> melee_audio_states_{};
+    av::net::ShotEvent bucky_lead_{};
     av::sim::WeaponState gun_;
     av::sim::WeaponState previous_gun_;
     av::sim::PlayerState previous_movement_;
@@ -314,13 +406,16 @@ private:
     DrillShotEffects shot_effects_;
     ShotErrorGraph shot_errors_;
     av::net::SlotSkins tracer_skins_;
-    std::string model_;
+    bool observed_left_handed_{};
+    std::string model_, look_;
+    std::string_view agent_look_; // An entry of duel_agents used when the session has no active kit.
     std::array<bool, 3> inspect_clips_{};
     CombatParticipantReport combat_participant_;
     std::optional<av::net::KillEvent> death_kill_;
     std::array<std::optional<av::net::Tick>, 2> dead_since_;
     std::optional<av::net::Tick> reveal_tick_;
     bool scene_fade_hold_{};
+    mutable DuelBlind duel_blind_;
     av::net::Tick combat_life_ended_{};
     std::uint64_t combat_opponent_{};
     std::uint32_t combat_generation_{};
@@ -330,7 +425,7 @@ private:
     std::string flag_notice_;
     av::net::Tick flag_notice_until_ = 0;
     std::string opponent_name_, own_name_;
-    std::vector<DrillKillEvent> kills_;
+    std::vector<DrillKillEvent> kills_; // The shared banner consumes an append-only history.
     // Duel killfeed: rows plus the wall holes and last hit per shot that decide the wallbang icon.
     struct ShotHoles {
         std::uint32_t shot{};
@@ -339,18 +434,27 @@ private:
     struct LastHit {
         std::uint32_t shot{};
         killfeed::Point origin{}, point{};
+        std::uint64_t player{};
     };
-    void note_kill(const av::net::KillEvent&, std::size_t seat);
+    unsigned note_kill(const av::net::KillEvent&, std::size_t seat);
+    std::uint32_t gun_kill_count(std::uint64_t owner) const;
     std::vector<KillFeedEntry> killfeed_;
+    // Kills in a row by session id: the arena swaps seats and opponents between scenes.
+    std::map<std::uint64_t, unsigned> round_kill_counts_;
+    bool bot_practice_{};
     std::array<ShotHoles, 8> shot_holes_;
     std::array<std::optional<LastHit>, 2> last_hit_;
     double confirmed_hit_until_{};
     double last_slot_change_seconds_{0.0};
     std::optional<double> inspect_start_;
+    std::optional<double> material_inspect_start_;
+    std::optional<double> material_round_start_;
     std::array<std::string, 3> slot_keys_{"1", "2", "3"};
     unsigned kill_streak_{};
     std::uint32_t hit_audio_shot_{};
     bool hit_audio_head_{};
+    std::uint32_t victim_audio_shot_{};
+    bool victim_audio_head_{};
     std::uint32_t audio_generation_{};
     // Scene smoke form tick per scene slot, so each smoke sounds once; reset per round.
     std::array<std::uint32_t, av::net::maxSceneSmokes> scene_smoke_form_{};
@@ -358,6 +462,8 @@ private:
     std::optional<av::net::Tick> countdown_second_;
     bool fight_cue_played_{}, result_cue_played_{};
     DuelAnnouncer announcer_;
+    std::map<std::uint64_t, std::uint32_t> dm_lives_;
+    std::uint32_t dm_map_ = 0, dm_life_ = 0;
     std::uint64_t shots_{};
     std::optional<av::net::UdpSocket> socket_;
     av::net::Client client_;
@@ -371,14 +477,28 @@ private:
     av::sim::TickAccumulator ticks_;
     av::net::Tick tick_{};
     av::ViewAngles view_;
-    std::bitset<257> held_;
+    std::bitset<259> held_;
+    bool roster_jump_{};
+    bool ultimate_pressed_{};
     std::optional<std::uint32_t> round_;
     av::net::SightTracker sight_tracker_;
+    struct DeathmatchSight {
+        std::uint32_t life{};
+        av::net::SightTracker tracker;
+        av::net::SightBlockers blockers{UINT32_MAX, UINT32_MAX, UINT32_MAX};
+        bool visible{};
+        std::optional<av::net::Tick> death;
+    };
+    std::unordered_map<std::uint64_t, DeathmatchSight> dm_sight_;
+    std::optional<av::net::Tick> dm_sight_tick_;
+    av::net::SightBlockers minimap_blockers_{};
+    std::uint32_t remote_audio_blocker_ = UINT32_MAX;
     bool enemy_visible_on_minimap_{false};
     bool enemy_death_minimap_latched_{false};
     bool enemy_death_minimap_visible_{false};
     av::sim::Vec3 round_spawn_{};
     av::net::Tick round_start_tick_{0};
+    std::pair<std::uint32_t, av::net::Tick> deathmatch_rotation_{};
     std::future<std::vector<std::uint32_t>> history_write_;
     std::chrono::steady_clock::time_point next_history_write_{};
     std::map<std::uint32_t, av::sim::DuelSceneRecord> scene_results_;
@@ -404,22 +524,47 @@ private:
     double melee_inspect_start_{-1};
     bool melee_inspect_queued_ = false;
     bool jump_{}, click_{}, reload_{}, alternate_{}, walk_held_{}, crouch_held_{};
-    // Ordered look for one step(): motion with the zoom it arrived under, and fire presses.
+    struct ClickControls {
+        std::array<std::int8_t, 2> move_axes;
+        std::uint32_t stance;
+        int zoom;
+    };
+    // Ordered motion and the controls at the first fire press.
     struct LookStep {
         std::int64_t dx;
         std::int64_t dy;
         int zoom;
-        bool click;
+        std::optional<ClickControls> click;
     };
     std::vector<LookStep> look_steps_;
     // Yaw and pitch in degrees at the fire press that set click_.
-    std::optional<std::pair<double, double>> click_view_;
-    bool crouch_last_pressed_{}, crouch_toggled_{};
+    struct ClickView {
+        double yaw, pitch;
+        std::optional<av::net::ShotView> displayed;
+        ClickControls controls;
+        std::optional<DisplayedDuelTarget> target;
+    };
+    std::optional<ClickView> click_view_;
+    bool crouch_toggled_{};
+    std::optional<av::sim::PlayerState> previous_before_borrow_;
     bool kayo_arms_{true};
+    std::shared_ptr<const std::string> duel_own_agent_{std::make_shared<const std::string>("vulcan")};
+    std::shared_ptr<const std::string> duel_enemy_agent_{std::make_shared<const std::string>("vulcan")};
+    int duel_own_color_{-1};
+    int duel_enemy_color_{-1};
+    std::optional<int> portrait_color_override_;
+    [[nodiscard]] av::net::DuelLook portrait_look(bool opponent = false) const;
+    av::net::Tick next_server_agent_request_{};
+    std::optional<av::sim::AgentId> pending_agent_selection_;
+    av::net::Tick agent_selection_expires_{};
+    std::uint64_t agent_selection_revision_{};
     float capture_fire_seconds_{-1.f};
     float capture_reload_seconds_{-1.f};
     float capture_ads_{0.f};
+    mutable av::TourDeForcePresentation tour_de_force_;
+    mutable aimval::HandTracker hand_tracker_; // Start time of the hand clip on screen.
     std::array<ReplicatedAbilityState, av::net::roomCapacity> replicated_abilities_{};
+    std::optional<std::uint64_t> replicated_kits_revision_;
 };
 
 }

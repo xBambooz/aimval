@@ -3,6 +3,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <mutex>
 #include <stdexcept>
 
 namespace av::sim {
@@ -149,12 +150,15 @@ void read_classic_burst(WeaponDefinition::Model& model)
     burst.spread.state = {1, 1, 1, 0.9, 1, 1, 1};
     burst.spread.adsMult = {1, 1, 1, 1, 1, 1, 1};
     burst.spread.adsAdd = {0, 0, 0, 0, 0, 0, 0};
+    burst.spreadPower[6] = 0.75;
+    burst.gunRecovery = 0.1;
     burst.recovery = burst_curve({{0, 0, linear, 0, 0}, {0.05, 0.1, linear, 0, 0}});
     model.burst = std::move(burst);
     MovementErrorModel move = model.move;
-    move.move[0] = burst_curve({{0, 0, linear, 0, 0}, {0.03, 0.1, linear, 0, 0}});
+    move.move[0] = burst_curve({{0, 0, constant, 0, 0}, {0.275, 0.6, constant, 0, 0},
+                                {0.62, 1.5, constant, 0, 0}});
     move.move[1] = burst_curve({{0.601, 1.5, constant, 3.6288788, 0}});
-    move.move[2] = burst_curve({{0, 0.2, linear, 0, 0}});
+    move.move[2] = burst_curve({{0, 2.25, linear, 0, 0}});
     move.move[3] = burst_curve({{0, 0, cubic, 0, 0}});
     for (auto& curve : move.tag) {
         curve.clear();
@@ -168,12 +172,15 @@ WeaponDefinition read_weapon(const json& source, const json& shared, const json&
 {
     WeaponDefinition weapon;
     weapon.id = source.at("id");
-    weapon.runSpeed = source.at("baseRunSpeedMetersPerSecond");
+    // Keep equipped movement and spread caps on the same rules as network prediction.
+    weapon.runSpeed = movement.at("weaponRunSpeeds").at(weapon.id);
     weapon.canFire = source.at("canFire");
     const auto& penetration = source.at("penetration");
     weapon.penetration = {penetration.at("stopping"), penetration.at("power")};
     // port: app/site/aim-viewmodel/<weapon>.equip.json readySeconds @f74986c
-    if (const auto& equip = source.at("viewmodelEquip"); !equip.is_null()) {
+    if (source.contains("equipReadySeconds")) {
+        weapon.equipReadySeconds = source.at("equipReadySeconds");
+    } else if (const auto& equip = source.at("viewmodelEquip"); !equip.is_null()) {
         weapon.equipReadySeconds = equip.at("readySeconds");
     }
     if (!weapon.canFire) {
@@ -182,6 +189,22 @@ WeaponDefinition read_weapon(const json& source, const json& shared, const json&
     weapon.magazineSize = source.at("magazineSize");
     weapon.reserveAmmo = source.at("reserveAmmo");
     weapon.reloadSeconds = source.at("reloadSeconds");
+    weapon.reloadLoadSeconds = source.value("reloadLoadSeconds", weapon.reloadSeconds);
+    weapon.tacticalReloadSeconds = source.value("tacticalReloadSeconds", weapon.reloadSeconds);
+    weapon.tacticalLoadSeconds = source.value("tacticalLoadSeconds", weapon.reloadLoadSeconds);
+    weapon.shellIntroSeconds = source.value("shellIntroSeconds", 0.0);
+    weapon.shellCycleSeconds = source.value("shellCycleSeconds", 0.0);
+    if (weapon.shellIntroSeconds < 0 || weapon.shellCycleSeconds < 0 ||
+        weapon.reloadLoadSeconds < 0 || weapon.reloadLoadSeconds >
+            (weapon.shellCycleSeconds > 0 ? weapon.shellCycleSeconds : weapon.reloadSeconds) ||
+        weapon.tacticalLoadSeconds < 0 || weapon.tacticalLoadSeconds > weapon.tacticalReloadSeconds) {
+        throw std::runtime_error("Invalid reload timing for " + weapon.id);
+    }
+    weapon.automaticPrimary =
+        weapon.id == "vandal" || weapon.id == "phantom" || weapon.id == "warden" ||
+        weapon.id == "bulldog" || weapon.id == "spectre" || weapon.id == "stinger" ||
+        weapon.id == "ares" || weapon.id == "odin" || weapon.id == "frenzy" ||
+        weapon.id == "judge" || weapon.id == "bladestorm";
     weapon.fireRate = source.at("fireRatePerSecond");
     weapon.zoomFireRate = source.at("adsFireRatePerSecond");
     for (const auto& band : source.at("damageByDistance")) {
@@ -233,6 +256,8 @@ WeaponDefinition read_weapon(const json& source, const json& shared, const json&
         model->knifeBurst = alt.contains("projectiles");
         if (!model->knifeBurst) {
             model->altPellets = alt.at("pellets");
+            // VALORANT 13.09 PumpShotgun.FiringStateAirBurst_GEN_VARIABLE.FiringRate.
+            if (weapon.id == "bucky") model->altFireRate = 1.111;
             model->altRange = alt.at("maxRangeMeters");
             model->altWallOffset = shared.at("buckyWallOffset");
             model->altDamage = read_damage(alt.at("damageByZone"));
@@ -259,8 +284,23 @@ WeaponDefinition read_weapon(const json& source, const json& shared, const json&
 WeaponRules WeaponRules::load(const std::filesystem::path& weapons,
                              const std::filesystem::path& movement)
 {
-    const auto doc = read_json(weapons);
-    const auto move = read_json(movement);
+    auto weaponBytes = read_json_bytes(weapons);
+    auto movementBytes = read_json_bytes(movement);
+    // Duel setup and subsequent drills use the same immutable rules. Edits can preserve timestamps.
+    struct Cache {
+        std::string weapons, movement;
+        std::shared_ptr<const Data> data;
+    };
+    static std::mutex mutex;
+    static Cache cached;
+    {
+        std::lock_guard lock(mutex);
+        if (cached.data && cached.weapons == weaponBytes && cached.movement == movementBytes) {
+            return WeaponRules(cached.data);
+        }
+    }
+    const auto doc = json::parse(weaponBytes);
+    const auto move = json::parse(movementBytes);
     const auto& shared = doc.at("simulation");
     auto data = std::make_shared<Data>();
     data->budget = shared.at("penetrationBudget");
@@ -273,6 +313,10 @@ WeaponRules WeaponRules::load(const std::filesystem::path& weapons,
         if (!data->weapons.emplace(std::move(id), std::move(weapon)).second) {
             throw std::runtime_error("Duplicate weapon id");
         }
+    }
+    if (weaponBytes.size() + movementBytes.size() <= 1024 * 1024) {
+        std::lock_guard lock(mutex);
+        cached = {std::move(weaponBytes), std::move(movementBytes), data};
     }
     return WeaponRules(std::move(data));
 }

@@ -23,8 +23,8 @@ struct SmokeValue {
     std::vector<float> values;
     int components = 1;
     int sub = 0;
-    int timeScale = 1;
-    int timeBias = 0;
+    float timeScale = 1;
+    float timeBias = 0;
     int lock = 0;
     float constant = 0;
     bool hasConstant = false;
@@ -81,6 +81,7 @@ struct SmokeEmitter {
     std::string sort = "None";
     std::string interp = "Linear";
     int subX = 1, subY = 1;
+    float randomImageTime = 0;
     float pivotX = 0, pivotY = 0;
     int maxDraw = -1;
     int peak = 0;
@@ -160,7 +161,10 @@ struct SmokeParticle {
     float alpha = 1, baseAlpha = 1;
     float ratio = 0; // life fraction 0..1
     float inverseLife = 0;
-    float subU = 0;
+    int subFrame = 0;
+    int subNextFrame = 0;
+    float subBlend = 0;
+    float subElapsed = 0;
     float cameraOffset = 0;
     float rotation = 0, rotationRate = 0;
     std::array<float, 3> meshRotation{};

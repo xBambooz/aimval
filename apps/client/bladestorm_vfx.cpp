@@ -1,5 +1,6 @@
 #include "bladestorm_vfx.hpp"
 #include "bladestorm_swirl_data.hpp"
+#include "shader_once.hpp"
 
 // jett-ult-v1: Jett Blade Storm world knife trails and wind swirl.
 // port: original/app/site/aim-tracers/bladestorm.mjs (createBladeStormTracer)
@@ -123,8 +124,8 @@ ComPtr<ID3DBlob> compile_shader(const char* source, const char* entry, const cha
 {
     ComPtr<ID3DBlob> code;
     ComPtr<ID3DBlob> errors;
-    const HRESULT hr = D3DCompile(source, std::strlen(source), nullptr, nullptr, nullptr,
-                                  entry, target, D3DCOMPILE_OPTIMIZATION_LEVEL3, 0,
+    const HRESULT hr = av::client::compile_shader_once(source, std::strlen(source), nullptr,
+                                  entry, target, D3DCOMPILE_OPTIMIZATION_LEVEL3,
                                   &code, &errors);
     if (FAILED(hr)) {
         std::string msg = "BladeStormVfx shader compile failed";
@@ -155,7 +156,7 @@ XMFLOAT4X4 view_projection(const av::MapCamera& camera, unsigned width, unsigned
     }
     const auto tan_y = std::tan(camera.fov_16_9 * (std::numbers::pi_v<float> / 360.f)) * 9.f / 16.f;
     const auto projection = XMMatrixPerspectiveFovRH(std::atan(tan_y) * 2.f,
-                                                     float(width) / float(height), .1f, av::map_camera_far);
+                                                     float(width) / float(height), av::map_camera_near, av::map_camera_far);
     XMFLOAT4X4 matrix{};
     XMStoreFloat4x4(&matrix, view * projection);
     return matrix;

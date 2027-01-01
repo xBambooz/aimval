@@ -21,7 +21,37 @@
       "name": "release",
       "inherits": "dev",
       "cacheVariables": {
-        "CMAKE_BUILD_TYPE": "Release"
+        "CMAKE_BUILD_TYPE": "Release",
+        "AIMVAL_MSVC_OPT_PROFILE": "auto"
+      }
+    },
+    {
+      "name": "release-noipo",
+      "inherits": "release",
+      "cacheVariables": {
+        "AIMVAL_MSVC_OPT_PROFILE": "off"
+      }
+    },
+    {
+      "name": "release-ipo",
+      "inherits": "release",
+      "cacheVariables": {
+        "AIMVAL_MSVC_OPT_PROFILE": "ipo"
+      }
+    },
+    {
+      "name": "release-pgo-train",
+      "inherits": "release",
+      "cacheVariables": {
+        "AIMVAL_MSVC_OPT_PROFILE": "pgo-train"
+      }
+    },
+    {
+      "name": "release-pgo-use",
+      "inherits": "release",
+      "binaryDir": "${sourceDir}/build/release-pgo-train",
+      "cacheVariables": {
+        "AIMVAL_MSVC_OPT_PROFILE": "pgo-use"
       }
     },
     {
@@ -63,6 +93,10 @@
   "buildPresets": [
     { "name": "dev", "configurePreset": "dev", "jobs": 4 },
     { "name": "release", "configurePreset": "release", "jobs": 4 },
+    { "name": "release-noipo", "configurePreset": "release-noipo", "targets": ["aimval"], "jobs": 4 },
+    { "name": "release-ipo", "configurePreset": "release-ipo", "targets": ["aimval"], "jobs": 4 },
+    { "name": "release-pgo-train", "configurePreset": "release-pgo-train", "targets": ["aimval"], "jobs": 4 },
+    { "name": "release-pgo-use", "configurePreset": "release-pgo-use", "targets": ["aimval"], "jobs": 4 },
     { "name": "windows-replay", "configurePreset": "windows-replay", "targets": ["aimval_tests"], "jobs": 4 },
     { "name": "linux-replay", "configurePreset": "linux-replay", "targets": ["aimval_tests"], "jobs": 2 },
     { "name": "linux-sanitize", "configurePreset": "linux-sanitize", "targets": ["aimval_tests"], "jobs": 2 },

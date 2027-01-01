@@ -1,4 +1,5 @@
 #include "../client/weapon_wheel_layout.hpp"
+#include "../client/hud_render_cache.hpp"
 #include <doctest/doctest.h>
 
 using namespace aimval;
@@ -45,4 +46,81 @@ TEST_CASE("Weapon wheel fade follows the InFadeOut curve")
     CHECK(wheel_alpha(3.0) == doctest::Approx(1.f));
     CHECK(wheel_alpha(3.6135) < 1.f);
     CHECK(wheel_alpha(5.0) == doctest::Approx(wheel::idle_alpha));
+}
+
+TEST_CASE("HUD sprite runs preserve alpha order and upload reuse compares exact per-instance bytes")
+{
+    HudSpriteBatch<int> batch;
+    const auto a = hud_sprite_instance({10, 20, 30, 40}, 1920, 1080, {1, 1, 1, .5f});
+    const auto b = hud_sprite_instance({20, 30, 40, 50}, 1920, 1080, {.5f, 1, 1, .7f},
+                                       .2f, true, true);
+    batch.append(1, a);
+    batch.append(1, b);
+    batch.append(2, a);
+    batch.append(1, b); // not merged across a different texture
+    batch.append(0, a); // missing sprite
+    REQUIRE(batch.instances().size() == 4);
+    REQUIRE(batch.runs().size() == 3);
+    CHECK(batch.runs()[0].first == 0);
+    CHECK(batch.runs()[0].count == 2);
+    CHECK(batch.runs()[1].texture == 2);
+    CHECK(batch.runs()[2].first == 3);
+    CHECK_FALSE(batch.upload_matches());
+    batch.remember_upload();
+    CHECK(batch.upload_matches());
+
+    batch.begin();
+    batch.append(3, a);
+    batch.append(3, b);
+    batch.append(3, a);
+    batch.append(3, b);
+    CHECK(batch.upload_matches()); // texture selection is live, instance bytes unchanged
+    REQUIRE(batch.runs().size() == 1);
+    CHECK(batch.runs()[0].texture == 3);
+    batch.begin();
+    batch.append(3, a);
+    batch.append(3, b);
+    batch.append(3, a);
+    auto changed = b;
+    changed.tint[3] = .71f;
+    batch.append(3, changed);
+    CHECK_FALSE(batch.upload_matches());
+    batch.remember_upload();
+    batch.invalidate_upload(); // device allocation/map failure
+    CHECK_FALSE(batch.upload_matches());
+}
+
+TEST_CASE("HUD exact upload and text metrics invalidate immediately on value, size or font changes")
+{
+    HudExactUploadCache<HudSpriteInstance> upload;
+    auto value = hud_sprite_instance({10, 20, 30, 40}, 1920, 1080, {1, 1, 1, 1});
+    CHECK_FALSE(upload.matches(value));
+    upload.remember(value);
+    CHECK(upload.matches(value));
+    value.xform[1] = -0.f; // exact byte difference, not numerical equality
+    CHECK_FALSE(upload.matches(value));
+    upload.remember(value);
+    upload.invalidate();
+    CHECK_FALSE(upload.matches(value));
+
+    HudLabelCache<int> label;
+    HudWorkStats stats;
+    int font_a{}, font_b{};
+    const auto fmt = [](int n) { return std::to_string(n); };
+    const auto measure = [](const std::string& text) { return std::array{float(text.size() * 12), 18.f}; };
+    CHECK(label.get(100, &font_a, 18, fmt, measure, &stats).text == "100");
+    CHECK(label.get(100, &font_a, 18, fmt, measure, &stats).extent[0] == 36.f);
+    CHECK(stats.label_formats == 1);
+    CHECK(stats.label_measures == 1);
+    CHECK(stats.label_hits == 1);
+    CHECK(label.get(99, &font_a, 18, fmt, measure, &stats).text == "99");
+    CHECK(label.get(99, &font_b, 18, fmt, measure, &stats).text == "99");
+    CHECK(label.get(99, &font_b, 24, fmt, measure, &stats).text == "99");
+    CHECK(stats.label_formats == 2);
+    CHECK(stats.label_measures == 4);
+
+    HudLabelCache<std::string> key;
+    const auto format_key = [](std::string_view k) { return std::string(k); };
+    CHECK(key.get(std::string_view("C"), &font_a, 10, format_key, measure).text == "C");
+    CHECK(key.get(std::string_view("MOUSE4"), &font_a, 10, format_key, measure).text == "MOUSE4");
 }

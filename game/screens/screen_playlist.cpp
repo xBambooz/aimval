@@ -50,10 +50,10 @@ std::string row_step(std::size_t index, std::string_view action, std::string_vie
 {
     return std::format(
         "<div class='ml-step'>"
-        "<button action='{}' value='{}' pick='{}' class='ml-step-btn es-muted' {}>&lt;</button>"
+        "<button action='{}' value='{}' pick='{}' class='ml-step-btn es-muted' aria-label='Previous value' {}><span class='menu-chevron menu-chevron-left' aria-hidden='true'></span></button>"
         "<div class='ml-step-txt'><span class='ml-step-val {}'>{}</span>"
         "<span class='ml-step-cap es-muted'>{}</span></div>"
-        "<button action='{}' value='{}' pick='{}' class='ml-step-btn es-muted' {}>&gt;</button>"
+        "<button action='{}' value='{}' pick='{}' class='ml-step-btn es-muted' aria-label='Next value' {}><span class='menu-chevron' aria-hidden='true'></span></button>"
         "</div>",
         action, index, previous, previous.empty() ? "disabled" : "",
         style, text, label, action, index, next, next.empty() ? "disabled" : "");
@@ -87,9 +87,9 @@ void PlayerScreens::update_playlist_history(const av::sim::Playlist& playlist)
         for (std::size_t i = 0; i < run.items.size(); ++i) {
             const auto& item = run.items[i];
             const auto entry = lobby_by_code_.find(item.code);
-            const auto thumb = entry == lobby_by_code_.end() ? std::string{} : playlist_drill_thumb(entry->second);
+            const auto thumb = entry == lobby_by_code_.end() ? std::string{} : playlist_art(entry->second);
             const auto image = thumb.empty() ? std::string{} :
-                std::format("<img class='playlist-thumb' src='/{}'/>", thumb);
+                std::format("<img class='playlist-thumb' src='{}'/>", thumb);
             const auto& name = item.name.empty() ? item.code : item.name;
             std::string status;
             if (item.scores.empty()) status = item.skipped ? "Skipped" : "Not played";
@@ -184,24 +184,22 @@ void PlayerScreens::update_playlists()
         const auto best = best_total(p.id);
         const bool on = p.id == playlist_selected_;
         list += std::format(
-            "<button action='pl-select' value='{}' class='ml-row {}'><div class='ml-row-info'>"
+            "<button action='pl-select' value='{}' aria-pressed='{}' class='ml-row'><div class='ml-row-info'>"
             "<div class='ml-row-title {}'>{}</div>"
             "<div class='ml-row-sub {}'><span>{}</span><span>{} min</span></div>"
             "</div>{}</button>",
-            p.id, on ? "es-red-wash es-red-left" : "",
+            p.id, on ? "true" : "false",
             on ? "es-text" : "es-soft", markup(p.name),
             on ? "es-soft" : "es-dim",
             av::sim::playlist_plural(static_cast<int>(p.items.size()), "drill"),
             av::sim::playlist_minutes(p, lobby_by_code_, lobby_tweaks_),
             best ? std::format("<span class='ml-row-right es-soft'>{}</span>", format_score(*best, false)) : std::string{});
     }
-    list += "<button action='pl-new' class='ml-row es-control'>+ New playlist</button>";
     set_text(document_, "ml-list", list);
     set_text(document_, "ml-tabs", {});
 
     if (current == playlists_.end()) {
-        set_text(document_, "playlist-stage", "<div class='playlist-empty'><h2>No playlists yet</h2>"
-                 "<button action='pl-new' class='es-primary'>New playlist</button></div>");
+        set_text(document_, "playlist-stage", "<div class='playlist-empty'><h2>No playlists yet</h2></div>");
         set_text(document_, "playlist-foot", {});
         return;
     }
@@ -209,7 +207,8 @@ void PlayerScreens::update_playlists()
         update_playlist_history(*current);
         return;
     }
-    std::string stage = "<div class='playlist-list'>";
+    std::string stage = playlist_picking_ ? "<h2>Add drill</h2>" : "<h2>Drill order</h2>";
+    stage += "<div class='playlist-list'>";
     if (playlist_picking_) {
         stage += "<button action='pl-pick-done' class='es-control'>Done</button>";
         if (current->items.empty())
@@ -251,10 +250,11 @@ void PlayerScreens::update_playlists()
             } else {
                 sub = item.code;
             }
-            const std::string thumb = found ? playlist_drill_thumb(it->second) : std::string{};
+            const std::string thumb = found ? playlist_art(it->second) : std::string{};
             const std::string thumb_html = thumb.empty()
                 ? "<div class='playlist-thumb-box'></div>"
-                : std::format("<div class='playlist-thumb-box'><img class='playlist-thumb' src='/{}'/></div>", thumb);
+                : std::format("<div class='playlist-thumb-box'><menu-clip class='playlist-thumb' still='{}' "
+                              "aria-hidden='true'/></div>", thumb);
             std::string controls;
             if (const auto* drill = found ? cached_lobby_drill(it->second) : nullptr) {
                 const auto rank = lobby_ranks_.find(item.code);
@@ -305,9 +305,7 @@ void PlayerScreens::update_playlists()
                 i, av::sim::playlist_plural(item.rounds, "round"), i, play, i);
         }
         stage += std::format(
-            "<button action='pl-pick' class='playlist-addrow'>"
-            "<playlistdashed class='playlist-addrow-border'></playlistdashed>"
-            "{}</button>",
+            "<button action='pl-pick' class='playlist-addrow'>{}</button>",
             current->items.empty() ? "+ Add your first drill" : "+ Add drill");
     }
     stage += "</div>";
@@ -333,7 +331,7 @@ void PlayerScreens::update_playlists()
     int rounds = 0;
     for (const auto& item : current->items) rounds += item.rounds;
     std::string name = playlist_editing_
-        ? "<input id='playlist-name' class='ml-rename-input es-raised es-red-line es-text' maxlength='40'/>"
+        ? "<input id='playlist-name' type='text' class='ml-rename-input es-raised es-red-line es-text' maxlength='40'/>"
         : std::format("<h1 class='es-text'>{}</h1>", markup(current->name));
     std::string facts = std::format(
         "<span>{}</span><span>{}</span><span>about {} min</span>",
@@ -536,18 +534,18 @@ void PlayerScreens::update_playlist_results()
                     ? std::format("Again, round {} of {}", playlist_round_ + 2, current.rounds)
                     : std::format("Next, {} of {}", playlist_index_ + 2, playlist_queue_.size());
                 const std::string next_thumb = next_it != lobby_by_code_.end()
-                    ? playlist_drill_thumb(next_it->second)
+                    ? playlist_art(next_it->second)
                     : std::string{};
                 const std::string thumb_html = next_thumb.empty()
                     ? "<div class='pl-card-th-box'></div>"
-                    : std::format("<div class='pl-card-th-box'><img class='pl-card-th' src='/{}'/></div>", next_thumb);
+                    : std::format("<div class='pl-card-th-box'><menu-clip class='pl-card-th' still='{}' aria-hidden='true'/></div>", next_thumb);
                 right_html = std::format(
                     "<h2 class='pl-card-title'>{}</h2>{}<div class='pl-card-meta'>{}</div>",
                     markup(next_name), thumb_html, next_meta);
             }
 
             set_text(document_, "playlist-result", std::format(
-                "<div class='pl-card'>"
+                "<div class='pl-card es-panel es-line es-text'>"
                 "<button action='pl-hide' class='pl-card-hide'><span>\u00d7</span></button>"
                 "<div class='pl-card-seg'>{}</div>"
                 "<div class='pl-card-in'>"

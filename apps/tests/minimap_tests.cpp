@@ -1,8 +1,54 @@
 #include "../client/kill_banner_math.hpp"
 #include "../client/minimap_math.hpp"
+#include "av/sim/hitscan.hpp"
 #include <doctest/doctest.h>
 
 using namespace aimval;
+
+TEST_CASE("Minimap sight fans hit the nearest thin wall across the yaw wrap")
+{
+    using namespace av::sim;
+    const auto wall = [](double z) {
+        return ProjectileTriangle{{{{-15, -10, z}, {15, -10, z}, {0, 20, z}}}, ShotSurface::concrete};
+    };
+    const std::array triangles{wall(5), wall(2)};
+    const ProjectileWorld world(triangles);
+    const auto cast = [&](const auto& directions, float limit, auto& distances) {
+        world.solid_fan({0, 1, 0}, directions, limit, distances);
+    };
+    const auto positive = minimap_sight(std::numbers::pi_v<float>, cast);
+    const auto negative = minimap_sight(-std::numbers::pi_v<float>, cast);
+    for (std::size_t i = 0; i < positive.size(); ++i) {
+        CHECK(positive[i] == doctest::Approx(negative[i]));
+        CHECK(positive[i] < 3);
+    }
+    CHECK(positive[positive.size() / 2] == doctest::Approx(2).epsilon(.001));
+}
+
+TEST_CASE("Minimap sight reuses only the same eye, yaw and solid geometry")
+{
+    using namespace av::sim;
+    CHECK_FALSE(supports_minimap(""));
+    CHECK_FALSE(supports_minimap("range"));
+    CHECK(supports_minimap("ascent"));
+    ProjectileWorld world;
+    const Vec3 eye{0, 1, 0};
+    const MinimapSightCache cache(world, eye, 0.f);
+    CHECK(cache.matches(world, eye, 0.f));
+    CHECK_FALSE(cache.matches(world, {0, 1.01, 0}, 0.f));
+    CHECK_FALSE(cache.matches(world, eye, .001f));
+    CHECK_FALSE(cache.matches(ProjectileWorld{}, eye, 0.f));
+    const Triangle wall{{{-15, -10, -2}, {15, -10, -2}, {0, 20, -2}}};
+    CHECK_FALSE(cache.matches(world.with_blocks({&wall, 1}), eye, 0.f));
+    const std::array door{ProjectileTriangle{wall, ShotSurface::concrete}};
+    world.set_dynamic_triangles(door);
+    CHECK_FALSE(cache.matches(world, eye, 0.f));
+    const MinimapSightCache closed(world, eye, 0.f);
+    CHECK(closed.reach[minimap_sight_samples / 2] == doctest::Approx(2).epsilon(.001));
+    world.set_dynamic_triangles({});
+    CHECK_FALSE(closed.matches(world, eye, 0.f));
+    CHECK(cache.matches(world, eye, 0.f));
+}
 
 TEST_CASE("Minimap player stays at the centre")
 {
@@ -92,6 +138,7 @@ TEST_CASE("Kill banner flipbooks skip lead blanks and hold each image for its ru
     CHECK(flipbook_frame(5. / 40, 40, 2, 20, 2) == 1);
     CHECK(flipbook_frame(41.5 / 40, 40, 2, 20, 2) == 19);
     CHECK(flipbook_frame(42.5 / 40, 40, 2, 20, 2) == -1);
+    CHECK(flipbook_frame(42.5 / 40, 40, 2, 20, 2, true) == 19);
 }
 
 TEST_CASE("Kill banner shows each kill once even though the session lists every kill each frame")

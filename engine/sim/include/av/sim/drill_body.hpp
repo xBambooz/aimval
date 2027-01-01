@@ -3,9 +3,12 @@
 #include "av/sim/hitscan.hpp"
 #include "av/sim/scene_doc.hpp"
 
+#include <glm/mat4x4.hpp>
+
 #include <array>
 #include <cstdint>
 #include <map>
+#include <memory>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -13,9 +16,18 @@
 
 namespace av::sim {
 
+inline constexpr double drillAirJumpLeadSeconds = .05;
+[[nodiscard]] inline bool drill_native_motion(std::string_view motion)
+{
+    for (std::string_view prefix : {"stand", "crouch", "walk", "run", "jump", "fall", "land"})
+        if (motion.starts_with(prefix)) return true;
+    return false;
+}
+
 class DrillBodies {
 public:
     [[nodiscard]] static DrillBodies load(const std::filesystem::path& file);
+    [[nodiscard]] static nlohmann::json load_round_rules(const std::filesystem::path& file);
 
     // Position is the centre of a sphere or the feet of a humanoid.
     struct Pose {
@@ -44,6 +56,7 @@ public:
         double crouch = 0;
         bool grounded = true;
         double seconds = 0;
+        double pitch = 0;
     };
 
     // Pose of a player body. The rig faces (sin yaw, cos yaw), while a player's view yaw looks
@@ -69,6 +82,19 @@ public:
                                                   Shapes& output) const;
     [[nodiscard]] std::span<const HitShape> place(const ActorBody& body, const Pose& pose,
                                                   Shapes& output, Scratch& scratch) const;
+
+    // Compact subset in original attachment order: Head-bone head-zone shapes
+    // only. Exact same pose, attachment and scale calculation as place().
+    // For visual rig alignment only; never substitute for a collision body.
+    [[nodiscard]] std::span<const HitShape> place_skulls(const ActorBody& body, const Pose& pose,
+                                                        Shapes& output) const;
+
+    // Places the humanoid shapes from precomputed posed rig joints (matching Rig bone order or
+    // mapped via boneNames) so client overlays track the exact rendered third-person pose through
+    // weapon holds, equip/reload overlays, pitch, and blend transitions.
+    [[nodiscard]] std::span<const HitShape> place_from_bones(
+        std::span<const glm::mat4> joints, const glm::mat4& model, double scale,
+        Shapes& output, std::span<const std::string> boneNames = {}) const;
 
     // World centre of a named rig bone for a pose, in metres above the pose feet. Tests and dev
     // overlays use it to check that a shape stays attached to its bone through a clip.
@@ -124,19 +150,28 @@ private:
         double weight = 0;
     };
 
+    enum class Bones { Hitboxes, Skulls, All };
     [[nodiscard]] SkeletonPose skeleton(const ActorBody& body, const Pose& pose,
-                                        Scratch& scratch) const;
+                                        Scratch& scratch, Bones bones) const;
 
     Shapes shapes_{};
     std::array<Attachment, shapeCount> attachments_{};
     std::array<bool, shapeCount> skull_{};
+    std::uint32_t skullMask_{};
     std::vector<std::string> names_;
     std::vector<int> parents_;
     std::vector<std::uint16_t> animated_;
+    std::array<std::size_t, 2> shoulders_{}; // L_Shoulder, R_Shoulder
     std::vector<Joint> bind_;
-    std::map<std::string, std::vector<Joint>, std::less<>> bases_;
-    std::map<std::string, Track, std::less<>> tracks_;
-    std::map<std::string, Clip, std::less<>> clips_;
+    // Clips point into these two maps, so copies must keep all three alive together.
+    struct Motion {
+        std::map<std::string, std::vector<Joint>, std::less<>> bases;
+        std::map<std::string, Track, std::less<>> tracks;
+        std::map<std::string, Clip, std::less<>> clips;
+        std::vector<std::size_t> hitboxBones;
+        std::vector<std::size_t> skullBones;
+    };
+    std::shared_ptr<const Motion> motion_;
     std::vector<PitchBone> pitchBones_;
     double sphereRadius_ = 0;
 };

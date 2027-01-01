@@ -3,14 +3,17 @@
     <title>Room</title>
     <link type="text/rcss" href="/ui/theme.rcss"/>
     <style>
-        body { width: 100%; text-align: center; padding-top: 80px; }
-        .duel-status { display: inline-block; border-width: 1px; border-top-width: 2px; }
-        #room-status { display: flex; align-items: center; }
-        #room-status span { padding: 6px 11px; }
-        #room-status span + span { border-left-width: 1px; }
+        body { width: 100%; text-align: center; }
+        #spectator-panel { margin-top: 80px; border-width: 1px; border-top-width: 2px; }
+        #spectator-status { display: flex; align-items: center; }
+        #spectator-status span { padding: 6px 11px; }
+        #spectator-status span + span { border-left-width: 1px; }
+        #player-menu { position: absolute; text-align: left; font-size: 16px; line-height: 0px; }
+        #player-menu div { display: block; line-height: 34px; padding-left: 12px; overflow: hidden; white-space: nowrap; }
     </style>
 </head>
 <body class="es-text es-head">
-    <div class="duel-status es-panel es-line es-red-top"><div id="room-status"></div></div>
+    <div id="spectator-panel" class="es-panel es-line es-red-top"><div id="spectator-status"></div></div>
+    <div id="player-menu" class="es-panel es-text"></div>
 </body>
 </rml>

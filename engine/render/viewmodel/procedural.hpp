@@ -7,6 +7,7 @@
 
 #include <array>
 #include <cstdint>
+#include <optional>
 #include <string>
 #include <string_view>
 
@@ -29,7 +30,7 @@ struct GunMotionTuning {
 };
 
 // Accepts a sim weapon id, a skin id or a graph stem ("viewmodel" is the Vandal).
-[[nodiscard]] GunMotionTuning gun_motion_tuning(std::string_view weapon);
+[[nodiscard]] GunMotionTuning gun_motion_tuning(std::string_view weapon, bool legacy = false);
 
 // Upstream AdsSession movementAlpha: speed over the current state's top speed. Crouch and walk
 // run at 0.35 and 0.6 of the run speed (data/rulesets/upstream.json), scaled while zoomed.
@@ -65,23 +66,28 @@ private:
 // Deltas are upstream's last minus current angle on its clockwise yaw (a right turn is negative).
 class AimSway {
 public:
+    enum class InputTiming { before_step, after_step };
+
     // Rebuilds both springs from the weapon's tuning when the weapon changes.
     void configure(std::string_view weapon);
     void reset();
     void add_delta(float d_yaw_deg, float d_pitch_deg);
-    void step(float dt);
+    void step(double dt, InputTiming timing = InputTiming::before_step);
 
-    [[nodiscard]] const AimLagSpring& primary() const { return primary_; }
-    [[nodiscard]] const AimLagSpring& secondary() const { return secondary_; }
+    [[nodiscard]] const AimLagSpring& primary() const { return sample_[0]; }
+    [[nodiscard]] const AimLagSpring& secondary() const { return sample_[1]; }
 
 private:
     std::string weapon_;
-    AimLagSpring primary_{600.0f, 0.75f};
-    AimLagSpring secondary_{220.0f, 0.68f};
+    std::array<AimLagSpring, 2> reference_{AimLagSpring{}, AimLagSpring{220.0f, 0.68f}};
+    std::array<AimLagSpring, 2> sample_ = reference_;
+    std::array<double, 2> frame_delta_{};
+    std::array<double, 2> step_delta_{};
+    double step_elapsed_{};
 };
 
 // VALORANT LandingCameraShakeEffect timing: 0.175s (0.05s in, 0.125s out), roll 0.5 deg.
-// Scale curve (0,0), (25,0), (200,1), (400,2) in cm/s; eye dip reduced to 2 cm per scale.
+// Scale curve (0,0), (25,0), (200,1), (400,2) in cm; eye dip reduced to 2 cm per scale.
 class LandingCameraShake {
 public:
     struct Sample {
@@ -90,7 +96,8 @@ public:
     };
 
     void reset();
-    void trigger(float land_speed_mps);
+    [[nodiscard]] float fall_distance(float previous_y, bool was_grounded, float current_y, bool grounded);
+    void trigger(float fall_distance_m);
     void advance(float dt);
     [[nodiscard]] Sample sample() const;
     [[nodiscard]] bool active() const { return active_; }
@@ -98,6 +105,7 @@ public:
 private:
     float elapsed_{};
     float scale_{};
+    std::optional<float> airborne_peak_y_;
     bool active_{};
 };
 
@@ -138,7 +146,7 @@ public:
     bool on_hit(std::string_view weapon, bool headshot, float phase);
     // Comp_CharacterFalling: landing while slowed by a hit tag, scaled by the landing curve.
     // One active hit tag plays this roll at most once. Returns whether a roll started.
-    bool on_land_tagged(float land_speed_mps, float phase);
+    bool on_land_tagged(float fall_distance_m, float phase);
     // A fresh damage hit re-arms the one-shot tagged landing roll, even while an older tag is active.
     void on_tag_hit();
     // Clears the one-shot latch once the player is no longer tagged.
@@ -260,8 +268,16 @@ struct ArmIkRig {
 
 [[nodiscard]] ArmIkRig find_arm_ik_rig(const Rig& rig);
 
+struct WristGrip {
+    int weapon_bone;
+    std::array<Bone, 2> wrists;
+};
+
+[[nodiscard]] WristGrip sample_wrist_grip(const Pose& pose, const Rig& rig,
+                                          const ArmIkRig& ik, int weapon_bone);
+
 void apply_wgo_procedural(Pose& pose, const Rig& rig, const ArmIkRig& ik,
                           const ProceduralOffset& lean, const ProceduralOffset& lower,
-                          const RecoilKickResult& recoil, float ads);
+                          const RecoilKickResult& recoil, float ads, const WristGrip* grip = nullptr);
 
 }

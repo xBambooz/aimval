@@ -49,6 +49,7 @@ struct SkinEntry {
     std::string family;
     std::string chroma;
     std::string vfx;  // descriptor path relative to the data root
+    bool via_collection_alias{};
 };
 [[nodiscard]] std::optional<SkinEntry> find_skin(const nlohmann::json& registry, std::string_view id);
 

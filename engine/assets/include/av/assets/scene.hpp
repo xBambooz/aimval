@@ -109,7 +109,7 @@ struct Scene {
 };
 
 // Throws std::runtime_error with the source path on decode errors.
-[[nodiscard]] Scene load_glb(const std::filesystem::path& path);
+[[nodiscard]] Scene load_glb(const std::filesystem::path& path, std::string* scene_extras = nullptr);
 [[nodiscard]] SceneCounts read_glb_counts(const std::filesystem::path& path);
 
 }

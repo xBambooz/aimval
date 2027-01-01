@@ -6,8 +6,8 @@ use subtle::ConstantTimeEq;
 pub const MAX_DATAGRAM: usize = 1024;
 pub const TICK_RATE: u64 = 128;
 pub const COOKIE_PERIOD: u64 = TICK_RATE * 4;
-pub const GAME_UDP_VERSION: &[u8] = b"AV21";
-pub const PREVIOUS_GAME_UDP_VERSION: &[u8] = b"AV20";
+pub const GAME_UDP_VERSION: &[u8] = b"AV23";
+pub const PREVIOUS_GAME_UDP_VERSION: &[u8] = b"AV22";
 pub const ADMIN_PROTOCOL_VERSION: &[u8] = b"AV3";
 pub const SEALED_OVERHEAD: usize = 4 + 1 + 3 * 8 + 16;
 pub const MAX_SEALED_BODY: usize = MAX_DATAGRAM - SEALED_OVERHEAD;
@@ -19,6 +19,25 @@ pub type Tag = [u8; 16];
 #[repr(u8)]
 pub enum Kind {
     MovementReport = 33,
+    DuelPings = 34,
+    FleetPoll = 35,
+    FleetReport = 36,
+    ExtensionManifest = 37,
+    ExtensionPacket = 38,
+    ExtensionReady = 39,
+    ExtensionChat = 40,
+    ExtensionReplica = 41,
+    ExtensionAction = 42,
+    ExtensionCue = 43,
+    ExtensionDelta = 45,
+    ExtensionAudio = 46,
+    ExtensionProp = 47,
+    ExtensionSpectate = 48,
+    ExtensionVfx = 49,
+    ExtensionSocket = 50,
+    RoomCommand = 51,
+    DeathmatchReport = 52,
+    DeathmatchWalls = 53,
     Hello = 1,
     Challenge = 2,
     Connect = 3,
@@ -55,6 +74,25 @@ impl Kind {
     pub fn from_u8(v: u8) -> Option<Self> {
         match v {
             33 => Some(Self::MovementReport),
+            34 => Some(Self::DuelPings),
+            35 => Some(Self::FleetPoll),
+            36 => Some(Self::FleetReport),
+            37 => Some(Self::ExtensionManifest),
+            38 => Some(Self::ExtensionPacket),
+            39 => Some(Self::ExtensionReady),
+            40 => Some(Self::ExtensionChat),
+            41 => Some(Self::ExtensionReplica),
+            42 => Some(Self::ExtensionAction),
+            43 => Some(Self::ExtensionCue),
+            45 => Some(Self::ExtensionDelta),
+            46 => Some(Self::ExtensionAudio),
+            47 => Some(Self::ExtensionProp),
+            48 => Some(Self::ExtensionSpectate),
+            49 => Some(Self::ExtensionVfx),
+            50 => Some(Self::ExtensionSocket),
+            51 => Some(Self::RoomCommand),
+            52 => Some(Self::DeathmatchReport),
+            53 => Some(Self::DeathmatchWalls),
             1 => Some(Self::Hello),
             2 => Some(Self::Challenge),
             3 => Some(Self::Connect),
@@ -87,6 +125,10 @@ impl Kind {
             30 => Some(Self::ArenaCrosshair),
             _ => None,
         }
+    }
+
+    fn uses_admin_protocol(self) -> bool {
+        matches!(self, Self::FleetPoll | Self::FleetReport | Self::RoomCommand) || self.is_admin()
     }
 
     pub fn is_admin(self) -> bool {
@@ -151,7 +193,7 @@ pub fn same_tag(a: &Tag, b: &Tag) -> bool {
 }
 
 fn write_message_header(buf: &mut BytesMut, kind: Kind, previous: bool) {
-    let prefix = if kind.is_admin() {
+    let prefix = if kind.uses_admin_protocol() {
         ADMIN_PROTOCOL_VERSION
     } else if previous {
         PREVIOUS_GAME_UDP_VERSION
@@ -178,7 +220,7 @@ pub fn read_kind(data: &[u8], previous: bool) -> Option<(Kind, &[u8])> {
         }
         let kind_byte = data[version.len()];
         let kind = Kind::from_u8(kind_byte)?;
-        if kind.is_admin() != expect_admin {
+        if kind.uses_admin_protocol() != expect_admin {
             return None;
         }
         Some((kind, &data[version.len() + 1..]))

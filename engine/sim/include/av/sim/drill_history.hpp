@@ -6,6 +6,7 @@
 #include <cstdint>
 #include <map>
 #include <optional>
+#include <span>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -94,6 +95,7 @@ public:
     [[nodiscard]] std::optional<RunSummary> best_run(std::string_view drillId) const;
     [[nodiscard]] std::vector<RunSummary> all_runs() const;
     void append_duel(const DuelSceneInput& round);
+    void append_duels(std::span<const DuelSceneInput> rounds);
     [[nodiscard]] std::array<DuelStats, 2> duel_stats() const;
     // Most recent scenes across every session and map generation.
     [[nodiscard]] std::vector<DuelSceneRecord> duel_history(std::size_t limit = 8) const;

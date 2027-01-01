@@ -26,13 +26,14 @@ if(AIMVAL_TEST_PUBLIC_KEY)
     endif()
 endif()
 
-add_library(av_distribution STATIC distribution.cpp entry.cpp window.cpp)
+add_library(av_distribution STATIC diagnostics.cpp discord_login.cpp distribution.cpp entry.cpp window.cpp)
 set_property(TARGET av_distribution PROPERTY MSVC_RUNTIME_LIBRARY
     "MultiThreaded$<$<CONFIG:Debug>:Debug>")
 target_compile_definitions(av_distribution PRIVATE UNICODE _UNICODE)
+target_compile_definitions(av_distribution PRIVATE AIMVAL_LAUNCHER_VERSION="${AV_PRODUCT_VERSION}")
 target_link_libraries(av_distribution PUBLIC av_installer_common
     PRIVATE av_platform nlohmann_json::nlohmann_json ole32 shell32 advapi32 uuid comctl32 dwmapi uxtheme
-    user32 gdi32 gdiplus wofutil)
+    user32 gdi32 gdiplus wofutil crypt32 winhttp)
 if(AIMVAL_TEST_PUBLIC_KEY)
     set(AIMVAL_LOCAL_REVISION "0" CACHE STRING "Local distribution build revision")
     target_compile_definitions(av_distribution PRIVATE AIMVAL_DISTRIBUTION_TEST
@@ -41,6 +42,7 @@ if(AIMVAL_TEST_PUBLIC_KEY)
 endif()
 
 set(installer_common_sources
+    access.cpp
     download.cpp
     files.cpp
     manifest.cpp
@@ -56,12 +58,12 @@ add_library(av_installer_common STATIC ${installer_common_sources})
 add_library(av_installer_common_client STATIC ${installer_common_sources})
 target_include_directories(av_installer_common_client PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}"
     PRIVATE "${zstd_src_SOURCE_DIR}/lib" "${zstd_src_SOURCE_DIR}/lib/common" "${monocypher_SOURCE_DIR}/src" "${monocypher_SOURCE_DIR}/src/optional")
-target_link_libraries(av_installer_common_client PRIVATE bcrypt winhttp nlohmann_json::nlohmann_json)
+target_link_libraries(av_installer_common_client PRIVATE bcrypt crypt32 winhttp nlohmann_json::nlohmann_json)
 set_property(TARGET av_installer_common PROPERTY MSVC_RUNTIME_LIBRARY
     "MultiThreaded$<$<CONFIG:Debug>:Debug>")
 target_include_directories(av_installer_common PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}"
     PRIVATE "${zstd_src_SOURCE_DIR}/lib" "${zstd_src_SOURCE_DIR}/lib/common" "${monocypher_SOURCE_DIR}/src" "${monocypher_SOURCE_DIR}/src/optional")
-target_link_libraries(av_installer_common PRIVATE bcrypt winhttp nlohmann_json::nlohmann_json)
+target_link_libraries(av_installer_common PRIVATE bcrypt crypt32 winhttp nlohmann_json::nlohmann_json)
 if(AIMVAL_TEST_PUBLIC_KEY)
     target_compile_definitions(av_installer_common PRIVATE
         AIMVAL_TEST_PUBLIC_KEY="${AIMVAL_TEST_PUBLIC_KEY}")

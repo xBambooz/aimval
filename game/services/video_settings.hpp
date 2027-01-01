@@ -16,9 +16,6 @@ inline constexpr std::string_view map_textures_key{"aim-map-textures-v1"};
 inline constexpr std::string_view map_culling_key{"aim-map-culling-v1"};
 inline constexpr std::string_view bot_ragdoll_key{"aim-bot-ragdoll-v1"};
 inline constexpr std::string_view potato_key{"aim-potato-v1"};
-// openVaim 1.5.0 smooth-aim-setting-v1 (app/video-settings.js:114-122). Off by
-// default; threaded-game-bridge.mjs applies it also mid-round.
-inline constexpr std::string_view smooth_aim_key{"aim-smooth-aim-v1"};
 // port: app/video-settings.js:101-105 and app/site/local/sky-background.mjs:1-15 @91eb5be.
 inline constexpr std::string_view sky_background_key{"aim-sky-background-v1"};
 // port: app/interface-mode.js:11 and app/video-settings.js:13 @ 91eb5be

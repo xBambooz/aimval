@@ -2,6 +2,7 @@
 
 #include "av/core/file_layers.hpp"
 #include "av/core/json.hpp"
+#include "av/sim/abilities.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -9,6 +10,7 @@
 #include <cstdlib>
 #include <initializer_list>
 #include <map>
+#include <memory>
 #include <mutex>
 #include <set>
 #include <string>
@@ -318,9 +320,18 @@ BehaviorKind parse_behavior_kind(
     if (text == "respawn") {
         return BehaviorKind::respawn;
     }
+    if (text == "sway") {
+        return BehaviorKind::sway;
+    }
+    if (text == "blink") {
+        return BehaviorKind::blink;
+    }
+    if (text == "decay") {
+        return BehaviorKind::decay;
+    }
     fail(drill, path,
         "unknown behavior kind \"" + std::string(text)
-            + "\" (AimVal reads replay, strafe, jump, path, cross, shooter and respawn)");
+            + "\" (AimVal reads replay, strafe, jump, path, cross, shooter, respawn, sway, blink and decay)");
 }
 
 void require_size_positive(const ScenePoint& size, std::string_view drill, const std::string& path)
@@ -882,8 +893,11 @@ Behavior parse_behavior(const json& value, std::string_view drill, const std::st
     }
     case BehaviorKind::replay: {
         ReplayBehavior replay;
-        replay.hz =
-            require_number(require_member(object, "hz", drill, path), drill, path + ".hz");
+        // Live bots (openVaim's hunter and mirror) carry no recording rate.
+        if (const auto* hz = optional_member(object, "hz"); hz || !object.contains("live")) {
+            replay.hz =
+                require_number(require_member(object, "hz", drill, path), drill, path + ".hz");
+        }
         replay.playback = require_string(
             require_member(object, "playback", drill, path), drill, path + ".playback");
         replay.hold = require_string(
@@ -1115,6 +1129,49 @@ Behavior parse_behavior(const json& value, std::string_view drill, const std::st
         behavior.data = std::move(jump);
         break;
     }
+    case BehaviorKind::sway: {
+        SwayBehavior sway;
+        const auto& amplitude = require_object(
+            require_member(object, "amplitude", drill, path), drill, path + ".amplitude");
+        sway.amplitudeX = require_number(
+            require_member(amplitude, "x", drill, path + ".amplitude"), drill, path + ".amplitude.x");
+        sway.amplitudeY = require_number(
+            require_member(amplitude, "y", drill, path + ".amplitude"), drill, path + ".amplitude.y");
+        sway.frequency = require_number(
+            require_member(object, "frequency", drill, path), drill, path + ".frequency");
+        if (const auto* unit = optional_member(object, "unit")) {
+            if (require_string(*unit, drill, path + ".unit") != "hz") {
+                fail(drill, path + ".unit", "must be hz");
+            }
+        } else {
+            sway.frequency *= 1.8 / (2.0 * 3.14159265358979323846); // upstream's unitless form
+        }
+        sway.extras = extras_of(object, {"kind", "amplitude", "frequency", "unit"});
+        behavior.data = std::move(sway);
+        break;
+    }
+    case BehaviorKind::blink: {
+        BlinkBehavior blink;
+        blink.visible = parse_range(
+            require_member(object, "visible", drill, path), drill, path + ".visible");
+        blink.hidden = parse_range(
+            require_member(object, "hidden", drill, path), drill, path + ".hidden");
+        blink.extras = extras_of(object, {"kind", "visible", "hidden"});
+        behavior.data = std::move(blink);
+        break;
+    }
+    case BehaviorKind::decay: {
+        DecayBehavior decay;
+        decay.lifetime = require_number(
+            require_member(object, "lifetime", drill, path), drill, path + ".lifetime");
+        decay.growTime = require_number(
+            require_member(object, "growTime", drill, path), drill, path + ".growTime");
+        decay.minScale = require_number(
+            require_member(object, "minScale", drill, path), drill, path + ".minScale");
+        decay.extras = extras_of(object, {"kind", "lifetime", "growTime", "minScale"});
+        behavior.data = std::move(decay);
+        break;
+    }
     }
     return behavior;
 }
@@ -1246,9 +1303,8 @@ SceneRules parse_rules(const json& value, std::string_view drill)
     }
     if (const auto* agent = optional_member(object, "agent")) {
         const auto value = require_string(*agent, drill, path + ".agent");
-        if (value != "jett" && value != "neon" && value != "chamber" && value != "reyna" &&
-            value != "iso" && value != "raze") {
-            fail(drill, path + ".agent", "unknown agent (jett, neon, chamber, reyna, iso or raze)");
+        if (agent_from_string(value) == AgentId::none) {
+            fail(drill, path + ".agent", "unknown agent: " + value);
         }
         rules.agent = value;
     }
@@ -1387,6 +1443,12 @@ std::string_view to_string(BehaviorKind kind)
         return "shooter";
     case BehaviorKind::respawn:
         return "respawn";
+    case BehaviorKind::sway:
+        return "sway";
+    case BehaviorKind::blink:
+        return "blink";
+    case BehaviorKind::decay:
+        return "decay";
     }
     return "respawn";
 }
@@ -1537,29 +1599,48 @@ DrillFile load_shipped_drill(const std::filesystem::path& data_root,
     }
     const auto load_stock = [&](const fs::path& candidate) {
         const auto patch_path = data_root / "drills" / "stock-updates.json";
-        if (!fs::is_regular_file(patch_path)) return load_drill(candidate);
+        struct StockDrill {
+            std::string bytes;
+            const json* patch;
+            DrillFile drill;
+        };
         static std::mutex mutex;
         static std::map<fs::path, json> cache;
-        json patch;
-        bool has_patch = false;
+        static std::shared_ptr<const StockDrill> last;
+        const bool updates = fs::is_regular_file(patch_path);
+        const json* patch = nullptr;
+        std::shared_ptr<const StockDrill> previous;
         {
             const std::lock_guard lock(mutex);
-            auto it = cache.find(patch_path);
-            if (it == cache.end()) it = cache.emplace(patch_path, read_json(patch_path)).first;
-            const auto found = it->second.find(filename.stem().string());
-            if (found != it->second.end()) {
-                patch = *found;
-                has_patch = true;
+            if (updates) {
+                // Patch documents stay in the map unchanged for the process lifetime.
+                auto it = cache.find(patch_path);
+                if (it == cache.end()) it = cache.emplace(patch_path, read_json(patch_path)).first;
+                const auto found = it->second.find(filename.stem().string());
+                if (found != it->second.end()) patch = &*found;
             }
+            previous = last;
         }
-        if (!has_patch) return load_drill(candidate);
-        const auto file = read_json(candidate);
-        for (const auto& op : patch) {
-            if (op.at("op") == "add" && file.contains(json::json_pointer(op.at("path").get<std::string>()))) {
-                throw std::runtime_error("Stock drill patch would overwrite an existing value: " + filename.string());
+        auto bytes = read_json_bytes(candidate);
+        if (previous && previous->patch == patch && previous->drill.source == filename.string() &&
+            previous->bytes == bytes) return previous->drill;
+
+        auto file = json::parse(bytes);
+        if (patch) {
+            for (const auto& op : *patch) {
+                if (op.at("op") == "add" && file.contains(json::json_pointer(op.at("path").get<std::string>()))) {
+                    throw std::runtime_error("Stock drill patch would overwrite an existing value: " + filename.string());
+                }
             }
+            file.patch_inplace(*patch);
         }
-        return parse_drill(file.patch(patch), filename.string());
+        auto drill = parse_drill(file, filename.string());
+        if (bytes.size() <= 4 * 1024 * 1024) {
+            auto next = std::make_shared<const StockDrill>(std::move(bytes), patch, drill);
+            const std::lock_guard lock(mutex);
+            last = std::move(next);
+        }
+        return drill;
     };
 #ifdef _WIN32
     if (const auto* upstream = _wgetenv(L"AIMVAL_UPSTREAM"); upstream && *upstream) {
@@ -1577,6 +1658,8 @@ DrillFile load_shipped_drill(const std::filesystem::path& data_root,
     const auto layers = av::FileLayers::upward(data_root);
     if (auto path = layers.resolve(fs::path("scenarios") / filename)) return load_drill(*path);
     if (auto path = layers.resolve(filename)) return load_drill(*path);
+    const auto local_drill = data_root / "drills" / filename;
+    if (fs::is_regular_file(local_drill)) return load_drill(local_drill);
     throw std::runtime_error("Missing scenario: " + filename.string());
 }
 

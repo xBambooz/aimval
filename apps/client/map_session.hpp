@@ -2,6 +2,7 @@
 
 #include "av/render/static_map.hpp"
 #include "av/sim/doors.hpp"
+#include "av/sim/hitscan.hpp"
 
 #include <bitset>
 #include <filesystem>
@@ -13,9 +14,21 @@ namespace av { struct InputSample; }
 
 namespace aimval {
 
+[[nodiscard]] constexpr double zoomed_world_fov(double hip_fov_degrees, double fov_scale)
+{
+    return hip_fov_degrees * fov_scale;
+}
+
 struct MapPose {
     av::MapCamera camera;
     av::MapEnvironment environment;
+};
+
+struct MapDrawGeometry {
+    MapDrawGeometry(const av::sim::MapDoors& doors, const av::sim::ProjectileWorld* solid);
+
+    std::vector<av::MapDoorTransform> doors;
+    std::optional<av::sim::ProjectileWorld> solid;
 };
 
 [[nodiscard]] std::filesystem::path map_pack(const std::filesystem::path& root,
@@ -28,6 +41,7 @@ struct MapPose {
                                                    const std::wstring& id);
 [[nodiscard]] std::vector<MapPose> map_poses(const std::filesystem::path& data,
                                             const std::wstring& map, double fov);
+[[nodiscard]] std::array<float, 3> damaged_door_glow(double life);
 [[nodiscard]] std::vector<av::MapDoorTransform> map_door_transforms(const av::sim::MapDoors& doors);
 [[nodiscard]] nlohmann::json draw_counts(const av::MapDrawStats& counts);
 

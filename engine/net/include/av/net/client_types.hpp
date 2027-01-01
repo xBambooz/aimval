@@ -1,13 +1,16 @@
 #pragma once
 
 #include "av/net/moves.hpp"
+#include "av/net/rewind_limits.hpp"
 #include "av/net/smokes.hpp"
 #include "av/net/snapshots.hpp"
 #include "av/sim/abilities.hpp"
 #include "av/sim/collision.hpp"
 #include "av/sim/doors.hpp"
 #include "av/sim/hitscan.hpp"
+#include "engine/render/agents/planted_turn.hpp"
 
+#include <algorithm>
 #include <filesystem>
 #include <functional>
 #include <map>
@@ -21,6 +24,50 @@
 
 // What the client needs to join and predict an online room.
 namespace av::net {
+
+// Riot FFA Deathmatch 1.10: ordinary active guns refill; Ares/Odin gain
+// at most 30 rounds. Sidearms not held, melee and other modes are unaffected.
+constexpr int deathmatch_kill_magazine(std::string_view weapon, int current, int capacity)
+{
+    capacity = std::max(0, capacity);
+    current = std::clamp(current, 0, capacity);
+    if (weapon == "ares" || weapon == "odin")
+        return current + std::min(30, capacity - current);
+    return capacity;
+}
+
+struct TurnTuning {
+    agents::TurnSettings settings;
+    double seconds;
+    float exitSeconds;
+
+    [[nodiscard]] static std::optional<TurnTuning> from(const agents::Locomotion* locomotion);
+    void advance(agents::PlantedTurn& turn, const sim::PlayerState& movement) const;
+    void advance_gap(agents::PlantedTurn& turn, const sim::PlayerState& older,
+                     const sim::PlayerState& newer, Tick ticks) const;
+};
+
+[[nodiscard]] sim::PlayerState interpolate_movement(const sim::PlayerState& a,
+    const sim::PlayerState& b, double fraction);
+
+struct SnapshotPose {
+    sim::PlayerState movement;
+    agents::PlantedTurn turn;
+};
+
+struct SnapshotBodyView {
+    std::shared_ptr<const agents::BodyPoseKey> older, newer;
+    float fraction{};
+    // Presentation-only: at least one sampled key was held through a live
+    // snapshot omission.
+    bool carriedLive{};
+};
+
+[[nodiscard]] SnapshotBodyView sample_snapshot_body(
+    std::uint64_t id, const Snapshot* older, const Snapshot* newer, double fraction);
+
+[[nodiscard]] SnapshotPose sample_snapshot_pose(const agents::PlantedTurn& a, const agents::PlantedTurn& b,
+    const sim::PlayerState& older, const sim::PlayerState& newer, Tick gap, double offset);
 
 using PredictMove = std::function<PlayerState(PlayerState, const sim::PlayerInput&)>;
 
@@ -47,6 +94,7 @@ inline constexpr Tick emptyRoomTimeout = 60 * tickRate;
 
 // The token room ID of the always-on arena.
 inline constexpr Tag arenaRoomId{'A', 'R', 'E', 'N', 'A'};
+inline constexpr Tag deathmatchRoomId{'D', 'M'};
 
 inline constexpr std::size_t maxArenaCapacity = 64;
 
@@ -59,6 +107,7 @@ struct ArenaKits {
 };
 
 inline constexpr std::size_t arenaPageSize = 12;
+inline constexpr std::uint8_t arenaStatePageMarker = 255;
 inline constexpr std::size_t arenaNameSize = 18;
 inline bool valid_arena_name(std::string_view name)
 {
@@ -66,7 +115,7 @@ inline bool valid_arena_name(std::string_view name)
         && name.find_first_not_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789 _.-") == name.npos
         && name.find_first_not_of(' ') != name.npos;
 }
-enum class ArenaChoice : std::uint8_t { roam, practice, watch };
+enum class ArenaChoice : std::uint8_t { roam, practice, watch, rtv, challenge, unpair, spectate, play, accept };
 struct ArenaRow {
     std::uint64_t session = 0, opponent = 0;
     std::uint64_t watching = 0;
@@ -74,6 +123,8 @@ struct ArenaRow {
     std::uint32_t wins = 0, losses = 0, draws = 0;
     std::uint16_t ping = 0;
     std::string name;
+    std::uint64_t challenge = 0, partner = 0;
+    bool spectator = false;
 };
 
 struct RoomToken {

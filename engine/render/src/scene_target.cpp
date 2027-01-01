@@ -13,27 +13,28 @@ void require(HRESULT hr)
     if (FAILED(hr))
         throw std::runtime_error("Scene target D3D11 operation failed");
 }
+
+D3D11_TEXTURE2D_DESC target_desc(ID3D11RenderTargetView *target, ComPtr<ID3D11Resource> &resource)
+{
+    target->GetResource(&resource);
+    ComPtr<ID3D11Texture2D> texture;
+    require(resource.As(&texture));
+    D3D11_TEXTURE2D_DESC desc{};
+    texture->GetDesc(&desc);
+    return desc;
+}
 } // namespace
 
 unsigned target_samples(ID3D11RenderTargetView *target)
 {
     ComPtr<ID3D11Resource> resource;
-    target->GetResource(&resource);
-    ComPtr<ID3D11Texture2D> texture;
-    require(resource.As(&texture));
-    D3D11_TEXTURE2D_DESC desc{};
-    texture->GetDesc(&desc);
-    return desc.SampleDesc.Count;
+    return target_desc(target, resource).SampleDesc.Count;
 }
 
 void target_extent(ID3D11RenderTargetView *target, unsigned &width, unsigned &height)
 {
     ComPtr<ID3D11Resource> resource;
-    target->GetResource(&resource);
-    ComPtr<ID3D11Texture2D> texture;
-    require(resource.As(&texture));
-    D3D11_TEXTURE2D_DESC desc{};
-    texture->GetDesc(&desc);
+    const auto desc = target_desc(target, resource);
     width = desc.Width;
     height = desc.Height;
 }
@@ -53,19 +54,34 @@ void SceneTarget::reset(ID3D11Device *device, unsigned w, unsigned h, unsigned s
 {
     if (samples != 1 && samples != 2 && samples != 4 && samples != 8)
         samples = 1;
-    for (auto format : {DXGI_FORMAT_R8G8B8A8_UNORM, DXGI_FORMAT_D24_UNORM_S8_UINT,
-                        DXGI_FORMAT_D32_FLOAT, DXGI_FORMAT_R16G16B16A16_FLOAT})
+    if (device_.Get() != device)
     {
-        UINT levels{};
-        if (FAILED(device->CheckMultisampleQualityLevels(format, samples, &levels)) || !levels)
-            samples = 1;
+        *this = SceneTarget{};
+        device_ = device;
     }
-    if (width_ == w && height_ == h && samples_ == samples && fxaa_ == fxaa)
+    fxaa_ = fxaa;
+    // Cache the requested count too, since unsupported modes fall back to one sample.
+    if (requested_samples_ == samples)
+        samples = samples_;
+    else
+    {
+        requested_samples_ = samples;
+        for (auto format : {DXGI_FORMAT_R8G8B8A8_UNORM, DXGI_FORMAT_D24_UNORM_S8_UINT,
+                            DXGI_FORMAT_D32_FLOAT, DXGI_FORMAT_R16G16B16A16_FLOAT})
+        {
+            UINT levels{};
+            if (FAILED(device->CheckMultisampleQualityLevels(format, samples, &levels)) || !levels)
+            {
+                samples = 1;
+                break;
+            }
+        }
+    }
+    if (width_ == w && height_ == h && samples_ == samples && post_constants_ && view_)
         return;
     width_ = w;
     height_ = h;
     samples_ = samples;
-    fxaa_ = fxaa;
     target_.Reset();
     color_.Reset();
     resolved_.Reset();
@@ -87,7 +103,7 @@ void SceneTarget::reset(ID3D11Device *device, unsigned w, unsigned h, unsigned s
     }
     require(device->CreateShaderResourceView(resolved_ ? resolved_.Get() : color_.Get(), nullptr,
                                              &view_));
-    if (!vs_)
+    if (!post_constants_)
     {
         static ShaderBytecode bytecode = ShaderBytecode::from_library("scene_target");
         const auto vs_code = bytecode.get("vs", "vs_5_0");
@@ -111,11 +127,9 @@ void SceneTarget::reset(ID3D11Device *device, unsigned w, unsigned h, unsigned s
 void SceneTarget::finish(ID3D11DeviceContext *context, ID3D11RenderTargetView *output, float fade)
 {
     context->OMSetRenderTargets(0, nullptr, nullptr);
-    if (resolved_)
-        context->ResolveSubresource(resolved_.Get(), 0, color_.Get(), 0,
-                                    DXGI_FORMAT_R8G8B8A8_UNORM);
-    unsigned output_width{}, output_height{};
-    target_extent(output, output_width, output_height);
+    ComPtr<ID3D11Resource> resource;
+    const auto desc = target_desc(output, resource);
+    unsigned output_width = desc.Width, output_height = desc.Height;
     if (!output_width || !output_height)
     {
         output_width = width_;
@@ -124,11 +138,18 @@ void SceneTarget::finish(ID3D11DeviceContext *context, ID3D11RenderTargetView *o
     // A 3D render scale below or above 1 leaves the scene size different from
     // the back buffer, so the copy is only valid when both match.
     const bool same_size = output_width == width_ && output_height == height_;
-    if (!fxaa_ && fade == 0 && same_size)
+    const bool passthrough = !fxaa_ && fade == 0 && same_size;
+    const bool direct = passthrough && resolved_ && desc.SampleDesc.Count == 1 &&
+                        desc.MipLevels == 1 && desc.ArraySize == 1 &&
+                        (desc.Format == DXGI_FORMAT_R8G8B8A8_UNORM ||
+                         desc.Format == DXGI_FORMAT_R8G8B8A8_TYPELESS);
+    if (resolved_)
+        context->ResolveSubresource(direct ? resource.Get() : resolved_.Get(), 0, color_.Get(), 0,
+                                    DXGI_FORMAT_R8G8B8A8_UNORM);
+    if (passthrough)
     {
-        ComPtr<ID3D11Resource> resource;
-        output->GetResource(&resource);
-        context->CopyResource(resource.Get(), resolved_ ? resolved_.Get() : color_.Get());
+        if (!direct)
+            context->CopyResource(resource.Get(), resolved_ ? resolved_.Get() : color_.Get());
     }
     else
     {

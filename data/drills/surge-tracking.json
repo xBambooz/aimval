@@ -1,0 +1,255 @@
+{
+  "item": {
+    "name": "Surge tracking",
+    "description": "Track an airborne bot that pauses for 0.7 s, bursts at 22.5 m/s, and glides until landing. Hold left mouse on the target for 60 s. Score is the round percentage on target with head time doubled, max 100.",
+    "shareCode": "b07c4a1e8d2f0615",
+    "sceneKey": "set-b07c4a1e8d2f0615",
+    "mapId": null,
+    "type": "basic",
+    "sort": 100,
+    "status": 1,
+    "featured": false,
+    "playCount": 0,
+    "createTime": "2026-12-25 00:00:00",
+    "updateTime": "2026-12-25 00:00:00"
+  },
+  "scene": {
+    "name": "Surge tracking",
+    "description": "Track an airborne bot that pauses for 0.7 s, bursts at 22.5 m/s, and glides until landing. Hold left mouse on the target for 60 s. Score is the round percentage on target with head time doubled, max 100.",
+    "shareCode": "b07c4a1e8d2f0615",
+    "sceneKey": "set-b07c4a1e8d2f0615",
+    "authorNickname": "AimVal",
+    "authorUid": "local",
+    "blockCount": 12,
+    "createTime": "2026-12-25 00:00:00",
+    "updateTime": "2026-12-25 00:00:00",
+    "schemaVersion": 2,
+    "doc": {
+      "schemaVersion": 2,
+      "meta": {
+        "id": "b07c4a1e8d2f0615",
+        "name": "Surge tracking",
+        "seed": 4102,
+        "createdAt": 0
+      },
+      "environment": {
+        "skyColor": "#303c48",
+        "fogNear": 24,
+        "fogFar": 64,
+        "ambientIntensity": 1.0,
+        "keyLightIntensity": 1.0,
+        "fogEnabled": false,
+        "studioArenaSize": 26
+      },
+      "blocks": [
+        {
+          "id": "floor",
+          "shape": "box",
+          "position": { "x": 0, "y": -0.5, "z": 0 },
+          "rotationY": 0,
+          "size": { "x": 26, "y": 1, "z": 26 },
+          "collidable": true,
+          "color": "#526170"
+        },
+        {
+          "id": "center-pad",
+          "shape": "box",
+          "position": { "x": 0, "y": 0.02, "z": 0 },
+          "rotationY": 0,
+          "size": { "x": 8, "y": 0.04, "z": 8 },
+          "collidable": false,
+          "color": "#3f4c59"
+        },
+        {
+          "id": "wall-west",
+          "shape": "box",
+          "position": { "x": -13, "y": 3, "z": 0 },
+          "rotationY": 0,
+          "size": { "x": 0.5, "y": 6, "z": 26 },
+          "collidable": true,
+          "color": "#414e5c"
+        },
+        {
+          "id": "wall-east",
+          "shape": "box",
+          "position": { "x": 13, "y": 3, "z": 0 },
+          "rotationY": 0,
+          "size": { "x": 0.5, "y": 6, "z": 26 },
+          "collidable": true,
+          "color": "#414e5c"
+        },
+        {
+          "id": "wall-north",
+          "shape": "box",
+          "position": { "x": 0, "y": 3, "z": -13 },
+          "rotationY": 0,
+          "size": { "x": 26, "y": 6, "z": 0.5 },
+          "collidable": true,
+          "color": "#414e5c"
+        },
+        {
+          "id": "wall-south",
+          "shape": "box",
+          "position": { "x": 0, "y": 3, "z": 13 },
+          "rotationY": 0,
+          "size": { "x": 26, "y": 6, "z": 0.5 },
+          "collidable": true,
+          "color": "#414e5c"
+        },
+        {
+          "id": "cover-nw",
+          "shape": "box",
+          "position": { "x": -7.5, "y": 1.0, "z": -5.5 },
+          "rotationY": 0,
+          "size": { "x": 2.4, "y": 2.0, "z": 2.4 },
+          "collidable": true,
+          "color": "#607182"
+        },
+        {
+          "id": "cover-se",
+          "shape": "box",
+          "position": { "x": 7.5, "y": 1.0, "z": 5.5 },
+          "rotationY": 0,
+          "size": { "x": 2.4, "y": 2.0, "z": 2.4 },
+          "collidable": true,
+          "color": "#607182"
+        },
+        {
+          "id": "pad-north",
+          "shape": "box",
+          "position": { "x": 0, "y": 0.03, "z": -7.5 },
+          "rotationY": 0,
+          "size": { "x": 2.0, "y": 0.06, "z": 2.0 },
+          "collidable": false,
+          "color": "#ff7848"
+        },
+        {
+          "id": "pad-south",
+          "shape": "box",
+          "position": { "x": 0, "y": 0.03, "z": 7.5 },
+          "rotationY": 0,
+          "size": { "x": 2.0, "y": 0.06, "z": 2.0 },
+          "collidable": false,
+          "color": "#ff7848"
+        },
+        {
+          "id": "pad-west",
+          "shape": "box",
+          "position": { "x": -7.5, "y": 0.03, "z": 0 },
+          "rotationY": 0,
+          "size": { "x": 2.0, "y": 0.06, "z": 2.0 },
+          "collidable": false,
+          "color": "#ff7848"
+        },
+        {
+          "id": "pad-east",
+          "shape": "box",
+          "position": { "x": 7.5, "y": 0.03, "z": 0 },
+          "rotationY": 0,
+          "size": { "x": 2.0, "y": 0.06, "z": 2.0 },
+          "collidable": false,
+          "color": "#ff7848"
+        }
+      ],
+      "playerSpawn": {
+        "position": { "x": 0, "y": 0, "z": 5 },
+        "yaw": 0
+      },
+      "spawners": [
+        {
+          "id": "surge-spawner",
+          "kind": "fixed",
+          "actorTemplateId": "surge-bot",
+          "position": { "x": 0, "y": 0, "z": -5 },
+          "size": { "x": 0, "y": 0, "z": 0 },
+          "rotationY": 0,
+          "faceTarget": true,
+          "groundSnap": true,
+          "maxAlive": 1,
+          "spawnDelay": [0.05, 0.05]
+        }
+      ],
+      "actors": [
+        {
+          "id": "surge-bot",
+          "name": "Surge Bot",
+          "body": {
+            "shape": "humanoid",
+            "headSize": 1,
+            "bodyWidth": 0.44,
+            "bodyHeight": 0,
+            "look": "bot"
+          },
+          "color": "#ff7848",
+          "behaviors": [
+            {
+              "kind": "strafe",
+              "speed": [6, 7.5],
+              "counterStrafe": true,
+              "dwell": [0, 0],
+              "travel": [7, 7],
+              "airHop": {
+                "speed": [6, 7.5],
+                "hopVy": 5.2,
+                "gravity": 18,
+                "padVy": 14,
+                "padSpeed": 7,
+                "padChance": 0.05,
+                "box": 10.0,
+                "pads": [
+                  [0, -7.5],
+                  [0, 7.5],
+                  [-7.5, 0],
+                  [7.5, 0]
+                ],
+                "avoidRect": [
+                  { "x0": -8.7, "x1": -6.3, "z0": -6.7, "z1": -4.3, "h": 2.2 },
+                  { "x0": 6.3, "x1": 8.7, "z0": 4.3, "z1": 6.7, "h": 2.2 }
+                ],
+                "flow": {
+                  "every": [1.6, 3.2],
+                  "windup": 0.7,
+                  "speed": 22.5,
+                  "drive": 0.4,
+                  "lift": 5.0,
+                  "gravity": 20.19,
+                  "airBrake": 13.0,
+                  "friction": 4.75,
+                  "runSpeed": 7.0,
+                  "box": 10.5,
+                  "reach": 13.0,
+                  "pitchDeg": [-10, 15]
+                }
+              }
+            },
+            {
+              "kind": "respawn",
+              "delay": [1.5, 1.8],
+              "mode": "reSpawner"
+            }
+          ],
+          "health": 150
+        }
+      ],
+      "rules": {
+        "duration": 60,
+        "scoring": "tracking",
+        "weapon": "vandal",
+        "playerMovable": true,
+        "fireMode": "hold",
+        "targetsInvincible": true,
+        "trackingZones": true,
+        "trackNoFire": true,
+        "trackMoves": true,
+        "trackPct": true,
+        "trackEnemyOutline": true,
+        "jumpPads": [
+          { "x": 0, "z": -7.5, "r": 1.2, "vy": 15, "push": 3 },
+          { "x": 0, "z": 7.5, "r": 1.2, "vy": 15, "push": 3 },
+          { "x": -7.5, "z": 0, "r": 1.2, "vy": 15, "push": 3 },
+          { "x": 7.5, "z": 0, "r": 1.2, "vy": 15, "push": 3 }
+        ]
+      }
+    }
+  }
+}

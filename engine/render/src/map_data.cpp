@@ -2,12 +2,18 @@
 
 #include "map_overlap.hpp"
 
+#include <simdjson.h>
+
 #include <algorithm>
 #include <cmath>
+#include <execution>
+#include <functional>
+#include <future>
 #include <limits>
 #include <map>
 #include <set>
 #include <numbers>
+#include <optional>
 #include <ranges>
 #include <stdexcept>
 #include <string_view>
@@ -42,6 +48,7 @@ struct Placement {
     int atlas{-1};
     Float2 scale{1, 1};
     Float2 offset{};
+    bool repacked{};
 };
 
 #include <engine/render/src/map_lightmap_placement.inc>
@@ -128,6 +135,8 @@ std::string detail_name(const assets::Scene& scene, const assets::Mesh& mesh, un
     return several || scene.nodes[node].name.empty() ? mesh.name : scene.nodes[node].name;
 }
 
+struct VColorEntry;
+
 struct Instance {
     const assets::Primitive* primitive;
     XMFLOAT4X4 world;
@@ -138,9 +147,10 @@ struct Instance {
     std::uint64_t order;
     std::uint8_t layer{};
     // Keeps overlapping copies of one material in separate draws, which can have their own depth.
-    std::uint8_t split{};
-    bool exact_vertex_order{};
+    unsigned split{};
+    const VColorEntry* colors{};
     bool missing_paint{};
+    std::uint32_t node{};
 };
 
 // Depth first order of every node, roots in listed order, children by node index.
@@ -148,7 +158,17 @@ std::vector<unsigned> scene_order(const assets::Scene& scene)
 {
     std::vector<std::vector<unsigned>> kids(scene.nodes.size());
     std::vector<unsigned> roots = scene.roots;
+    // Parent lookups also run on nodes outside the listed roots. Check each chain once.
+    std::vector<unsigned> visited(scene.nodes.size(), assets::no_index);
     for (unsigned id = 0; id < scene.nodes.size(); ++id) {
+        auto node = id;
+        while (node < visited.size() && visited[node] == assets::no_index) {
+            visited[node] = id;
+            node = scene.nodes[node].parent;
+        }
+        if (node < visited.size() && visited[node] == id) {
+            throw std::runtime_error("Map node parent cycle");
+        }
         const auto parent = scene.nodes[id].parent;
         if (parent < kids.size()) {
             kids[parent].push_back(id);
@@ -233,6 +253,8 @@ struct VColorEntry {
     struct Point {
         Float3 pos;
         Float4 color;
+        // Base UV, light UV and normal, written only where points share a position but not a color.
+        std::optional<std::array<float, 7>> face{};
     };
     struct CellKey {
         int x, y, z;
@@ -319,6 +341,7 @@ struct InstanceVColors {
     }
 };
 
+
 InstanceVColors parse_instance_vcolors(const json& data)
 {
     InstanceVColors table;
@@ -350,10 +373,14 @@ InstanceVColors parse_instance_vcolors(const json& data)
             entry.by_points = true;
             for (const auto& pt : spec.at("points")) {
                 if (pt.is_array() && pt.size() >= 7) {
-                    const VColorEntry::Point item{
+                    VColorEntry::Point item{
                         {pt[0].get<float>(), pt[1].get<float>(), pt[2].get<float>()},
                         {pt[3].get<float>(), pt[4].get<float>(),
                          pt[5].get<float>(), pt[6].get<float>()}};
+                    if (pt.size() >= 14) {
+                        auto& face = item.face.emplace();
+                        for (std::size_t i = 0; i < face.size(); ++i) face[i] = pt[7 + i].get<float>();
+                    }
                     const auto idx = entry.points.size();
                     entry.points.push_back(item);
                     entry.grid[entry.cell_of(item.pos)].push_back(idx);
@@ -367,17 +394,17 @@ InstanceVColors parse_instance_vcolors(const json& data)
     return table;
 }
 
-void append_geometry(Geometry& output, Batch& batch, const Instance& instance,
-                     const InstanceVColors& vcolors, bool apply_vcolors,
-                     const VColorEntry* paint, bool use_paint, const OpenEdges* open_edges)
+void write_geometry(Geometry& output, std::size_t base, Batch& batch, const Instance& instance,
+                     bool apply_vcolors,
+                     const VColorEntry* paint, bool use_paint, [[maybe_unused]] bool layer_tint,
+                     const OpenEdges* open_edges)
 {
     const auto& primitive = *instance.primitive;
     const auto matrix = XMLoadFloat4x4(&instance.world);
     const auto normals = XMMatrixTranspose(XMMatrixInverse(nullptr, matrix));
     const bool mirrored = instance.determinant < 0;
-    const auto base = static_cast<unsigned>(output.vertices.size());
-    const auto* color_override = apply_vcolors
-        ? vcolors.find(instance.name, instance.exact_vertex_order) : nullptr;
+    auto vertices = std::span(output.vertices).subspan(base, primitive.vertices.size());
+    const auto* color_override = apply_vcolors ? instance.colors : nullptr;
     for (std::size_t vi = 0; vi < primitive.vertices.size(); ++vi) {
         auto vertex = primitive.vertices[vi];
         transform_vector(vertex.position, [&](FXMVECTOR value) {
@@ -403,34 +430,29 @@ void append_geometry(Geometry& output, Batch& batch, const Instance& instance,
                 }
             }
         }
-#if AV_PRIVATE_VISUALS
-#include <engine/render/src/map_vertex_paint.inc>
-#endif
 
-        const auto& lm = instance.lightmap;
-        output.vertices.push_back({vertex, {vertex.uv1[0] * lm.scale[0] + lm.offset[0],
-                                            vertex.uv1[1] * lm.scale[1] + lm.offset[1]}});
+        vertices[vi] = {vertex, atlas_uv(instance.lightmap, vertex.uv1)};
     }
-    output.layers.resize(output.vertices.size(), instance.layer);
+    std::fill_n(output.layers.begin() + base, vertices.size(), instance.layer);
     if (open_edges) {
-        extend_open_edges(std::span(output.vertices).subspan(base), *open_edges);
+        extend_open_edges(vertices, *open_edges);
     }
-    const auto old_end = output.indices.size();
-    for (const auto index : primitive.indices) {
-        output.indices.push_back(base + index);
-    }
+    auto indices = std::span(output.indices).subspan(batch.start + batch.count, primitive.indices.size());
+    std::ranges::transform(primitive.indices, indices.begin(), [base](unsigned index) {
+        return static_cast<unsigned>(base) + index;
+    });
     if (mirrored) {
-        for (auto i = old_end; i + 2 < output.indices.size(); i += 3) {
-            std::swap(output.indices[i + 1], output.indices[i + 2]);
+        for (std::size_t i = 0; i + 2 < indices.size(); i += 3) {
+            std::swap(indices[i + 1], indices[i + 2]);
         }
     }
     BoundingBox bounds;
-    const auto& pos = output.vertices[base].surface.position;
+    const auto& pos = vertices.front().surface.position;
     XMFLOAT3 first{pos[0], pos[1], pos[2]};
     auto low = XMLoadFloat3(&first);
     auto high = low;
-    for (auto i = static_cast<std::size_t>(base) + 1; i < output.vertices.size(); ++i) {
-        const auto& v = output.vertices[i].surface.position;
+    for (std::size_t i = 1; i < vertices.size(); ++i) {
+        const auto& v = vertices[i].surface.position;
         const auto point = XMVectorSet(v[0], v[1], v[2], 0);
         low = XMVectorMin(low, point);
         high = XMVectorMax(high, point);
@@ -441,7 +463,7 @@ void append_geometry(Geometry& output, Batch& batch, const Instance& instance,
     } else {
         BoundingBox::CreateMerged(batch.box, batch.box, bounds);
     }
-    batch.count += static_cast<unsigned>(output.indices.size() - old_end);
+    batch.count += static_cast<unsigned>(indices.size());
 }
 
 Float3 color(const json& value)
@@ -453,14 +475,73 @@ Float3 color(const json& value)
 
 }
 
+namespace {
+
+// Builds the same document as json::parse. The top levels can hold millions of values, so their
+// members convert in parallel.
+json to_json(const simdjson::dom::element& value, unsigned depth = 0)
+{
+    using Type = simdjson::dom::element_type;
+    const auto convert = [&](const auto& members, auto& out, const auto& member) {
+        out.resize(members.size());
+        const auto step = [&](const auto& entry) { return to_json(member(entry), depth + 1); };
+        if (depth < 2) {
+            std::transform(std::execution::par, members.begin(), members.end(), out.begin(), step);
+        } else {
+            std::ranges::transform(members, out.begin(), step);
+        }
+    };
+    switch (value.type()) {
+    case Type::OBJECT: {
+        std::vector<simdjson::dom::key_value_pair> members;
+        for (const auto member : value.get_object().value_unsafe()) members.push_back(member);
+        std::vector<json> values;
+        convert(members, values, [](const auto& entry) { return entry.value; });
+        json out = json::object();
+        for (std::size_t i = 0; i < members.size(); ++i) {
+            out[std::string(members[i].key)] = std::move(values[i]);
+        }
+        return out;
+    }
+    case Type::ARRAY: {
+        const auto items = value.get_array().value_unsafe();
+        const std::vector<simdjson::dom::element> members(items.begin(), items.end());
+        json::array_t out;
+        convert(members, out, [](const auto& entry) { return entry; });
+        return out;
+    }
+    case Type::INT64: {
+        // json::parse keeps every number without a sign unsigned.
+        const auto number = value.get_int64().value_unsafe();
+        return number < 0 ? json(number) : json(static_cast<std::uint64_t>(number));
+    }
+    case Type::UINT64: return value.get_uint64().value_unsafe();
+    case Type::DOUBLE: return value.get_double().value_unsafe();
+    case Type::STRING: return std::string(value.get_string().value_unsafe());
+    case Type::BOOL: return value.get_bool().value_unsafe();
+    default: return nullptr;
+    }
+}
+
+json parse_blob(const assets::PackedBlob& blob)
+{
+    const auto* bytes = reinterpret_cast<const char*>(blob.bytes.data());
+    simdjson::dom::parser parser;
+    simdjson::dom::element root;
+    if (parser.parse(bytes, blob.bytes.size()).get(root) == simdjson::SUCCESS) return to_json(root);
+    // Reports what is wrong, and reads the few numbers simdjson refuses.
+    return json::parse(bytes, bytes + blob.bytes.size());
+}
+
+}
+
 json map_json(const assets::Pack& pack, const std::string& name)
 {
     const auto it = std::ranges::find(pack.blobs, "aim-maps/" + name, &assets::PackedBlob::name);
     if (it == pack.blobs.end()) {
         throw std::runtime_error("Map pack is missing " + name);
     }
-    const auto* bytes = reinterpret_cast<const char*>(it->bytes.data());
-    return json::parse(bytes, bytes + it->bytes.size());
+    return parse_blob(*it);
 }
 
 json optional_map_json(const assets::Pack& pack, const std::string& name)
@@ -469,8 +550,7 @@ json optional_map_json(const assets::Pack& pack, const std::string& name)
     if (it == pack.blobs.end()) {
         return json{};
     }
-    const auto* bytes = reinterpret_cast<const char*>(it->bytes.data());
-    return json::parse(bytes, bytes + it->bytes.size());
+    return parse_blob(*it);
 }
 
 const assets::Texture* find_image(const assets::Pack& pack, const std::string& name)
@@ -508,21 +588,18 @@ BoundingBox instance_bounds(const Instance& instance)
 // into a dotted pattern on flat walls, so a legacy copy is dropped when a current copy of
 // the same material occupies the same bounds. See openVaim app/site/next/js/BiMsX6Xn.js:4221
 // (f74986c), bF, which fans overlapping meshes apart instead.
-#if AV_PRIVATE_VISUALS
-#include <engine/render/src/map_duplicate_charts.inc>
-#endif
 
-#if AV_PRIVATE_VISUALS
-#include <engine/render/src/map_overlap_layers.inc>
-#endif
 
 Geometry build_geometry(const assets::Scene& scene, const json& metadata, const json& pvs,
                         bool remove_details, const json& detail_manifest,
-                        const json& instance_vcolors, const json& paint)
+                        const json& instance_vcolors, const json& paint,
+                        std::vector<std::pair<unsigned, std::string>>* sources, bool resolve_depth_order,
+                        std::string_view map_id)
 {
     const auto detail_filter = parse_detail_filter(detail_manifest);
+    auto layers_parse = std::async(std::launch::async, parse_instance_vcolors, std::cref(paint));
     const auto vcolors = parse_instance_vcolors(instance_vcolors);
-    const auto layers = parse_instance_vcolors(paint);
+    const auto layers = layers_parse.get();
     // openVaim app/site/next/js/BiMsX6Xn.js:4221 (f74986c), uF and pU.
     using SourceKey = std::tuple<unsigned, unsigned, int, bool>;
     std::vector<std::pair<SourceKey, Instance>> instances;
@@ -536,6 +613,18 @@ Geometry build_geometry(const assets::Scene& scene, const json& metadata, const 
         }
     }
     const auto dfs = scene_order(scene);
+    // Validate local indices before duplicate detection and batching can cross mesh boundaries.
+    for (const auto& mesh : scene.meshes) {
+        for (const auto& primitive : mesh.primitives) {
+            if (primitive.mode != 4) continue;
+            if (primitive.indices.size() % 3 != 0 ||
+                std::ranges::any_of(primitive.indices, [&](auto index) {
+                    return index >= primitive.vertices.size();
+                })) {
+                throw std::runtime_error("Invalid map triangle indices");
+            }
+        }
+    }
     for (unsigned id = 0; id < scene.nodes.size(); ++id) {
         const auto& node = scene.nodes[id];
         if (node.mesh >= scene.meshes.size()) {
@@ -559,7 +648,8 @@ Geometry build_geometry(const assets::Scene& scene, const json& metadata, const 
             continue;
         }
         auto name = batch_name(scene, id);
-        const bool exact_vertex_order = unique_name && name == node.name && mesh.primitives.size() == 1;
+        const bool unique_order = unique_name && mesh.primitives.size() == 1;
+        const auto* batch_colors = vcolors.find(name, unique_order && name == node.name);
         for (unsigned i = 0; i < mesh.primitives.size(); ++i) {
             const auto& primitive = mesh.primitives[i];
             if (primitive.mode != 4 || primitive.indices.empty() || primitive.vertices.empty()) {
@@ -585,19 +675,14 @@ Geometry build_geometry(const assets::Scene& scene, const json& metadata, const 
                     continue;
                 }
             }
+            const auto* colors = batch_colors;
             instances.emplace_back(SourceKey{node.mesh, i, lm.atlas, determinant < 0},
                                    Instance{&primitive, matrix, lm, name,
                                             determinant,
                                             static_cast<std::uint64_t>(dfs[id]) * 4096 + i,
-                                            0, 0, exact_vertex_order, missing_paint});
+                                            0, 0, colors, missing_paint, id});
         }
     }
-#if AV_PRIVATE_VISUALS
-    drop_legacy_duplicates(scene, instances, metadata);
-#endif
-#if AV_PRIVATE_VISUALS
-    fan_overlapping_layers(instances);
-#endif
     for (auto& [key, instance] : instances) {
         source_batches[key].push_back(std::move(instance));
     }
@@ -643,7 +728,7 @@ Geometry build_geometry(const assets::Scene& scene, const json& metadata, const 
     constexpr float batch_cell = 18;
     // Object-backed groups can share a local draw if it carries the union of their bits.
     // Keep fallback and untracked groups separate so they cannot widen that union.
-    using DrawKey = std::tuple<unsigned, int, int, int, int, unsigned, bool, unsigned>;
+    using DrawKey = std::tuple<unsigned, int, int, int, int, unsigned, bool, unsigned, std::string>;
     struct Draw {
         std::vector<const Instance*> instances;
         std::vector<unsigned> object_bits;
@@ -760,16 +845,26 @@ Geometry build_geometry(const assets::Scene& scene, const json& metadata, const 
             const bool foliage = name.starts_with("foliage_") || name.starts_with("grass_") ||
                 name.starts_with("plant_") || name.starts_with("plants_") ||
                 name.starts_with("vegetation_") || name.starts_with("tree_");
+            // Infinity's recessed light #1132 has a proven bake false negative: restoring
+            // this object alone restores both mismatched native reference images exactly.
+            // Keep only this object/material untracked until a conservative bake replaces it.
+            const bool known_pvs_miss = map_id == "infinity" &&
+                instance.name == "Light_1_Recessed_Circle#1132" &&
+                material < scene.materials.size() &&
+                scene.materials[material].name == "Light_1_M0_Recessed_Circle_MI";
+            const auto instance_bit = known_pvs_miss ? untracked : bit;
             const DrawKey draw{material, instance.lightmap.atlas, cell(world._41),
-                               cell(world._42), cell(world._43), bit, foliage,
-                               instance.split};
+                               cell(world._42), cell(world._43), instance_bit, foliage,
+                               instance.split, door_of(instance.name)};
             auto& entry = draws[draw];
             entry.instances.push_back(&instance);
-            if (object_complete) {
+            if (instance_bit == object_tracked) {
                 entry.object_bits.push_back(pvs_object_bits.at(instance.name));
-                // These objects have visible surfaces outside their object bake coverage.
-                // The merged bake covers those views without widening every object's mask.
-                if (instance.name.starts_with("Vista_") ||
+                // Large architectural shells/roofs and the named outliers have visible surfaces
+                // outside their coarse object bake coverage. The merged 1 m bake covers those
+                // distant views without widening every small prop's mask.
+                if (world_sphere_radius(*instance.primitive, instance.world) >= 15.0f ||
+                    instance.name.starts_with("Vista_") ||
                     instance.name.starts_with("FactoryInterior_0_CeilingLight") ||
                     instance.name == "Kingdom_3_ConstructionBarrier__c2686#2686" ||
                     instance.name == "Kingdom_0_WallPanelTopA__c3356#3356" ||
@@ -788,20 +883,53 @@ Geometry build_geometry(const assets::Scene& scene, const json& metadata, const 
 
     Geometry result;
     std::unordered_map<const assets::Primitive*, OpenEdges> open_edges;
-    for (const auto& mesh : scene.meshes) {
-        auto found = find_open_edges(mesh);
-        for (std::size_t i = 0; i < found.size(); ++i) {
-            open_edges.emplace(&mesh.primitives[i], std::move(found[i]));
+    {
+        std::vector<std::vector<OpenEdges>> found(scene.meshes.size());
+        std::transform(std::execution::par, scene.meshes.begin(), scene.meshes.end(),
+                       found.begin(), find_open_edges);
+        for (std::size_t m = 0; m < found.size(); ++m) {
+            for (std::size_t i = 0; i < found[m].size(); ++i) {
+                open_edges.emplace(&scene.meshes[m].primitives[i], std::move(found[m][i]));
+            }
         }
     }
+    // Assign disjoint final ranges in draw order before any worker writes to them.
+    struct Part {
+        const DrawKey& key;
+        Draw& draw;
+        Batch& batch;
+        std::size_t vertex;
+    };
+    std::vector<Part> parts;
+    parts.reserve(draws.size());
+    result.batches.reserve(draws.size());
+    std::size_t vertex_count = 0;
+    std::size_t index_count = 0;
     for (auto& [key, draw] : draws) {
-        const auto [material, atlas, x, y, z, bits, foliage, split] = key;
+        auto& batch = result.batches.emplace_back();
+        batch.start = static_cast<unsigned>(index_count);
+        parts.push_back({key, draw, batch, vertex_count});
+        for (const auto* instance : draw.instances) {
+            if (sources) sources->emplace_back(static_cast<unsigned>(index_count), instance->name);
+            vertex_count += instance->primitive->vertices.size();
+            index_count += instance->primitive->indices.size();
+        }
+    }
+    if (vertex_count > std::numeric_limits<unsigned>::max() ||
+        index_count > std::numeric_limits<unsigned>::max()) {
+        throw std::length_error("Map geometry exceeds 32-bit draw limits");
+    }
+    result.vertices.resize(vertex_count);
+    result.layers.resize(vertex_count);
+    result.indices.resize(index_count);
+    std::for_each(std::execution::par, parts.begin(), parts.end(), [&](Part& part) {
+        const auto& [material, atlas, x, y, z, bits, foliage, split, door] = part.key;
+        auto& draw = part.draw;
         const auto& instances = draw.instances;
-        Batch batch;
+        auto& batch = part.batch;
         batch.material = material;
         batch.atlas = atlas;
         batch.foliage = foliage;
-        batch.start = static_cast<unsigned>(result.indices.size());
         if (bits == object_tracked) {
             auto& indices = draw.object_bits;
             std::ranges::sort(indices);
@@ -815,7 +943,7 @@ Geometry build_geometry(const assets::Scene& scene, const json& metadata, const 
             const auto id = first.primitive->material;
             batch.label = first.name + " | " +
                 (id < scene.materials.size() ? scene.materials[id].name : std::string{"none"});
-            batch.door = door_of(first.name);
+            batch.door = door;
         }
         const bool apply_vcolors = material >= scene.materials.size() ||
             scene.materials[material].name.find("__vc") == std::string::npos;
@@ -824,17 +952,21 @@ Geometry build_geometry(const assets::Scene& scene, const json& metadata, const 
         const VColorEntry* layer = nullptr;
         const bool use_paint = material < scene.materials.size() &&
             scene.materials[material].extras.find("\"paintBlend\"") != std::string::npos;
+        const bool layer_tint = use_paint &&
+            scene.materials[material].extras.find("\"layerVertexTint\"") != std::string::npos;
         if (use_paint) {
             const auto& name = scene.materials[material].name;
             layer = layers.find(name.ends_with("__A") ? name.substr(0, name.size() - 3) : name, false);
         }
+        auto base = part.vertex;
+        batch.overlay_uv_color = layer != nullptr && !layer_tint;
         for (const auto* instance : instances) {
-            append_geometry(result, batch, *instance, vcolors, apply_vcolors, layer, use_paint,
-                            opaque ? &open_edges.at(instance->primitive) : nullptr);
+            write_geometry(result, base, batch, *instance, apply_vcolors, layer, use_paint,
+                           layer_tint, opaque ? &open_edges.at(instance->primitive) : nullptr);
+            base += instance->primitive->vertices.size();
         }
-        result.batches.push_back(std::move(batch));
-    }
-    order_overlaps(result, scene);
+    });
+    if (resolve_depth_order) order_overlaps(result, scene);
     result.pvs_total = pvs_batch_count;
     std::set<std::string> baked_only;
     std::set<std::string> group_only;

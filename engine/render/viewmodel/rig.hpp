@@ -8,9 +8,11 @@
 #include <cmath>
 #include <cstdint>
 #include <cstring>
+#include <optional>
 #include <span>
 #include <stdexcept>
 #include <string>
+#include <type_traits>
 #include <vector>
 
 namespace av::vm {
@@ -53,6 +55,11 @@ std::vector<T> take(std::span<const std::byte>& bytes, std::size_t count)
     std::vector<T> values(count);
     if (count) {
         std::memcpy(values.data(), bytes.data(), count * sizeof(T));
+        if constexpr (std::is_same_v<T, float>) {
+            if (std::ranges::any_of(values, [](float v) { return !std::isfinite(v); })) {
+                throw std::runtime_error("Non-finite viewmodel animation sample");
+            }
+        }
         bytes = bytes.subspan(count * sizeof(T));
     }
     return values;
@@ -85,6 +92,9 @@ struct Clip {
 [[nodiscard]] Clip read_montage_clip(const nlohmann::json& manifest,
     std::span<const std::byte> bytes, const std::string& key, const nlohmann::json& spec,
     const Rig& rig);
+// The looping clip of an arm pack's own accessory bones, if it has one.
+[[nodiscard]] std::optional<Clip> read_accessory_idle(const nlohmann::json& manifest,
+    std::span<const std::byte> bytes, const Rig& rig);
 // Maps each bone in `target` by name onto `source` (-1 for extra hardware bones).
 [[nodiscard]] std::vector<int> map_arm_bones(const Rig& target, const Rig& source);
 // Transfers rotations and preserves translation tracks for matching bind offsets.

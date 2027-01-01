@@ -1,4 +1,5 @@
 #include "fpgraph.hpp"
+#include "av/core/tour_de_force_presentation.hpp"
 
 #include <numeric>
 
@@ -123,6 +124,11 @@ PackedClip read_packed_clip(const json& manifest, std::span<const std::byte> byt
             throw std::runtime_error("Truncated viewmodel scale frames");
         }
         clip.scales = take<glm::vec3>(scales, clip.tracks.count * clip.scale_bones.size());
+        for (const auto& scale : clip.scales) {
+            if (!std::isfinite(scale.x) || !std::isfinite(scale.y) || !std::isfinite(scale.z)) {
+                throw std::runtime_error("Non-finite viewmodel scale");
+            }
+        }
     }
     return clip;
 }
@@ -200,16 +206,17 @@ void apply_delta(Pose& pose, const Pose& delta, const Rig& rig, float weight, bo
 }
 
 // port: app/site/next/js/DXHU7cEs.js:17 (equip playback) @f74986c
-void apply_equip(Pose& pose, const PackedClip& clip, float seconds)
+void apply_equip(Pose& pose, const PackedClip& clip, float seconds, float fallback_blend_out)
 {
-    const auto time = seconds * clip.rate;
-    if (seconds < 0 || !(clip.rate > 0) || time >= clip.tracks.duration) {
+    const auto length = av::packed_equip_seconds(clip.tracks.duration,clip.rate,clip.equip_section_end);
+    if (!std::isfinite(seconds) || seconds < 0 || seconds >= length || !(length > 0.f)) {
         return;
     }
     auto target = pose;
-    clip.sample(time, target);
-    const auto weight = clip.blend_out > 0
-        ? std::min(1.f, (clip.tracks.duration / clip.rate - seconds) / clip.blend_out) : 1.f;
+    clip.sample(seconds * clip.rate, target);
+    const float blend_out = clip.blend_out > 0.f ? clip.blend_out : fallback_blend_out;
+    const float weight = blend_out > 0.f
+        ? std::clamp((length - seconds) / blend_out, 0.f, 1.f) : 1.f;
     blend_pose(pose, target, weight);
 }
 
@@ -226,8 +233,7 @@ void ReloadBlend::update(float seconds, Phase phase, Pose& arms, Pose& gun, glm:
         return;
     }
     if (!sampled_at_) return;
-    constexpr float duration = .12f;
-    const float t = (seconds - *sampled_at_) / duration;
+    const float t = (seconds - *sampled_at_) / action_handoff_seconds;
     if (phase != Phase::idle || !(t >= 0.f && t < 1.f) ||
         arms.size() != arms_.size() || gun.size() != gun_.size()) {
         sampled_at_.reset();
@@ -276,6 +282,26 @@ glm::mat4 ReloadBlend::blend_transform(const glm::mat4& current, const glm::mat4
     auto result = glm::mat4_cast(rotation);
     result[3] = glm::mix(current[3], previous[3], weight_);
     return result;
+}
+
+LayerMute LayerMute::read(const json& clip_spec)
+{
+    LayerMute mute;
+    if (const auto curves = clip_spec.find("disable"); curves != clip_spec.end()) {
+        mute.duration = clip_spec.at("duration").get<float>();
+        mute.additive = curves->value("additive", std::vector<float>{});
+        mute.spring = curves->value("spring", std::vector<float>{});
+    }
+    return mute;
+}
+
+float LayerMute::at(const std::vector<float>& curve, float seconds, float duration)
+{
+    if (curve.empty()) {
+        return 0.f;
+    }
+    const auto [a, b, alpha] = frames(seconds, duration, curve.size(), false);
+    return std::clamp(glm::mix(curve[a], curve[b], alpha), 0.f, 1.f);
 }
 
 FpGraph::FpGraph(const json& manifest, std::span<const std::byte> bytes, const Rig& rig,
@@ -376,10 +402,20 @@ float step_towards(float current, float target, float dt, float duration)
 
 }
 
+float FpGraphState::begin_frame(float elapsed, bool equip_restarted, bool grounded)
+{
+    if (!equip_restarted && elapsed >= 0.f && elapsed <= .1f) return elapsed;
+
+    airborne_time = jump_time = jump_blend = land_time = land_blend = 0.f;
+    landing = false;
+    was_grounded = grounded;
+    return 0.f;
+}
+
 void FpGraphState::update(float dt, float speed_mps, float run_speed_mps, bool grounded,
                           float crouch_alpha)
 {
-    const float clamped_dt = std::clamp(dt, 0.0f, 0.1f);
+    const float clamped_dt = std::isfinite(dt) ? std::clamp(dt, 0.0f, 0.1f) : 0.0f;
     const bool crouching = crouch_alpha > 0.5f;
     const bool moving = grounded && speed_mps > 0.05f;
     const float walk_threshold = run_speed_mps > 0.0f ? run_speed_mps * 0.65f : 3.5f;
@@ -390,32 +426,119 @@ void FpGraphState::update(float dt, float speed_mps, float run_speed_mps, bool g
                               moving ? 0.3f : 0.2f);
     run_blend = step_towards(run_blend, running ? 1.0f : 0.0f, clamped_dt, 0.3f);
 
-    if (!grounded) {
+    // The input carries only the crouch amount, so its direction stands in for the crouch state.
+    if (crouch_alpha != last_crouch_alpha) {
+        crouched = crouch_alpha > last_crouch_alpha;
+    }
+    // FP_Core_AnimGraph TransitionResult rules. A full crouch lowers the capsule half height 30
+    // units, which only matters when a crouch is interrupted partway.
+    const float units = last_crouch_alpha * 30.f;
+    last_crouch_alpha = crouch_alpha;
+    crouch_in_time += clamped_dt;
+    crouch_out_time += clamped_dt;
+    if ((crouch == Crouch::in && (!crouched || crouch_in_length - crouch_in_time < .05f)) ||
+        (crouch == Crouch::out && (crouched || crouch_out_length - crouch_out_time < .1f))) {
+        crouch = Crouch::none;
+    }
+    if (crouch == Crouch::none) {
+        if (crouched && units < 10.f && crouch_in_length > 0.f) {
+            crouch = Crouch::in;
+            crouch_in_time = 0.f;
+        } else if (!crouched && units > 10.f && crouch_out_length > 0.f) {
+            crouch = Crouch::out;
+            crouch_out_time = 0.f;
+        }
+    }
+    crouch_in_fade = step_towards(crouch_in_fade, crouch == Crouch::in, clamped_dt, .15f);
+    crouch_out_fade = step_towards(crouch_out_fade, crouch == Crouch::out, clamped_dt, .15f);
+
+    // Brief ground contact losses on steps must not restart either additive clip.
+    airborne_time = grounded ? 0.f : airborne_time + clamped_dt;
+    const bool in_air = airborne_time >= .025f;
+    constexpr float land_transition = .1f;
+    if (landing || land_blend > 0.f) {
+        land_time += clamped_dt;
+    }
+    if (in_air) {
         if (was_grounded) {
             jump_time = 0.0f;
         } else {
             jump_time += clamped_dt;
         }
         jump_blend = step_towards(jump_blend, 1.0f, clamped_dt, 0.2f);
-        land_blend = step_towards(land_blend, 0.0f, clamped_dt, 0.1f);
+        landing = false;
+        land_blend = step_towards(land_blend, 0.f, clamped_dt, land_transition);
     } else {
-        if (!was_grounded) {
-            land_time = 0.0f;
-            land_blend = std::max(land_blend, 0.5f);
-        } else if (land_blend > 0.0f) {
-            land_time += clamped_dt;
+        // Never rewind a previous landing while it still contributes to the pose.
+        if (grounded && !was_grounded && land_blend == 0.f) {
+            landing = true;
+            land_time = 0.f;
         }
-        jump_blend = step_towards(jump_blend, 0.0f, clamped_dt, 0.1f);
-        const bool keep_land = !was_grounded || (land_time < 0.3f && speed_mps < 1.5f);
-        land_blend = step_towards(land_blend, keep_land ? 1.0f : 0.0f, clamped_dt,
-                                  keep_land ? 0.1f : 0.5f);
+        jump_blend = step_towards(jump_blend, 0.f, clamped_dt, land_transition);
+        landing = landing && land_time < (speed_mps < 1.5f ? .3f : land_transition);
+        land_blend = step_towards(land_blend, landing ? 1.f : 0.f, clamped_dt,
+                                  landing ? land_transition : .5f);
     }
-    was_grounded = grounded;
+    was_grounded = !in_air;
+}
+
+// Hermite crossfades. The state entered last fades in over whatever is still fading out.
+glm::vec2 FpGraphState::crouch_weights() const
+{
+    const float in = glm::smoothstep(0.f, 1.f, crouch_in_fade);
+    const float out = glm::smoothstep(0.f, 1.f, crouch_out_fade);
+    return crouch == Crouch::in ? glm::vec2{in, out * (1.f - in)}
+                                : glm::vec2{in * (1.f - out), out};
+}
+
+void FpGraph::inherit_airborne(const FpGraph& stock)
+{
+    const auto fill = [&](json& slots) {
+        for (const char* slot : {"jumpAdd", "jumpLandAdd"}) {
+            const auto own = slots.find(slot);
+            if (own != slots.end() && own->is_string() && clips_.contains(own->get<std::string>())) {
+                continue;
+            }
+            const auto source = stock.slots_.find(slot);
+            if (source == stock.slots_.end() || !source->is_string()) continue;
+            const auto clip = stock.clips_.find(source->get<std::string>());
+            if (clip == stock.clips_.end()) continue;
+            // A skin may reuse a stock clip name for a different track.
+            const auto key = std::string{"$stock."} + slot;
+            clips_.try_emplace(key, clip->second);
+            slots[slot] = key;
+        }
+    };
+    if (slots_.contains("hip")) {
+        fill(slots_.at("hip"));
+        if (slots_.contains("alt")) fill(slots_.at("alt"));
+    } else {
+        fill(slots_);
+    }
+}
+
+float FpGraph::slot_length(std::string_view slot) const
+{
+    const auto find_in = [&](const json& table) -> float {
+        const auto name = table.find(slot);
+        if (name == table.end() || !name->is_string()) {
+            return 0.f;
+        }
+        const auto clip = clips_.find(name->get<std::string>());
+        return clip != clips_.end() && clip->second.rate > 0.f
+            ? clip->second.tracks.duration / clip->second.rate : 0.f;
+    };
+    if (slots_.contains("hip")) {
+        const float hip = find_in(slots_.at("hip"));
+        return hip > 0.f || !slots_.contains("alt") ? hip : find_in(slots_.at("alt"));
+    }
+    return find_in(slots_);
 }
 
 void FpGraph::apply(Pose& pose, const Rig& rig, float seconds, float moving, float ads,
                     glm::vec2 aim_input, const FpGraphState* state, float loco_scale,
-                    std::optional<glm::vec2> secondary_input, float secondary_alpha) const
+                    std::optional<glm::vec2> secondary_input, float secondary_alpha,
+                    float primary_alpha) const
 {
     const auto& slots = slots_.contains("hip") ? slots_.at(ads > .5f ? "alt" : "hip") : slots_;
     const auto has_slot = [&](const char* slot) -> const PackedClip* {
@@ -442,8 +565,14 @@ void FpGraph::apply(Pose& pose, const Rig& rig, float seconds, float moving, flo
         apply_slot("idleAdd", seconds, 1 - moving);
         apply_slot("walkAdd", seconds, moving);
     } else {
-        const float idle_w = 1.0f - moving;
-        const float crouch_w = state->crouch_blend;
+        // FP_Core_AnimGraph uses EAlphaBlendOption::HermiteCubic on Idle, Movement and Jump.
+        const float move_w = glm::smoothstep(0.f, 1.f, state->move_blend);
+        const float idle_w = 1.0f - move_w;
+        const float crouch_w = glm::smoothstep(0.f, 1.f, state->crouch_blend);
+        const float run_w = glm::smoothstep(0.f, 1.f, state->run_blend);
+        const float jump_w = glm::smoothstep(0.f, 1.f, state->jump_blend);
+        // Full strength landing clips can still swing the muzzle sharply after touchdown.
+        const float land_w = .5f * glm::smoothstep(0.f, 1.f, state->land_blend);
         if (idle_w > 1e-5f) {
             if (has_slot("crouchIdleAdd")) {
                 apply_slot("idleAdd", seconds, idle_w * (1.0f - crouch_w));
@@ -452,12 +581,12 @@ void FpGraph::apply(Pose& pose, const Rig& rig, float seconds, float moving, flo
                 apply_slot("idleAdd", seconds, idle_w);
             }
         }
-        if (moving > 1e-5f) {
-            const float stand_move_w = moving * (1.0f - crouch_w);
-            const float crouch_move_w = moving * crouch_w;
+        if (move_w > 1e-5f) {
+            const float stand_move_w = move_w * (1.0f - crouch_w);
+            const float crouch_move_w = move_w * crouch_w;
             if (has_slot("runAdd")) {
-                apply_slot("walkAdd", seconds, stand_move_w * (1.0f - state->run_blend));
-                apply_slot("runAdd", seconds, stand_move_w * state->run_blend);
+                apply_slot("walkAdd", seconds, stand_move_w * (1.0f - run_w));
+                apply_slot("runAdd", seconds, stand_move_w * run_w);
             } else {
                 apply_slot("walkAdd", seconds, stand_move_w);
             }
@@ -467,14 +596,18 @@ void FpGraph::apply(Pose& pose, const Rig& rig, float seconds, float moving, flo
                 apply_slot("walkAdd", seconds, crouch_move_w);
             }
         }
-        if (state->jump_blend > 1e-5f && has_slot("jumpAdd")) {
-            apply_slot("jumpAdd", state->jump_time, state->jump_blend);
+        const auto crouch_change = state->crouch_weights();
+        apply_slot("crouchInAdd", state->crouch_in_time, crouch_change.x);
+        apply_slot("crouchOutAdd", state->crouch_out_time, crouch_change.y);
+        if (jump_w > 1e-5f && has_slot("jumpAdd")) {
+            apply_slot("jumpAdd", state->jump_time, jump_w);
         }
-        if (state->land_blend > 1e-5f && has_slot("jumpLandAdd")) {
-            apply_slot("jumpLandAdd", state->land_time, state->land_blend);
+        if (land_w > 1e-5f && has_slot("jumpLandAdd")) {
+            apply_slot("jumpLandAdd", state->land_time, land_w);
         }
     }
-    apply_delta(pose, aim(ads > .5f ? "aimPrimaryAlt" : "aimPrimary", aim_input), rig, 1);
+    apply_delta(pose, aim(ads > .5f ? "aimPrimaryAlt" : "aimPrimary", aim_input), rig,
+                primary_alpha);
     apply_delta(pose, aim(ads > .5f ? "aimSecondaryAlt" : "aimSecondary",
                           secondary_input.value_or(aim_input)),
                 rig, secondary_alpha);

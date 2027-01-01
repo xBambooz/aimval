@@ -4,12 +4,11 @@
     <link type="text/rcss" href="/ui/theme.rcss"/>
     <link type="text/rcss" href="screens.rcss"/>
 </head>
-<body class="tb-page es-bg es-text es-head">
+<body class="tb-page lab-collection es-bg es-text es-head">
     <!-- port: app/lobby-bar.js and app/theme-esports.css .hall-tabs @ e2f5531 -->
     <div class="tb es-chrome es-red-bottom">
-        <div class="tb-brand">
-            <img id="brand-logo" class="brand-logo"/>
-            <span id="brand-title" class="tb-word">AimVal</span>
+        <div id="title-brand" class="tb-brand" role="img" aria-label="AimVal">
+            <span class="tb-word">AimVal</span>
         </div>
         <div class="tb-tabs">
             <button id="nav-lobby" action="leave" class="tb-tab"><div class="tb-slant"></div><span id="nav-lobby-l">VALORANT Training</span></button>
@@ -23,21 +22,32 @@
             <button id="nav-quit" action="quit" class="es-control">Quit</button>
             <div class="tb-sens es-bg es-line">
                 <span class="tb-sens-label es-muted">Sens</span>
+                <div class="tb-stepper">
                 <button action="bar-sens" step="-0.01" class="tb-step es-muted">-</button>
                 <span id="tb-sens-val" class="tb-sens-val es-red"></span>
                 <button action="bar-sens" step="0.01" class="tb-step es-muted">+</button>
+                </div>
             </div>
         </div>
     </div>
     <div id="error" class="error-banner es-red-2"></div>
     <div class="col-stage">
-        <h1 id="col-title" class="col-title"></h1>
-        <div id="col-preview" class="col-preview"></div>
-        <div id="col-info" class="col-info"></div>
+        <div class="col-strip">
+            <div id="col-tabs" class="col-tabs">
+                <button id="collection-weapon" class="es-control col-picker" action="col-weapon-toggle" aria-expanded="false"></button>
+                <div id="col-weapon-options" class="col-weapon-options menu-popover es-panel hidden"></div>
+            </div>
+            <div id="col-tiles" class="col-tiles"></div>
+        </div>
+        <div class="col-main">
+            <h1 id="col-title" class="col-title"></h1>
+            <div id="col-preview" class="col-preview"></div>
+            <div id="col-info" class="col-info"></div>
+        </div>
     </div>
-    <div class="col-strip es-chrome es-line">
-        <div id="col-tabs" class="col-tabs"></div>
-        <div id="col-tiles" class="col-tiles"></div>
+    <div id="col-inspect" class="col-inspect menu-dialog hidden">
+        <button action="col-inspect-close" class="es-control">Close</button>
+        <div id="col-inspect-content"></div>
     </div>
 </body>
 </rml>

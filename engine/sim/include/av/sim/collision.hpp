@@ -23,7 +23,7 @@ using Triangle = std::array<glm::vec3, 3>;
 struct StudioLevels;
 struct TerrainArt;
 class StepSurfaceMap;
-struct DrillMapWorlds;
+struct MapWorlds;
 
 struct MapRope {
     // Oriented attach volume from the source actor; invalid uses the capsule centre test only.
@@ -47,7 +47,15 @@ struct MapRope {
     double minAttachSeconds = 0.6;
     double minDetachSeconds = 0.6;
     bool detachAnywhere = true;
+    bool automatic = false;
     Volume attachVolume;
+    struct Bend {
+        std::string mesh;
+        double distance = 0;
+        double startTime = 0;
+        Vec3 offset{};
+    };
+    std::optional<Bend> bend;
 };
 
 struct Capsule {
@@ -55,6 +63,14 @@ struct Capsule {
     double halfHeight; // From center to foot, including the end cap.
     double stepHeight;
     double walkableNormal;
+    double crouchedHalfHeight = 0; // Falls back to standing halfHeight when zero.
+    bool flatFoot = true;
+
+    [[nodiscard]] double half_height(double crouchAmount) const noexcept
+    {
+        const double crouched = crouchedHalfHeight > 0 ? crouchedHalfHeight : halfHeight;
+        return halfHeight + (crouched - halfHeight) * crouchAmount;
+    }
 };
 
 struct CollisionResult {
@@ -63,6 +79,8 @@ struct CollisionResult {
     bool grounded = false;
     bool hitWall = false;
     bool hitCeiling = false;
+    Vec3 slideNormal{};
+    Vec3 ceilingNormal{};
 };
 
 class CollisionWorld {
@@ -70,21 +88,23 @@ public:
     // Scenario blocks are a separate BVH and are checked before map terrain.
     explicit CollisionWorld(std::span<const Triangle> blocks = {});
     [[nodiscard]] static CollisionWorld load(const std::filesystem::path& file,
-                                             std::span<const Triangle> blocks = {});
+                                             std::span<const Triangle> blocks = {},
+                                             const std::filesystem::path& ropeOverride = {});
     // Loads the collision sidecar and sibling GLB, with optional surface and rope sidecars.
     // decorFilter drops VALORANT decor meshes that do not block the pawn. Upstream parity
     // replays pass false because the reference traces were recorded with every art mesh solid.
     [[nodiscard]] static CollisionWorld load_map(const std::filesystem::path& file,
                                                  std::span<const Triangle> blocks = {},
-                                                 bool decorFilter = true);
+                                                 bool decorFilter = true,
+                                                 const std::filesystem::path& ropeOverride = {});
     [[nodiscard]] static StudioLevels load_studio_levels(const std::filesystem::path& file);
 
     [[nodiscard]] CollisionResult move(Vec3 center, Vec3 displacement, const Capsule& capsule,
                                        bool snapToGround) const;
     // Distance to the first walkable floor under origin, clamped to reach when nothing hits.
-    [[nodiscard]] double floor_distance(Vec3 origin, double reach, double minNormal) const
+    [[nodiscard]] double floor_distance(Vec3 origin, double reach, double minNormal, bool walking = false) const
     {
-        return floor_hit(origin, reach, minNormal);
+        return floor_hit(origin, reach, minNormal, walking);
     }
     [[nodiscard]] bool in_kill_volume(Vec3 feet) const;
     // Footstep surface under feet from the map art materials; unknown_step_surface when the map
@@ -95,25 +115,32 @@ public:
         double minAbsNy = -std::numeric_limits<double>::infinity()) const;
     [[nodiscard]] bool ray_blocked(Vec3 origin, Vec3 direction, double maxDistance) const;
     [[nodiscard]] bool overlaps_capsule(Vec3 center, double radius, double halfSegment) const;
+    // Swept upright capsule, restricted to non-walkable wall faces.
+    [[nodiscard]] bool sweep_wall_capsule(Vec3 center, Vec3 horizontal, double radius,
+                                          double halfSegment, double walkableNormal) const;
     [[nodiscard]] std::span<const MapRope> ropes() const { return ropes_; }
     // Scene assembly (and tests) may inject ropes before the world is used for movement.
     void add_rope(MapRope rope) { ropes_.push_back(std::move(rope)); }
     [[nodiscard]] std::size_t triangle_count() const;
     // Terrain triangles in their source order.
-    [[nodiscard]] std::vector<Triangle> terrain_triangles() const;
+    [[nodiscard]] std::vector<Triangle> terrain_triangles(bool walkableOnly = false) const;
+    // Flags use terrain source order. Missing entries are walkable.
+    void set_terrain_unwalkable(std::span<const std::uint8_t> flags);
+    // The same map with other scenario blocks. The terrain tree is shared.
+    [[nodiscard]] CollisionWorld with_blocks(std::span<const Triangle> blocks) const;
     // Moving geometry (doors) that replaces the dynamic BVH used by every query.
     void set_dynamic_triangles(std::vector<Triangle> triangles);
     [[nodiscard]] bool has_dynamic_triangles() const noexcept { return !dynamic_.triangles.empty(); }
 
 private:
-    friend DrillMapWorlds load_drill_map_worlds(
-        const std::filesystem::path&, std::span<const Triangle>,
-        std::span<const Triangle>, double);
+    friend MapWorlds load_map_worlds(const std::filesystem::path&, std::span<const Triangle>,
+                                     std::span<const Triangle>, const std::filesystem::path&);
     static CollisionWorld load(const std::filesystem::path& file,
                                std::span<const Triangle> blocks, bool withArt,
-                               bool decorFilter = true);
+                               bool decorFilter, const std::filesystem::path& ropeOverride);
     static CollisionWorld load(const std::filesystem::path& file, const nlohmann::json& doc,
-                               std::span<const Triangle> blocks, const TerrainArt* art);
+                               std::span<const Triangle> blocks, const TerrainArt* art,
+                               const std::filesystem::path& ropeOverride);
 
     struct Bounds {
         // The extrema come from stored float vertices. Comparisons promote them to double.
@@ -128,7 +155,8 @@ private:
     };
     struct Tree {
         explicit Tree(std::vector<Triangle> source);
-        std::size_t build(std::size_t first, std::size_t end, std::span<const Vec3> centroids);
+        void build(std::vector<Node>& output, std::size_t first, std::size_t end,
+                   std::span<const Vec3> centroids);
         bool traverse(const auto& overlaps, auto&& visit) const;
 
         // Stored in leaf order so a leaf reads adjacent memory. order holds the source indices.
@@ -148,6 +176,10 @@ private:
         double faceY;
         double faceDistance;
         bool atFoot;
+        double pointY;
+        bool unwalkable;
+
+        [[nodiscard]] bool supports(const Capsule& capsule) const;
     };
 
     // Triangles near a move, gathered once and reused by each capsule probe inside the box.
@@ -176,7 +208,11 @@ private:
 
     bool query_capsule(Vec3 center, double radius, double halfSegment,
                        Contacts* contacts, std::size_t& count, Nearby* nearby = nullptr) const;
-    double floor_hit(Vec3 origin, double reach, double minNormal) const;
+    bool unwalkable(const Triangle& triangle) const;
+    double floor_hit(Vec3 origin, double reach, double minNormal, bool flatFoot, bool* slope = nullptr) const;
+    std::optional<double> flat_floor(Vec3 feet, double low, double high,
+                                     const Capsule& capsule, Nearby& nearby,
+                                     bool inclined) const;
     CollisionResult depenetrate(Vec3 center, const Capsule& capsule,
                                 Nearby* nearby = nullptr) const;
     CollisionResult snap_down(Vec3 center, const Capsule& capsule, double reach, Nearby& nearby) const;
@@ -184,6 +220,7 @@ private:
     // Copies share the static trees; a room's door world only owns its dynamic tree.
     std::shared_ptr<const Tree> blocks_;
     std::shared_ptr<const Tree> terrain_;
+    std::shared_ptr<const std::vector<std::uint8_t>> unwalkable_;
     Tree dynamic_;
     std::vector<KillVolume> killVolumes_;
     std::vector<MapRope> ropes_;

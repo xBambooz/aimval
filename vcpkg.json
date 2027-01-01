@@ -1,7 +1,8 @@
 {
   "name": "aimval",
-  "version-string": "0.1.4",
+  "version-string": "0.3.1",
   "builtin-baseline": "84bab45d415d22042bd0b9081aea57f362da3f35",
+  "vcpkg-configuration": { "overlay-ports": [ "engine/ui/vcpkg-ports" ] },
   "dependencies": [
     { "name": "basisu", "platform": "windows" },
     "doctest",
@@ -14,11 +15,12 @@
     { "name": "miniaudio", "platform": "windows" },
     "nlohmann-json",
     "openssl",
-    { "name": "rmlui", "platform": "windows" },
+    "recastnavigation",
+    { "name": "rmlui", "features": ["svg"], "platform": "windows" },
     "simdjson",
     "sqlite3",
     { "name": "stb", "platform": "windows" },
-    { "name": "xxhash", "platform": "windows" },
+    "xxhash",
     "zlib",
     { "name": "zstd", "platform": "windows" }
   ],

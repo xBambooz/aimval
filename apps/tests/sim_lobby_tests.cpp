@@ -31,7 +31,7 @@ TEST_CASE("Lobby launch picker opens only on the first normal load")
 {
     CHECK(av::sim::lobby_launch_picker(true, ""));
     CHECK_FALSE(av::sim::lobby_launch_picker(false, ""));
-    for (const auto* view : {"lobby", "lobby-picker", "lobby-stats", "playlists", "playlist-edit"}) {
+    for (const auto* view : {"lobby", "lobby-picker", "lobby-stats", "lobby-board", "playlists", "playlist-edit"}) {
         CHECK_FALSE(av::sim::lobby_launch_picker(true, view));
     }
 }
@@ -200,6 +200,7 @@ TEST_CASE("Lobby scores Aim Rush by points and moments by completed times only")
     CHECK(entries[1].timeBased);
     CHECK(entries[1].bestTime == 12);
     CHECK(entries[1].lastRunId == 8);
+    CHECK(entries[1].lastRunPosition == 8);
     CHECK_FALSE(entries[2].timeBased);
     CHECK(entries[2].bestScore == 0);
     const auto recent = recent_lobby_runs(entries[1], runs);
@@ -214,7 +215,27 @@ TEST_CASE("Lobby scores Aim Rush by points and moments by completed times only")
     apply_lobby_history(entries, {runs[4]});
     CHECK_FALSE(entries[1].bestTime);
     CHECK(entries[1].lastRunId == 5);
+    CHECK(entries[1].lastRunPosition == 1);
+    CHECK(entries[0].lastRunPosition == 0);
     CHECK_FALSE(entries[0].bestScore);
+}
+
+TEST_CASE("Home orders drills by their latest occurrence including failed and imported runs")
+{
+    using namespace av::sim;
+    std::vector<LobbyDrillEntry> entries(3);
+    entries[0].code = "a";
+    entries[0].type = "moment";
+    entries[1].code = "b";
+    entries[2].code = "unused";
+    apply_lobby_history(entries, {{0, "a"}, {0, "removed"}, {0, "b"}, {0, "a"}});
+    CHECK(entries[0].lastRunPosition == 4);
+    CHECK_FALSE(entries[0].bestTime);
+    CHECK(entries[1].lastRunPosition == 3);
+    CHECK(entries[2].lastRunPosition == 0);
+    apply_lobby_history(entries, {});
+    CHECK(entries[0].lastRunPosition == 0);
+    CHECK(entries[1].lastRunPosition == 0);
 }
 
 TEST_CASE("Lobby merges imported history without changing native runs")
@@ -268,6 +289,40 @@ TEST_CASE("Lobby merges imported history without changing native runs")
     CHECK(native.size() == 2);
     CHECK(native[0].playedAt == "2024-01-01 00:00:00");
     fs::remove(file);
+}
+
+TEST_CASE("Lobby refresh merges current local runs and detects same-size history edits")
+{
+    using namespace av::sim;
+    const auto file = lobby_scratch("refresh-history") / "history.json";
+    const auto write = [&](int score) {
+        std::ofstream(file) << R"([{"record":{"shareCode":"import","createdAt":0,"seconds":1,"end":"time","score":)"
+                            << score << "}}]";
+    };
+    write(42);
+    const auto stamp = fs::last_write_time(file);
+    std::vector<DrillHistory::RunSummary> rows;
+    merge_openvaim_history(rows, file);
+    REQUIRE(rows.size() == 1);
+    rows.front().score = 0;
+    rows = {{9, "later", "", 1, 1, "1970-01-02 00:00:00", "time"},
+            {10, "tie", "", 1, 1, "1970-01-01 00:00:00", "time"}};
+    merge_openvaim_history(rows, file);
+    REQUIRE(rows.size() == 3);
+    CHECK(rows[0].drill == "tie");
+    CHECK(rows[1].score == 42);
+    CHECK(rows[1].id == 2);
+    CHECK(rows[2].drill == "later");
+    write(43);
+    fs::last_write_time(file, stamp);
+    rows.clear();
+    merge_openvaim_history(rows, file);
+    REQUIRE(rows.size() == 1);
+    CHECK(rows.front().score == 43);
+    fs::remove(file);
+    rows.clear();
+    merge_openvaim_history(rows, file);
+    CHECK(rows.empty());
 }
 
 TEST_CASE("Lobby titles keep their storage when stripping type labels and pre-aim suffixes")

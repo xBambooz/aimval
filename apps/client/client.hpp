@@ -1,9 +1,12 @@
 #pragma once
 
 #include "online_launch.hpp"
+#include "av/net/deathmatch_boundary.hpp"
+#include "av/net/deathmatch_layout.hpp"
 
 #include "av/latency/latency.hpp"
 #include "av/platform/window.hpp"
+#include "av/render/scene_target.hpp"
 #include "av/render/static_map.hpp"
 #include "av/render/render_mt/config.hpp"
 #include "viewmodel/viewmodel.hpp"
@@ -18,9 +21,15 @@ namespace aimval {
 
 enum class MapMode { none, free_camera, shot, bench, verify_pvs };
 
+constexpr bool menu_needs_idle_wait(unsigned cap, bool vsync, bool focused) noexcept
+{
+    return !cap && (!vsync || !focused);
+}
+
 // Render MT stages wired into the live renderer. Others fall back to legacy.
 inline constexpr av::render_mt::StageMask render_mt_installed =
-    av::render_mt::bit(av::render_mt::Stage::visibility);
+    av::render_mt::bit(av::render_mt::Stage::visibility) |
+    av::render_mt::bit(av::render_mt::Stage::animation);
 
 struct Options {
     av::WindowOptions window;
@@ -29,10 +38,18 @@ struct Options {
     std::optional<unsigned> cap_fps;
     bool capture{true};
     bool threaded{true};
-    // Session-only experimental request; never persisted in player settings.
+#ifdef AIMVAL_FRAME_WARP
+    bool frame_warp_built{true};
+#else
+    bool frame_warp_built{};
+#endif
+    // Session-only override; absent means all supported live CPU stages.
     std::optional<av::render_mt::Config> render_mt_request;
-    // Job pool workers for the render MT visibility stage (--render-mt-workers, 0 to 16).
+    // Workers per active render MT stage (--render-mt-workers, 0 to 16).
     unsigned render_mt_workers{3};
+    [[nodiscard]] constexpr av::render_mt::Resolution render_mt_selection() const noexcept {
+        return av::render_mt::resolve_live(render_mt_request, threaded, render_mt_installed);
+    }
     bool stretched{};
     bool vsync{};
     bool smoke{};
@@ -69,6 +86,9 @@ struct Options {
     std::optional<float> pitch_degrees;
     // Output size for --shot; 2560x1440 when unset.
     std::optional<std::array<unsigned, 2>> shot_size;
+    std::optional<av::net::DeathmatchBoundary> deathmatch_barrier_test;
+    std::optional<av::net::DeathmatchWallState> deathmatch_wall_test;
+    bool turn_check{};
     // Dev aid for --shot: a JSON timeline of viewmodel events rendered as numbered PNG frames.
     std::optional<std::filesystem::path> sequence;
     // Dev aid (--auto-walk): hold a move direction for some seconds once a drill or Duel
@@ -110,6 +130,7 @@ struct Options {
         bool monitor{};
         bool pipeline{};
         bool reflex{};
+        bool fps_cap{};
     } video_overrides;
 
     [[nodiscard]] static bool env_flag_true(const char* value) noexcept
@@ -174,7 +195,15 @@ struct Options {
         else window.monitor.reset();
     }
 
-    // Keep launch overrides until the player edits that particular setting.
+    // Frame Warp reads the mouse again after the map is drawn, so it needs one thread. MSAA
+    // turns the warp off, and then the faster threaded loop stays.
+    [[nodiscard]] bool wants_threads(const PlayerSettings& values) const
+    {
+        return !(frame_warp_built && values.frame_warp &&
+                 av::aa_samples(values.anti_aliasing) == 1);
+    }
+
+    // Apply live edits while keeping an explicit launch FPS cap for the session.
     void apply_video_edits(const PlayerSettings& next, int monitor_count)
     {
         auto& previous = *player;
@@ -183,8 +212,12 @@ struct Options {
             window.monitor = next.monitor <= monitor_count ? next.monitor : 1;
         }
         if (previous.borderless != next.borderless) window.borderless = previous.borderless = next.borderless;
-        if (previous.threaded != next.threaded) threaded = previous.threaded = next.threaded;
-        if (previous.cap != next.cap) cap_fps = static_cast<unsigned>(previous.cap = next.cap);
+        if (previous.fullscreen != next.fullscreen) window.fullscreen = previous.fullscreen = next.fullscreen;
+        if (wants_threads(previous) != wants_threads(next)) threaded = wants_threads(next);
+        previous.frame_warp = next.frame_warp;
+        previous.anti_aliasing = next.anti_aliasing;
+        if (!video_overrides.fps_cap && previous.cap != next.cap) cap_fps = static_cast<unsigned>(next.cap);
+        previous.cap = next.cap;
         if (previous.reflex != next.reflex) reflex = static_cast<av::ReflexMode>(previous.reflex = next.reflex);
         if (previous.vsync != next.vsync) vsync = previous.vsync = next.vsync;
     }
@@ -196,9 +229,10 @@ struct Options {
                 window.monitor = saved.monitor <= monitor_count ? saved.monitor : 1;
             }
             // An explicit --windowed request must survive a borderless profile.
+            window.fullscreen = window.borderless && saved.fullscreen;
             window.borderless = window.borderless && saved.borderless;
         }
-        if (!video_overrides.pipeline) threaded = saved.threaded;
+        if (!video_overrides.pipeline) threaded = wants_threads(saved);
         if (!cap_fps.has_value()) cap_fps = static_cast<unsigned>(saved.cap);
         if (!video_overrides.reflex) reflex = static_cast<av::ReflexMode>(saved.reflex);
         vsync = vsync || saved.vsync;

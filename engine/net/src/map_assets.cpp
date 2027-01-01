@@ -1,5 +1,6 @@
 #include "av/net/map_assets.hpp"
 #include "av/core/json.hpp"
+#include "av/sim/drill_round.hpp"
 #include "av/sim/scene_doc.hpp"
 #include "map_data.hpp"
 
@@ -105,7 +106,7 @@ bool verified_asset(const std::filesystem::path& path, const AssetDigest& asset)
 }
 
 MovementMap load_movement_map(const std::filesystem::path& root, const MapAssets& assets,
-                              bool duel)
+                              bool duel, const std::filesystem::path& ropeOverride)
 {
     for (const auto& asset : assets.terrain) {
         require_verified_asset(root, asset);
@@ -122,8 +123,12 @@ MovementMap load_movement_map(const std::filesystem::path& root, const MapAssets
         spawns[i].view.yaw = spawn.at("yaw").get<double>();
     }
     const auto path = root / assets.terrain.front().path;
-    return {sim::CollisionWorld::load_map(path), spawns,
-            duel ? sim::ProjectileWorld::load_map(path) : sim::ProjectileWorld{}};
+    if (!duel) {
+        return {sim::CollisionWorld::load_map(path, {}, true, ropeOverride),
+                spawns, sim::ProjectileWorld{}};
+    }
+    auto worlds = sim::load_map_worlds(path, {}, {}, ropeOverride);
+    return {std::move(worlds.collision), spawns, std::move(worlds.projectiles)};
 }
 
 sim::MovementRules network_movement_rules()

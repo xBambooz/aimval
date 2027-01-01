@@ -4,17 +4,24 @@
     <link type="text/rcss" href="/ui/theme.rcss"/>
     <link type="text/rcss" href="screens.rcss"/>
 </head>
-<body class="es-scrim es-text es-head">
-    <div class="ap-overlay">
-        <div class="ap-panel es-panel es-line es-red-top">
-            <div class="ap-head">
-                <h1 id="ap-title">Pick your agent</h1>
-                <button id="ap-close" action="resume" class="es-control">Close</button>
+<body class="menu-scrim es-scrim es-text es-head">
+    <div class="ap-panel es-panel">
+        <h1 id="ap-title">Pick your agent</h1>
+        <div class="ap-stage">
+            <div class="ap-roster">
+                <div id="ap-list" class="ap-list"></div>
             </div>
+            <div class="ap-preview es-bg">
+                <div id="ap-preview-art" class="ap-preview-art"></div>
+                <h2 id="ap-preview-name"></h2>
+                <div id="ap-preview-kit"></div>
+            </div>
+        </div>
+        <div class="ap-footer">
             <div id="error" class="error-banner es-red-2"></div>
-            <div id="ap-list" class="ap-list"></div>
-            <div id="ap-foot" class="ap-foot es-muted">
-                <span id="ap-hint">1 / 2 / 3 / 4 / 5 or click to pick, N or Esc to close</span>
+            <div class="ap-actions">
+                <button id="ap-close" action="ap-back" class="es-control">Back</button>
+                <button id="ap-confirm" action="ap-confirm" class="es-primary">Select agent</button>
             </div>
         </div>
     </div>

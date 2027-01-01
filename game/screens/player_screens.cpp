@@ -1,6 +1,11 @@
 #include "player_screens.hpp"
+#include "title_brand.hpp"
 #include "../../apps/client/drill_recording.hpp"
+#include "../../apps/client/drill_session.hpp"
+#include "../../apps/client/online_session.hpp"
+#include "../services/workshop_replay.hpp"
 #include "duel_preview.hpp"
+#include "buy_menu_view.hpp"
 #include "equipment_icons.hpp"
 #include "loading_motion.hpp"
 
@@ -14,6 +19,9 @@
 
 #include <RmlUi/Core/Elements/ElementFormControl.h>
 #include <RmlUi/Core/Elements/ElementFormControlSelect.h>
+#include <RmlUi/Core/ElementText.h>
+#include <RmlUi/Core/ElementUtilities.h>
+#include <RmlUi/Core/StringUtilities.h>
 
 #include "av/platform/window.hpp"
 #include "av/render/d3d11_renderer.hpp"
@@ -23,6 +31,7 @@
 #define NOMINMAX
 #include <windows.h>
 #include <shellapi.h>
+#include <windowsx.h>
 
 #include <algorithm>
 #include <array>
@@ -34,6 +43,7 @@
 #include <string_view>
 #include <format>
 #include <fstream>
+#include <sstream>
 #include <stdexcept>
 #include <utility>
 
@@ -73,6 +83,31 @@ bool ui_reduced_motion()
 }
 
 namespace {
+
+void fit_menu_label(Rml::Element& label)
+{
+    auto* text = rmlui_dynamic_cast<Rml::ElementText*>(label.GetChild(0));
+    const int width = static_cast<int>(label.GetBox().GetSize().x);
+    if (!text || !label.GetFontFaceHandle() || width <= 0 ||
+        label.GetAttribute<int>("data-fit-width", 0) == width) return;
+
+    const auto full = label.GetAttribute<Rml::String>("aria-label",
+        Rml::StringUtilities::DecodeRml(text->GetText()));
+    auto fitted = full;
+    if (Rml::ElementUtilities::GetStringWidth(&label, full) > width) {
+        const std::string ellipsis = "…";
+        auto* end = full.data() + full.size();
+        do {
+            end = Rml::StringUtilities::SeekBackwardUTF8(end - 1, full.data());
+            fitted = std::string(full.data(), end) + ellipsis;
+        } while (end > full.data() && Rml::ElementUtilities::GetStringWidth(&label, fitted) > width);
+        if (Rml::ElementUtilities::GetStringWidth(&label, fitted) > width) fitted.clear();
+        label.SetAttribute("aria-label", full);
+    }
+    const auto encoded = Rml::StringUtilities::EncodeRml(fitted);
+    if (text->GetText() != encoded) text->SetText(encoded);
+    label.SetAttribute("data-fit-width", width);
+}
 
 // port: app/theme-esports.css prefers-reduced-motion and AimVal's performance mode.
 void apply_motion_classes(Rml::ElementDocument* document, bool performance)
@@ -146,7 +181,8 @@ const char* document_name(Screen screen)
     case Screen::settings: return "ui/screens/settings.rml";
     case Screen::collection: return "ui/screens/collection.rml";
     case Screen::calibration: return "ui/screens/calibration_lab.rml";
-    case Screen::agent_picker: return "ui/screens/agent_picker.rml";
+    case Screen::agent_picker:
+    case Screen::server_agent_picker: return "ui/screens/agent_picker.rml";
     case Screen::creator: return "ui/screens/creator.rml";
     case Screen::pause: return "ui/screens/pause.rml";
     case Screen::results: return "ui/screens/results.rml";
@@ -182,6 +218,8 @@ void PlayerScreens::update_combat_report()
     set_text(document_, "cr-killer-name", markup(r.killer_player_name));
     set_text(document_, "cr-killer-hp", markup(combat_killer_status(r)));
     set_text(document_, "cr-killer-weapon", markup(r.killer_weapon_name));
+    set_text(document_, "cr-reaction", r.killer_reaction_ms
+        ? std::format("{} ms reaction", *r.killer_reaction_ms) : std::string{});
 
     const bool has_decal = has_asset("/ui/hud/combat_report/decal_corner.png");
     for (const char* id : {"cr-decal-left", "cr-decal-right"}) {
@@ -197,8 +235,7 @@ void PlayerScreens::update_combat_report()
 
     std::string rows;
     for (const auto& opp : r.opponents) {
-        auto portrait = combat_report_agent_texture(opp.agent_id, opp.agent_color);
-        if (!has_asset(portrait)) portrait = combat_report_agent_texture(opp.agent_id);
+        const auto portrait = agent_portrait_texture(opp.agent_id, opp.agent_color);
         const auto weapon = combat_report_weapon_texture(opp.weapon_id);
         const auto portrait_rml = !has_asset(portrait)
             ? std::string()
@@ -263,8 +300,8 @@ void PlayerScreens::update_combat_report()
             "<div class='cr-bar-in'></div>"
             "</div>"
             "</div>",
-            side_cls(false, opp.damage_dealt),
-            arrow_rml(false, opp.damage_dealt),
+            side_cls(opp.eliminated, opp.damage_dealt),
+            arrow_rml(opp.eliminated, opp.damage_dealt),
             std::lround(opp.damage_dealt),
             nums_rml(opp.hits_dealt),
             doll_rml("cr-doll-out", opp.hits_dealt),
@@ -359,8 +396,36 @@ void PlayerScreens::set_text(Rml::ElementDocument* doc, const char* id, const st
         return;
     }
     if (auto* element = doc->GetElementById(id)) {
-        element->SetInnerRML(rml);
+        set_text_if_changed(*element, rml);
     }
+}
+
+static bool labels_changed = false;
+
+// Markup and screen code write many labels as plain English text. Chat keeps what people typed.
+static void translate_labels(Rml::Element& element, const I18nCatalog& catalog)
+{
+    if (element.GetId().ends_with("chat-log") || element.GetId() == "home-chat-menu" ||
+        element.GetId() == "home-chat-recipient") return;
+    if (auto* text = rmlui_dynamic_cast<Rml::ElementText*>(&element)) {
+        std::string key;
+        std::istringstream words(text->GetText());
+        for (std::string word; words >> word;) key += (key.empty() ? "" : " ") + word;
+        if (const auto* found = catalog.exact(key)) text->SetText(*found);
+        return;
+    }
+    for (int i = 0; i < element.GetNumChildren(); ++i) translate_labels(*element.GetChild(i), catalog);
+}
+
+bool PlayerScreens::set_text_if_changed(Rml::Element& element, const std::string& rml)
+{
+    const auto* last_rml = element.GetAttribute("data-rendered-rml");
+    if (last_rml && last_rml->GetType() == Rml::Variant::STRING &&
+        last_rml->GetReference<Rml::String>() == rml) return false;
+    element.SetInnerRML(rml);
+    element.SetAttribute("data-rendered-rml", rml);
+    labels_changed = true;
+    return true;
 }
 
 bool has_imgui_preference(const std::filesystem::path& settings)
@@ -397,8 +462,140 @@ PlayerScreens::PlayerScreens(Menus& menus, const av::D3D11Renderer& renderer)
       i18n_(I18nCatalog::load(data_, menus.ui_prefs_.language)),
       catalog_(CollectionCatalog::load(data_))
 {
+    const auto capture = Menus::lobby_capture_view();
+    home_active_ = capture.empty() || capture == "home";
+    practice_active_ = capture == "practice";
     ensure_playlist_elements_registered();
     register_creator_detail_element();
+}
+
+// Style sheets are recolored as they load, so a theme change reloads the open document.
+void PlayerScreens::install_menu_header()
+{
+    if ((screen_ == Screen::collection && menus_.return_to_ == Screen::pause) ||
+        (screen_ == Screen::settings && (menus_.match_settings() || menus_.return_to_ == Screen::pause))) return;
+
+    auto* bar = document_->QuerySelector(".tb");
+    if (!bar && screen_ != Screen::creator && screen_ != Screen::online && screen_ != Screen::servers &&
+        screen_ != Screen::duel_lobby && screen_ != Screen::results && screen_ != Screen::duel_summary) return;
+    auto header = document_->CreateElement("div");
+    header->SetId("lab-header");
+    const auto tab = [&](std::string_view label, std::string_view action, bool selected) {
+        return std::format("<button class='lab-nav-button{}' action='{}'><span id='{}-label'>{}</span></button>",
+                           selected ? " on" : "", action, action, t(label));
+    };
+    const bool playlists = screen_ == Screen::drills &&
+        (pending_playlist_tab_.value_or(lobby_picks_.map == "Playlists") ||
+         Menus::lobby_capture_view() == "playlists" || Menus::lobby_capture_view() == "playlist-edit");
+    const bool workshop = screen_ == Screen::creator && (open_workshop_from_header_ || workshop_open_ ||
+        Menus::lobby_capture_view().starts_with("workshop"));
+    header->SetInnerRML(
+        "<div id='lab-brand' class='lab-brand' role='img' aria-label='AimVal'>AimVal</div>"
+        "<div class='lab-nav' role='navigation'>" +
+        tab("Home", "nav-home", screen_ == Screen::drills && home_active_) +
+        tab("Drills", "nav-drills", screen_ == Screen::drills && !home_active_ && !practice_active_ && !playlists) +
+        tab("Practice", "nav-practice", screen_ == Screen::drills && practice_active_) +
+        tab("Playlists", "nav-playlists", playlists) +
+        tab("Collection", "collection", screen_ == Screen::collection) +
+        tab("Creator", "nav-creator-page", screen_ == Screen::creator && !workshop) +
+        tab("Workshop", "nav-workshop", workshop) +
+        tab("Calibration", "calibration", screen_ == Screen::calibration) +
+        "</div><div id='lab-utility' class='lab-utility'>"
+        "<button id='lab-profile' class='lab-utility-button' action='nav-profile' aria-label='Discord profile'>"
+        "<svg class='lab-icon lab-account-icon' src='/ui/screens/chrome/account.svg'/><span id='lab-profile-label'>" +
+        (menus_.account_signed_in() ? markup(menus_.account_profile_.effective_name()) : t("Discord sign in")) +
+        "</span></button><button class='lab-utility-button lab-icon-button" +
+        std::string(screen_ == Screen::settings ? " on" : "") +
+        "' action='settings' aria-label='Settings'><svg class='lab-icon' src='/ui/screens/chrome/settings.svg'/></button>"
+        "<button class='lab-utility-button lab-icon-button' action='quit' aria-label='Quit'>"
+        "<svg class='lab-icon' src='/ui/screens/chrome/exit.svg'/></button></div>");
+    auto* installed = document_->InsertBefore(std::move(header), document_->GetChild(0));
+    apply_title_brand(ui_, installed->GetElementById("lab-brand"));
+    document_->SetClass("lab-shell", true);
+    if (bar) {
+        bar->SetClass("lab-context", true);
+        if (screen_ == Screen::drills) {
+            auto* online = bar->GetElementById("nav-online");
+            auto* tools = bar->QuerySelector(".tb-end");
+            if (online && tools) {
+                bar->InsertBefore(online->GetParentNode()->RemoveChild(online), tools);
+                for (auto* control : {tools->GetElementById("ml-hours"), tools->QuerySelector(".tb-sens"),
+                                      tools->GetElementById("nav-updates"), tools->GetElementById("btn-duels-drawer"),
+                                      tools->GetElementById("quick-start")}) {
+                    if (control) tools->AppendChild(tools->RemoveChild(control));
+                }
+            }
+        }
+        if (auto* profile = bar->QuerySelector(".profile-anchor")) {
+            auto* utility = installed->GetElementById("lab-utility");
+            auto* placeholder = utility->GetElementById("lab-profile");
+            utility->InsertBefore(profile->GetParentNode()->RemoveChild(profile), placeholder);
+            utility->RemoveChild(placeholder);
+        }
+    }
+
+    install_menu_backdrop();
+}
+
+void PlayerScreens::install_menu_backdrop()
+{
+    const bool home = document_->GetElementById("home-screen") != nullptr;
+    if (!home && !ui_.has_asset("ui/menu/lab-home-poster.jpg")) return;
+    auto backdrop = document_->CreateElement("div");
+    backdrop->SetClass("lab-backdrop", true);
+    backdrop->SetAttribute("aria-hidden", "true");
+    const auto motion = home
+        ? "<menu-clip class='home-backdrop-clip' src='@installed-home-movie' continuous=''/>"
+        : "";
+    backdrop->SetInnerRML(std::format("<div id='lab-backdrop-art' class='lab-backdrop-art'/>{}"
+                                      "<div class='lab-backdrop-shade'/>", motion));
+    document_->InsertBefore(std::move(backdrop), document_->GetChild(0));
+}
+
+void PlayerScreens::update_pause_map_art(Rml::Element& element, const std::string& map)
+{
+    if (element.GetAttribute<Rml::String>("art-map", {}) == map) return;
+    element.SetAttribute("art-map", map);
+    const auto key = "ui/menu/maps/" + map + "-large.jpg";
+    auto asset = ui_.has_asset(key) ? "/" + key : cover(map);
+    if (asset.empty() && element.IsClassSet("home-shelf-photo")) asset = "/ui/menu/home/cover-training.png";
+    element.SetClass("has-art", !asset.empty());
+    if (element.GetTagName() == "menu-clip") {
+        element.SetAttribute("still", asset);
+        return;
+    }
+    if (asset.empty()) element.RemoveProperty("decorator");
+    else element.SetProperty("decorator", std::format("image({} cover)", asset));
+}
+
+void PlayerScreens::apply_theme()
+{
+    bool dark = true;
+    if (menus_.ui_prefs_.theme == "System") {
+        DWORD light{}, size = sizeof(light);
+        dark = RegGetValueW(HKEY_CURRENT_USER, L"Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize",
+                            L"AppsUseLightTheme", RRF_RT_REG_DWORD, nullptr, &light, &size) != ERROR_SUCCESS || !light;
+    }
+    const Theme& theme = resolve_theme(menus_.ui_prefs_.theme, dark);
+    if (theme_ == &theme) {
+        return;
+    }
+    theme_ = &theme;
+    creator_place_loaded_.clear();
+    set_tool_icon_theme(theme.accent, theme.text);
+    ui_.set_asset_filter([&theme](std::string_view name, std::string content) {
+        return themed_asset(name, std::move(content), theme);
+    });
+    if (document_) {
+        if (auto* body = document_->GetElementById("st-body")) {
+            pending_scroll_ = body->GetScrollTop();
+        }
+        document_->RemoveEventListener("blur", this, true);
+        document_->Close();
+        document_ = nullptr;
+        // Unload now so the logo is not served from the closing document's cache.
+        ui_.context().Update();
+    }
 }
 
 void PlayerScreens::reload_locale()
@@ -474,8 +671,15 @@ void PlayerScreens::apply_translations()
              std::pair{"nav-creator-l", "Creator"}, std::pair{"nav-online-l", "Online"},
              std::pair{"nav-collection-l", "Collection"},
              std::pair{"nav-calibration-l", "Calibration"},
-             std::pair{"nav-settings-l", "Settings"}}) {
+             std::pair{"nav-settings-l", "Settings"}, std::pair{"nav-drills-label", "Drills"},
+             std::pair{"nav-practice-label", "Practice"},
+             std::pair{"nav-playlists-label", "Playlists"}, std::pair{"collection-label", "Collection"},
+             std::pair{"nav-creator-page-label", "Creator"}, std::pair{"nav-workshop-label", "Workshop"},
+             std::pair{"calibration-label", "Calibration"}}) {
         translate_id(id, label);
+    }
+    if (!menus_.account_signed_in()) {
+        translate_id("lab-profile-label", "Discord sign in");
     }
     if (screen_ == Screen::drills) {
         translate_id("quick-start", "Quick start");
@@ -495,6 +699,7 @@ void PlayerScreens::apply_translations()
         translate_id("lbl-hit-rate", "Hit rate");
         translate_id("lbl-kills", "Kills");
         translate_id("lbl-records", "Rank records");
+        translate_id("lbl-more-drills", "More on this map");
         translate_id("btn-retry", "Play again");
         translate_id("btn-leave", "Drills");
     } else if (screen_ == Screen::match_overlay) {
@@ -508,39 +713,147 @@ void PlayerScreens::apply_translations()
         translate_id("nav-back", "Back");
     } else if (screen_ == Screen::collection) {
         translate_id("nav-quit", "Quit");
-    } else if (screen_ == Screen::agent_picker) {
+    } else if (screen_ == Screen::agent_picker || screen_ == Screen::server_agent_picker) {
         translate_id("ap-title", "Pick your agent");
-        translate_id("ap-close", "Close");
-        translate_id("ap-hint", "1 / 2 / 3 / 4 / 5 or click to pick, N or Esc to close");
+        translate_id("ap-close", "Back");
+        translate_id("ap-confirm", screen_ == Screen::server_agent_picker && !menus_.match_agent_picker_open()
+            ? "Join server" : "Select agent");
     }
 }
 
 void PlayerScreens::update_online()
 {
-    std::string maps, ranks, weapons = "<option value='any'>Any</option>";
+    auto* map_select = static_cast<Rml::ElementFormControlSelect*>(document_->GetElementById("room-map"));
+    if (map_select->GetNumOptions() != 0) return;
+    std::string ranks, weapons = "<option value='any'>Default (Vandal)</option>";
+    map_select->Add("Random", "random");
     for (const auto& map : menus_.maps_) {
         if (av::net::map_assets(map)) {
-            maps += std::format("<option value='{}'>{}</option>", markup(map),
-                                markup(menus_.map_name(map)));
+            const auto index = map_select->Add(markup(menus_.map_name(map)), map);
+            if (auto* option = map_select->GetOption(index)) update_pause_map_art(*option, map);
         }
     }
     for (const auto index : duel_bot_display_order) {
         const auto rank = duel_bot_ids[index];
         ranks += std::format("<option value='{}'>{}</option>", rank, duel_bot_label(rank));
     }
-    set_text(document_, "room-map", maps);
+    map_select->SetValue(menus_.settings_.duel_map);
+    if (map_select->GetValue().empty()) map_select->SetSelection(0);
+    update_pause_map_art(*document_->GetElementById("room-map-photo"), map_select->GetValue());
     set_text(document_, "room-rank", ranks);
-    const auto rules = av::read_json(data_ / "rulesets/duels.json");
-    for (const auto& tier : rules.at("loadouts")) {
-        const auto label = tier.at("name").get<std::string>();
-        for (const auto& entry : tier.at("weapons")) {
-            const auto weapon = entry.get<std::string>();
-            weapons += std::format("<option value='{}' {}>{} / {}</option>",
-                markup(weapon), weapon == "vandal" ? "selected='selected'" : "",
-                markup(label), markup(title_case(weapon)));
-        }
+    for (const auto& [tier, list] : menus_.duel_weapon_tiers_) {
+        for (const auto& weapon : list)
+            weapons += std::format("<option value='{}'>{}</option>", markup(weapon), markup(title_case(weapon)));
+        weapons += std::format("<option value='random-{}'>Random from {}</option>", markup(tier), markup(tier));
     }
     set_text(document_, "room-weapon", weapons);
+    static_cast<Rml::ElementFormControl*>(document_->GetElementById("room-weapon"))
+        ->SetValue(menus_.settings_.duel_weapon);
+    static_cast<Rml::ElementFormControl*>(document_->GetElementById("room-rank"))
+        ->SetValue(std::string(duel_bot_ids.at(menus_.settings_.duel_bot_rank)));
+}
+
+void PlayerScreens::update_host_controls()
+{
+    const auto value = [&](const char* id) {
+        return static_cast<Rml::ElementFormControl*>(document_->GetElementById(id))->GetValue();
+    };
+    const auto route = host_room_route(value("room-mode"), value("room-format"),
+        menus_.settings_.duel_friend_server == 1, menus_.settings_.duel_bot_server == 0);
+    const bool solo = route == HostRoomRoute::solo_local || route == HostRoomRoute::solo_official;
+    const bool deathmatch = route == HostRoomRoute::deathmatch;
+    const bool quick = route == HostRoomRoute::quick_host;
+    const bool pc = quick || route == HostRoomRoute::solo_local;
+    auto* pc_button = document_->GetElementById("room-pc");
+    pc_button->SetAttribute("aria-pressed", pc ? "true" : "false");
+    document_->GetElementById("room-nae")->SetAttribute("aria-pressed", pc ? "false" : "true");
+    const bool open_duels = route == HostRoomRoute::open_duels;
+    const bool signed_in = menus_.account_signed_in();
+    const auto visible = [&](const char* id, bool show) {
+        document_->GetElementById(id)->SetClass("hidden", !show);
+    };
+    visible("room-format-field", open_duels || route == HostRoomRoute::duel_lobby);
+    visible("room-visibility-field", quick && signed_in && menus_.quick_host_public_ok());
+    visible("room-capacity-field", quick && menus_.quick_host_arena_ok());
+    visible("room-rank-field", solo);
+    visible("room-weapon-field", !deathmatch && !open_duels);
+    auto* button = document_->GetElementById("room-host");
+    const bool sign_in = !solo && !signed_in && (!pc || !menus_.quick_host_guest_ok());
+    set_text_if_changed(*button, sign_in && (!quick || menus_.quick_host_enabled()) ? "Sign in to host" :
+        solo ? "Play Solo Duels" : deathmatch ? "Host Deathmatch" : quick ? "Host on this PC" :
+        open_duels ? "Host open server" : "Host 1v1 lobby");
+    const bool unavailable = quick && !menus_.quick_host_enabled();
+    const bool online_busy = menus_.connecting || menus_.party_busy || !menus_.party_command.is_null();
+    const bool busy = menus_.quick_host_active() || online_busy;
+    if (unavailable || busy) button->SetAttribute("disabled", "");
+    else button->RemoveAttribute("disabled");
+    for (const auto* id : {"room-nae", "room-pc", "room-mode", "room-map", "room-format",
+                          "room-visibility", "room-capacity", "room-rank", "room-weapon"}) {
+        auto* field = document_->GetElementById(id);
+        const bool location = field == pc_button || field->GetId() == "room-nae";
+        const bool disabled = (location ? online_busy : busy) || (deathmatch && field == pc_button);
+        if (disabled != field->HasAttribute("disabled")) {
+            if (disabled) field->SetAttribute("disabled", "");
+            else field->RemoveAttribute("disabled");
+        }
+    }
+    set_text_if_changed(*document_->GetElementById("room-host-status"),
+        unavailable ? "Hosting on this PC is unavailable. Choose Official (NAE) or try again." :
+        menus_.account_.signing_in() ? "Waiting for Discord sign-in..." :
+        !menus_.account_.message.empty() ? markup(menus_.account_.message) :
+        quick && menus_.duel_quick_relay_only_ ? "Friends connect through a relay that hides your IP." : "");
+    const bool joining = menus_.quick_host && menus_.quick_host->role() == QuickHostSession::Role::guest;
+    update_quick_status("room-quick-status", quick && !joining);
+    update_quick_status("room-join-status", joining);
+}
+
+void PlayerScreens::host_online_room()
+{
+    if (menus_.connecting || menus_.party_busy || !menus_.party_command.is_null() || menus_.quick_host_active()) return;
+    room_join_feedback_ = false;
+    menus_.error({});
+    const auto value = [&](const char* id) {
+        return static_cast<Rml::ElementFormControl*>(document_->GetElementById(id))->GetValue();
+    };
+    auto& settings = menus_.settings_;
+    const auto route = host_room_route(value("room-mode"), value("room-format"),
+        settings.duel_friend_server == 1, settings.duel_bot_server == 0);
+    const bool solo = route == HostRoomRoute::solo_local || route == HostRoomRoute::solo_official;
+    const bool deathmatch = route == HostRoomRoute::deathmatch;
+    const bool quick = route == HostRoomRoute::quick_host;
+    if (!solo && !menus_.account_signed_in() && (!quick || !menus_.quick_host_guest_ok())) {
+        menus_.account_action("account-sign-in");
+        return;
+    }
+    const bool lobby = route == HostRoomRoute::duel_lobby;
+    const auto map = value("room-map");
+    const auto weapon = value("room-weapon");
+    RoomRequest request{{}, map, deathmatch ? "deathmatch" :
+        solo || lobby || quick ? "duels" : "duelpool",
+        solo ? value("room-rank") : std::string{}, solo || lobby || quick ? weapon : std::string{}};
+    const auto rank = std::ranges::find(duel_bot_ids, request.bot);
+    menus_.resolve_room_loadout(request);
+    if (!av::net::map_assets(request.map) || (solo && rank == duel_bot_ids.end())) {
+        menus_.error("Select a supported map and opponent.");
+        return;
+    }
+    settings.duel_map = map;
+    if (solo || lobby || quick) settings.duel_weapon = weapon;
+    if (solo) settings.duel_bot_rank = static_cast<int>(rank - duel_bot_ids.begin());
+    menus_.save();
+    if (quick) {
+        const bool public_room = menus_.account_signed_in() && menus_.quick_host_public_ok() &&
+            value("room-visibility") == "public";
+        const auto* capacity = static_cast<Rml::ElementFormControlInput*>(document_->GetElementById("room-capacity"));
+        menus_.start_quick_host(std::move(request), public_room,
+            static_cast<std::size_t>(std::clamp(std::stoi(capacity->GetValue()), 2, 8)));
+        return;
+    }
+    request.local = route == HostRoomRoute::solo_local;
+    if (request.local && request.weapon == "any") request.weapon = "vandal";
+    menus_.room_request = std::move(request);
+    if (lobby) menus_.duel_lobby_action("host");
+    else action_ = MenuAction::connect;
 }
 
 void PlayerScreens::draw_online_hud(const av::D3D11Renderer& renderer, const std::string& status)
@@ -560,44 +873,107 @@ bool PlayerScreens::has_asset(std::string_view virtual_path) const
     return ui_.has_asset(virtual_path);
 }
 
-// openVaim split loading screen: title, minimap and stages left, map art right.
+// Full-screen map intro. The image motion is decorative, while the current
+// text/phase comes from actual load events. The plan worker owns only copies.
 void PlayerScreens::update_loading()
 {
     const bool room = screen_ == Screen::connecting;
     const bool changing = !room && !menus_.connecting_map.empty();
+    const bool authored = !room && !changing;
+    const auto selection = authored ? menus_.loading_drill : std::nullopt;
+    const auto selected = authored ? std::make_optional(selection ? selection->drill : menus_.selected()) : std::nullopt;
     const auto map = !menus_.connecting_map.empty() ? menus_.connecting_map
-        : room ? menus_.room_request.map : menus_.selected().map;
+        : room ? menus_.room_request.map : selected ? selected->map : std::string{};
     const auto map_label = map.empty() ? std::string{} : t(menus_.map_name(map));
-    set_text(document_, "drill-name", room || changing
-        ? (map_label.empty() ? t("Duel") : map_label) : markup(menus_.selected().name));
+    set_text(document_, "loading-map-title", map_label.empty()
+        ? t(room ? "Duel" : "Training") : map_label);
+    set_text(document_, "loading-mode", t(room ? "ONLINE MATCH" : changing ? "MAP CHANGE" : "TRAINING DRILL"));
+    set_text(document_, "drill-name", selected ? markup(selected->name) : "");
+    const auto show = [&](const char* id, bool visible) {
+        if (auto* element = document_->GetElementById(id)) {
+            if (visible) element->RemoveProperty("display");
+            else element->SetProperty("display", "none");
+        }
+    };
+    show("drill-name", selected.has_value());
 
-    // port: app/site/next/js/ChJ6FlD4.js loading-art-v1 @91eb5be.
     const std::string special = room ? "duel"
         : map.starts_with("aimrush") ? "aimrush" : map == "fastreflex" ? "fastaim" : "";
-    std::string image;
-    if (!special.empty()) {
+    const auto photo = "ui/menu/maps/" + map + "-large.jpg";
+    std::string image = map.empty() || !has_asset(photo) ? std::string{} : "/" + photo;
+    if (image.empty() && !special.empty()) {
         const auto key = "local/loading/maps/" + special
             + (room ? ".loading.webp" : ".cover.webp");
         if (has_asset(key)) image = "/" + key;
     }
     if (image.empty()) image = cover(map);
-    const auto show = [&](const char* id, bool visible) {
-        if (auto* element = document_->GetElementById(id)) {
-            element->SetProperty("display", visible ? "block" : "none");
-        }
-    };
-    if (auto* art = document_->GetElementById("cover"); art && !image.empty()) {
-        art->SetAttribute("src", image);
+    if (auto* art = document_->GetElementById("cover")) {
+        if (image.empty()) art->RemoveAttribute("still");
+        else if (art->GetAttribute<Rml::String>("still", {}) != image)
+            art->SetAttribute("still", image);
     }
     show("cover", !image.empty());
     show("cover-fallback", image.empty());
-    if (image.empty() && !map_label.empty()) set_text(document_, "cover-fallback", map_label);
-    const auto plan = "aim-maps/" + map + ".minimap.png";
-    const bool has_plan = !map.empty() && has_asset(plan);
-    if (auto* minimap = document_->GetElementById("minimap"); minimap && has_plan) {
-        minimap->SetAttribute("src", "/" + plan);
+    if (image.empty()) set_text(document_, "cover-fallback", map_label);
+
+    // Generate themed art off the presentation thread. When projection is
+    // unavailable, return a plain themed image rather than flashing the raw HUD map.
+    const auto key = std::format("{}|{}|{}|{}|{}", loading_plan_serial_, menus_.loading_drill_serial, map,
+        selected ? selected->id : std::string{}, theme_ ? theme_->name : "");
+    if (key != loading_plan_key_) {
+        loading_plan_key_ = key;
+        loading_plan_art_.clear();
+        loading_plan_bots_ = 0;
+        loading_plan_starts_ = 0;
     }
-    show("minimap", has_plan);
+    if (theme_ && !loading_plan_future_.valid() && loading_plan_attempted_ != key) {
+        loading_plan_attempted_ = key;
+        try {
+            const auto data = data_;
+            const auto cache = lobby_cache_dir();
+            const auto theme = *theme_;
+            // Replay and recording can use an in-memory scenario rather than
+            // the selected file. Show plain map art instead of guessing marks.
+            loading_plan_future_ = std::async(std::launch::async,
+                [data, cache, theme, key, map, selection]() -> LoadingPlanResult {
+                    try {
+                        av::sim::DrillPlan plan;
+                        if (!map.empty()) plan.map = map;
+                        if (selection && selection->authored_preview) {
+                            try {
+                                DrillLaunchOptions launch;
+                                launch.start_weapon = selection->start_weapon;
+                                launch.tweaks = selection->tweaks;
+                                launch.aim_rush = selection->aim_rush;
+                                plan = build_loading_drill_plan(data.parent_path(), selection->drill, launch);
+                            } catch (...) {
+                                // Actual loader reports the error; an optional
+                                // preview must not replace it or the plain map.
+                            }
+                        }
+                        const auto bots = static_cast<unsigned>(std::ranges::count_if(plan.bots,
+                            [](const auto& group) { return !group.empty(); }));
+                        const auto starts = static_cast<unsigned>(plan.starts.size());
+                        if (!plan.map && !bots && !starts && plan.floor.empty() && plan.boxes.empty())
+                            return {key, {}, 0, 0};
+                        const auto art = ensure_drill_plan_png(cache, data, plan,
+                            selection ? selection->drill.id : map, true, theme, true);
+                        if (!art.empty()) return {key, art, bots, starts};
+                        return {key, ensure_loading_map_fallback_png(data, map, theme), 0, 0};
+                    } catch (...) { return {key, {}, 0, 0}; }
+                });
+        } catch (...) {
+            // No optional worker allocation or path error may disable Rml.
+        }
+    }
+    const bool generated = !loading_plan_art_.empty() && has_asset(loading_plan_art_);
+    const auto plan = generated ? loading_plan_art_ : std::string{};
+    if (auto* minimap = document_->GetElementById("minimap"); minimap && !plan.empty() &&
+        minimap->GetAttribute<Rml::String>("data-plan", {}) != plan) {
+        minimap->SetProperty("decorator", std::format("image(/{} contain)", plan));
+        minimap->SetAttribute("data-plan", plan);
+    }
+    show("minimap", !plan.empty());
 
     const std::vector<std::string_view> steps = room
         ? std::vector<std::string_view>{"Connecting to room", "Loading map", "Waiting for players"}
@@ -605,49 +981,47 @@ void PlayerScreens::update_loading()
         : std::vector<std::string_view>{"Loading map", "Preparing drill", "Entering"};
     const int count = static_cast<int>(steps.size());
     const int step = std::clamp(menus_.loading_step, 0, count - 1);
-    set_text(document_, "loading-status", t(steps[step]));
+    const bool ready = menus_.loading_fill >= 1.f;
+    set_text(document_, "loading-status", ready ? t("Ready") : t(steps[step]));
     std::string list;
     for (int i = 0; i < count; ++i) {
-        list += std::format("<div class='loading-step {}'><span>{}</span>{}</div>",
-                            i == step ? "es-text" : i < step ? "es-soft" : "es-muted",
-                            i + 1, t(steps[i]));
+        list += std::format("<div class='loading-step {}'><span class='loading-step-dot'></span><span>{}</span></div>",
+            ready || i < step ? "is-complete" : i == step ? "is-current" : "", t(steps[i]));
     }
     set_text(document_, "loading-steps", list);
 }
 
-// The frame loop owns progress. Only the decorative motion uses wall time.
 void PlayerScreens::tick_loading_motion()
 {
+    if (loading_plan_future_.valid() &&
+        loading_plan_future_.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
+        try {
+            auto result = loading_plan_future_.get();
+            if (result.key == loading_plan_key_) {
+                loading_plan_art_ = std::move(result.art);
+                loading_plan_bots_ = result.bots;
+                loading_plan_starts_ = result.starts;
+            }
+        } catch (...) {
+            // Future startup or execution failures leave the plain fallback.
+        }
+        // Update only on completion. A stale worker result can never replace
+        // the current destination; update_loading queues its request instead.
+        update_loading();
+    }
     const bool motion = !ui_reduced_motion() &&
         menus_.settings_.interface_mode != InterfaceMode::performance;
     const auto now = std::chrono::steady_clock::now();
-
-    const bool room = screen_ == Screen::connecting;
-    const std::string destination =
-        std::string(room ? "room:" : "local:") + menus_.connecting_map;
-    if (!loading_motion_started_ || destination != loading_destination_) {
+    if (!loading_motion_started_ || loading_plan_key_ != loading_destination_) {
         loading_motion_started_ = true;
-        loading_destination_ = destination;
+        loading_destination_ = loading_plan_key_;
         loading_started_at_ = now;
     }
-
-    // Wall clock, as the upstream CSS animation: a frame long after the previous
-    // present skips ahead instead of freezing the segment between draws.
-    const float elapsed =
-        std::chrono::duration<float>(now - loading_started_at_).count();
-
-    const float target = menus_.loading_fill >= 0.f ? menus_.loading_fill * 100.f : -1.f;
-    if (auto* track = document_->GetElementById("loading-track")) {
-        track->SetClass("is-unknown", target < 0.f);
-    }
-    if (auto* fill = document_->GetElementById("loading-fill")) {
-        fill->SetProperty("width", std::format("{:.2f}%", std::clamp(target, 0.f, 100.f)));
-    }
-    if (auto* sweep = document_->GetElementById("loading-sweep")) {
-        const auto [left, right] = loading::visible_sweep(elapsed + .55f, motion);
-        sweep->SetProperty("left", std::format("{:.2f}%", left * 100.f));
-        sweep->SetProperty("width", std::format("{:.2f}%", (right - left) * 100.f));
-    }
+    const float elapsed = std::chrono::duration<float>(now - loading_started_at_).count();
+    if (auto* cover = document_->GetElementById("cover"))
+        cover->SetAttribute("crop-zoom", loading::cinematic_zoom(elapsed, motion));
+    if (auto* pulse = document_->GetElementById("loading-pulse"))
+        pulse->SetProperty("opacity", std::format("{:.3f}", loading::status_pulse(elapsed, motion)));
 }
 
 void PlayerScreens::update_duel_lobby()
@@ -655,16 +1029,17 @@ void PlayerScreens::update_duel_lobby()
     const auto& lobby = menus_.party_state;
     if (lobby.is_null()) return;
     const auto map = lobby.at("map").get<std::string>();
-    const auto image = cover(map);
-    set_text(document_, "duel-map", std::format(
-        "{}<div class='duel-map-label es-scrim'><strong>{}</strong><span class='es-soft'>{}</span></div>",
-        image.empty() ? "" : std::format("<img src='{}'/>", markup(image)),
+    update_pause_map_art(*document_->GetElementById("duel-map-photo"), map);
+    if (auto* backdrop = document_->GetElementById("lab-backdrop-art")) update_pause_map_art(*backdrop, map);
+    set_text(document_, "duel-map-label", std::format(
+        "<strong>{}</strong><span>{}</span>",
         markup(lobby.at("mapName").get<std::string>()),
         markup(title_case(lobby.at("weapon").get<std::string>()))));
     set_text(document_, "match-code", markup(lobby.at("code").get<std::string>()));
     const auto& players = lobby.at("players");
     const bool host = lobby.value("host", false);
     const auto& bot = lobby.at("bot");
+    const bool abilities = lobby.value("abilities", false);
     const auto show_seconds = [&](const char* key, std::string_view fallback) {
         const auto& seconds = lobby.at(key);
         return seconds.is_null() ? std::string(fallback) : seconds.dump();
@@ -675,6 +1050,7 @@ void PlayerScreens::update_duel_lobby()
         settings->SetAttribute("revision", revision);
         const int scenes = lobby.at("scenes").get<int>();
         if (host) {
+            constexpr std::string_view scene_default = "Scene default";
             const auto option = [](std::string_view id, std::string_view label, bool selected) {
                 return std::format("<option value='{}'{}>{}</option>", markup(id),
                     selected ? " selected='selected'" : "", markup(label));
@@ -704,8 +1080,11 @@ void PlayerScreens::update_duel_lobby()
             }
             const auto timing = [&](const char* id, const char* title, const char* key) {
                 return field(id, title, std::format(
+                    "<div class='duel-timing-input'>"
                     "<input class='es-input' id='{}' type='text' maxlength='12' "
-                    "placeholder='Scene default' value='{}'/>", id, show_seconds(key, "")));
+                    "placeholder='{}' value='{}'/>"
+                    "<span class='duel-timing-placeholder es-muted' aria-hidden='true'>{}</span></div>",
+                    id, scene_default, show_seconds(key, ""), scene_default));
             };
             auto controls = select("party-map", "Map", std::move(maps)) +
                 select("party-weapon", "Weapon", std::move(weapons)) +
@@ -719,48 +1098,51 @@ void PlayerScreens::update_duel_lobby()
                 }
                 controls += select("party-bot", "Solo opponent", std::move(ranks));
             }
+            controls += field("party-abilities", "Abilities", std::format(
+                "<button id='party-abilities' action='party-abilities' aria-pressed='{}' class='es-control'>{}</button>",
+                abilities ? "true" : "false", abilities ? "On" : "Off"));
             controls += timing("party-freeze", "Freeze (s)", "freezeSeconds") +
                         timing("party-limit", "Time limit (s)", "timeLimitSeconds");
-            controls += "<div class='duel-actions'><button action='party-timing' "
+            controls += "<div class='duel-actions duel-timing-actions'><button action='party-timing' "
                         "class='es-control'>Apply timing</button>";
             if (players.size() == 2)
                 controls += "<button action='party-kick' class='es-control'>Kick guest</button>";
             settings->SetInnerRML("<div class='duel-settings'>" + controls + "</div></div>");
         } else {
             settings->SetInnerRML(std::format(
-                "<div class='duel-settings es-soft'>Scenes: {}<br/>Freeze (s): {}<br/>"
-                "Time limit (s): {}</div>",
+                "<div class='duel-settings-summary es-soft'><div>Scenes: {}</div>"
+                "<div>Freeze (s): {}</div><div>Time limit (s): {}</div><div>Abilities: {}</div></div>",
                 scenes ? std::to_string(scenes) : "Unlimited",
                 show_seconds("freezeSeconds", "Scene default"),
-                show_seconds("timeLimitSeconds", "Scene default")));
+                show_seconds("timeLimitSeconds", "Scene default"), abilities ? "On" : "Off"));
         }
     }
     set_text(document_, "duel-count", std::format("{}/2 players", players.size()));
-    static constexpr std::array<const char*, 8> color_names{
-        "Purple", "Blue", "Cyan", "Green", "Yellow", "Orange", "Pink", "Red"};
-    static constexpr std::array<const char*, 8> color_hexes{
-        "#B35DFF", "#3DA4F6", "#2EC6D3", "#89CA63", "#DECB37", "#EA8F5B", "#D780DC", "#ED499D"};
     std::string roster;
     bool ready = false;
     int own_color = std::clamp(menus_.settings_.duel_color, 0, 7);
+    std::string own_agent(normalize_duel_agent(menus_.settings_.duel_agent));
     // KAY/O baked in each Vulcan color (tools/ui/bake-kayo-colors.py); a plain swatch when missing.
     const bool kayo_colors = has_asset("/ui/kayo_colors/kayo_0.png");
-    const auto color_icon = [&](int index, const char* image_class) {
-        return duel_portrait_markup(index, image_class, kayo_colors);
+    const auto agent_icon = [&](std::string_view agent_id, int color_index, const char* image_class) {
+        if (agent_id == "hush" && !has_asset("/ui/hud/portraits/hush.png")) return std::string("Hush");
+        return duel_agent_portrait_markup(agent_id, color_index, image_class, kayo_colors);
     };
     for (const auto& player : players) {
         const bool you = player.at("you") == true;
         const bool member_ready = player.at("ready") == true;
         const int seat_color = std::clamp(player.value("color", 0), 0, 7);
+        const std::string seat_agent(normalize_duel_agent(player.value("agent", std::string{"vulcan"})));
         if (you) {
             ready = member_ready;
             own_color = seat_color;
+            own_agent = seat_agent;
         }
         roster += std::format(
             "<div class='duel-seat es-raised'><span class='duel-seat-name'>"
             "{}<span class='duel-seat-label'>{}{}</span></span>"
             "<span class='duel-seat-state {}'>{}</span></div>",
-            color_icon(seat_color, "duel-seat-kayo"),
+            agent_icon(seat_agent, seat_color, "duel-seat-kayo"),
             markup(player.at("name").get<std::string>()), you ? " (you)" : "",
             member_ready ? "es-green" : "es-muted", member_ready ? "Ready" : "Not ready");
     }
@@ -771,20 +1153,33 @@ void PlayerScreens::update_duel_lobby()
         roster += "<div class='duel-seat es-stage es-muted'>Open slot</div>";
     }
     set_text(document_, "duel-roster", roster);
-    std::string colors_markup;
-    for (int i = 0; i < 8; ++i) {
-        const std::string swatch = color_icon(i, "duel-kayo");
-        colors_markup += std::format(
-            "<button action='duel-color' index='{}' class='es-control duel-color-btn {} {}'>{}{}</button>",
-            i, kayo_colors ? "duel-color-kayo" : "", own_color == i ? "es-red-wash" : "", swatch,
-            color_names[i]);
+    set_text(document_, "duel-agent-name", std::string(duel_agent_display_name(own_agent)));
+    if (auto* swatch = document_->GetElementById("duel-vulcan-swatch")) {
+        swatch->SetProperty("background-color", duel_color_hexes[own_color]);
     }
-    set_text(document_, "duel-colors", colors_markup);
+    if (auto* color_select = dynamic_cast<Rml::ElementFormControlSelect*>(
+            document_->GetElementById("duel-vulcan-color"))) {
+        // RmlUi sends Change for every SetValue. Only a pick by the player may choose Vulcan.
+        updating_vulcan_color_ = true;
+        color_select->SetValue(std::to_string(own_color));
+        updating_vulcan_color_ = false;
+    }
+    std::string agents_markup;
+    for (const auto& agent : duel_agents) {
+        const std::string icon = agent_icon(agent.id, own_color, "duel-agent-img");
+        const bool selected = own_agent == agent.id;
+        const bool disabled = abilities && av::sim::agent_from_string(agent.id) == av::sim::AgentId::none;
+        agents_markup += std::format(
+            "<button action='duel-agent' field='{}' title='{}' class='es-control duel-agent-btn {}'{}>{}</button>",
+            agent.id, markup(agent.name), selected ? "es-red-wash" : "",
+            disabled ? " disabled='disabled'" : "", icon);
+    }
+    set_text(document_, "duel-agents", agents_markup);
     set_text(document_, "party-ready", ready ? "Unready" : "Ready");
     // The newest lines that fit the log; each name keeps its seat color.
     const auto& chat = menus_.duel_chat;
     if (auto* section = document_->GetElementById("duel-chat")) {
-        section->SetProperty("display", chat.supported() ? "block" : "none");
+        section->SetProperty("display", chat.supported() ? "flex" : "none");
     }
     constexpr std::size_t visible_chat_lines = 6;
     std::string chat_markup;
@@ -795,7 +1190,7 @@ void PlayerScreens::update_duel_lobby()
         chat_markup += std::format(
             "<div class='duel-chat-line'><span class='duel-chat-name' style='color: {};'>{}</span>"
             "<span class='es-soft'> {}</span></div>",
-            color_hexes[std::clamp(line.color, 0, 7)], markup(line.name), markup(line.text));
+            duel_color_hexes[std::clamp(line.color, 0, 7)], markup(line.name), markup(line.text));
     }
     if (chat_markup.empty()) chat_markup = "<div class='duel-chat-line es-muted'>No messages yet</div>";
     set_text(document_, "duel-chat-log", chat_markup);
@@ -807,33 +1202,6 @@ void PlayerScreens::send_lobby_chat()
     if (field && menus_.duel_lobby_chat(field->GetValue())) field->SetValue("");
 }
 
-std::string PlayerScreens::lobby_row(const nlohmann::json& entry) const
-{
-    const auto map = entry.at("map").get<std::string>();
-    const auto image = cover(map);
-    const auto blocked = directory::unavailable(entry);
-    const auto count = [&](const char* key) {
-        const int value = directory::number(entry, key);
-        return value < 0 ? std::string("?") : std::to_string(value);
-    };
-    const auto ping = directory::number(entry, "ping");
-    const auto detail = entry.value("arena", false)
-        ? std::string(menus_.map_name(map)) + (ping > 0 ? std::format("  {} ms", ping) : "")
-        : title_case(entry.value("weapon", ""));
-    const bool signed_in = menus_.account_signed_in();
-    return std::format(
-            "<div class='server-row es-raised'>{}<div class='server-map'><strong>{}</strong>"
-            "<span class='es-muted'>{}</span></div>"
-            "<span class='server-count es-soft'>{}/{}</span>"
-            "{}</div>",
-            image.empty() ? "" : std::format("<img class='server-thumb' src='{}'/>", markup(image)),
-            markup(entry.at("name").get<std::string>()),
-            markup(detail), count("count"), count("capacity"),
-            !blocked.empty() ? "<span class='server-blocked es-muted'>" + blocked + "</span>"
-            : std::format("<button action='join-server' code='{}' class='es-primary'{}>Join</button>",
-                          entry.value("code", ""), signed_in ? "" : " disabled='disabled'"));
-}
-
 void PlayerScreens::directory_action(const std::string& action, int index)
 {
     using Page = DuelAccount::Page;
@@ -843,9 +1211,8 @@ void PlayerScreens::directory_action(const std::string& action, int index)
     if (action == "dir-back") return menus_.server_back();
     if (action == "dir-cancel") return menus_.cancel_login();
     if (action == "dir-join") {
-        if (!menus_.account_signed_in()) return;
         const auto* field = static_cast<Rml::ElementFormControl*>(document_->GetElementById("directory-code"));
-        menus_.duel_lobby_action("join", field->GetValue());
+        join_browser_room(field->GetValue());
         return;
     }
     if (action == "dir-map") {
@@ -859,8 +1226,11 @@ void PlayerScreens::directory_action(const std::string& action, int index)
         menus_.server_open_ = !menus_.server_open_;
     } else if (action.starts_with("dir-sort-")) {
         const auto key = action.substr(9);
-        menus_.server_descending_ = menus_.server_sort_ == key && !menus_.server_descending_;
+        if (key != "name" && key != "map" && key != "count" && key != "ping") return;
+        // The fullest servers come first, the nearest ones too.
+        menus_.server_descending_ = menus_.server_sort_ == key ? !menus_.server_descending_ : key == "count";
         menus_.server_sort_ = key;
+        update_duel_panel_ = true;
     } else if (action == "dir-refresh" && a.page == Page::servers) {
         menus_.error({});
         menus_.refresh_duel_panel();
@@ -929,6 +1299,516 @@ void PlayerScreens::directory_action(const std::string& action, int index)
     }
 }
 
+static std::string server_name(const nlohmann::json& room)
+{
+    if (room.value("code", "") == "ARENA2") return "Duels";
+    auto name = room.value("name", "");
+    if (room.value("mode", "") == "deathmatch" && name.find("Deathmatch") == std::string::npos)
+        name = name.empty() ? "Deathmatch" : "Deathmatch / " + name;
+    return name;
+}
+
+void PlayerScreens::join_browser_room(std::string code)
+{
+    if (menus_.party_busy || menus_.connecting || !menus_.party_command.is_null() || menus_.quick_host_active()) return;
+    if (screen_ == Screen::online) room_join_feedback_ = true;
+    code = account_trim(code);
+    if (valid_quick_invite(code)) {
+        menus_.duel_lobby_action("play", code);
+        return;
+    }
+    code = directory::code_from_invite(code);
+    if (code.empty()) {
+        menus_.error("Enter a six-character room code or a valid invite.");
+        return;
+    }
+    if (!menus_.account_signed_in()) {
+        menus_.error("Sign in with Discord to join this server.");
+        return;
+    }
+    menus_.duel_lobby_action("play", code);
+}
+
+void PlayerScreens::update_quick_status(const char* id, bool show)
+{
+    auto* status = document_->GetElementById(id);
+    if (!status) return;
+    const bool active = show && menus_.quick_host_active();
+    status->SetClass("hidden", !active);
+    if (!active) return;
+    set_text_if_changed(*status,
+        "<span>" + markup(menus_.quick_host_status()) + "</span>" +
+        (menus_.quick_host_has_invite()
+            ? "<button action='panel-quick-copy' class='es-control'>Copy invite</button>" : "") +
+        "<button action='panel-quick-cancel' class='es-control'>Cancel</button>");
+}
+
+void PlayerScreens::set_home_chat_open(bool open, bool user)
+{
+    if (user) home_chat_expanded_ = open;
+    home_chat_open_ = open;
+    if (!open) {
+        home_chat_people_ = false;
+        home_chat_selected_ = {};
+    }
+    if (!document_) return;
+    document_->SetClass("home-chat-open", open);
+    if (auto* body = document_->GetElementById("home-chat-body")) body->SetClass("hidden", !open);
+    if (auto* toggle = document_->GetElementById("home-chat-toggle")) {
+        toggle->SetAttribute("aria-expanded", open ? "true" : "false");
+        if (!open && user) toggle->Focus();
+    }
+    home_chat_focus_ = open && user;
+    if (open) {
+        auto* field = static_cast<Rml::ElementFormControl*>(document_->GetElementById("home-chat-input"));
+        field->SetValue(home_chat_drafts_[static_cast<int>(home_chat_scope_)]);
+        home_chat_scroll_.reset();
+        home_chat_scroll_after_layout_ = true;
+    }
+}
+
+void PlayerScreens::set_home_chat_scope(MatchChatScope scope)
+{
+    if (home_chat_scope_ != scope) {
+        auto* input = static_cast<Rml::ElementFormControl*>(document_->GetElementById("home-chat-input"));
+        home_chat_drafts_[static_cast<int>(home_chat_scope_)] = input->GetValue();
+        home_chat_scope_ = scope;
+        home_chat_reply_ = 0;
+        input->SetValue(home_chat_drafts_[static_cast<int>(scope)]);
+        home_chat_scroll_.reset();
+        home_chat_scroll_after_layout_ = true;
+    }
+    home_chat_people_ = false;
+    home_chat_selected_ = {};
+}
+
+void PlayerScreens::send_home_chat()
+{
+    if (!home_chat_open_) return;
+    auto* field = static_cast<Rml::ElementFormControl*>(document_->GetElementById("home-chat-input"));
+    const auto draft = field->GetValue();
+    MatchChatMessage message{home_chat_scope_, draft, menus_.settings_.chat_name_rgb,
+                             menus_.chat_reply_target, home_chat_reply_};
+    message.draft = draft;
+    message.draft_scope = home_chat_scope_;
+    if (menus_.send_home_chat(std::move(message))) {
+        home_chat_drafts_[static_cast<int>(home_chat_scope_)].clear();
+        home_chat_reply_ = 0;
+        field->SetValue("");
+        field->Focus();
+    }
+}
+
+void PlayerScreens::update_home_social()
+{
+    if (home_chat_expanded_ && !home_chat_open_) set_home_chat_open(true);
+    seed_home_chat_capture();
+    menus_.poll_home_social(home_chat_open_, home_chat_scope_, home_chat_people_);
+    if (menus_.home_chat_restore_) {
+        auto failed = std::exchange(menus_.home_chat_restore_, {});
+        auto& draft = home_chat_drafts_[static_cast<int>(failed->draft_scope)];
+        draft = std::move(failed->draft);
+        if (home_chat_open_ && home_chat_scope_ == failed->draft_scope) {
+            auto* input = static_cast<Rml::ElementFormControl*>(document_->GetElementById("home-chat-input"));
+            input->SetValue(draft);
+            home_chat_reply_ = failed->reply_to;
+        }
+    }
+    const auto count = menus_.home_player_count_;
+    const auto online_label = count
+        ? std::format("<strong>{}</strong> {}", *count, markup(t(*count == 1 ? "player online" : "players online")))
+        : markup(t(menus_.home_count_checked_ ? "Player count unavailable" : "Checking players online..."));
+    set_text(document_, "home-online-count", online_label +
+        (count && menus_.home_count_live_ ? " <span class='home-count-scope'>" + markup(t("Live")) + "</span>" : ""));
+    const auto& feed = menus_.home_global_feed_;
+    const auto& settings = menus_.settings_.chat;
+    const auto& features = menus_.chat_features;
+    const auto global_unread = settings.show_global ? feed.unread() : 0;
+    const auto private_unread = settings.show_private && features.private_chat ? menus_.home_private_unread_ : 0;
+    const auto badge = [](std::size_t unread) {
+        if (!unread) return std::string{};
+        return std::format("<span class='home-chat-unread es-red-wash'>{}</span>",
+                           unread > 99 ? "99+" : std::to_string(unread));
+    };
+    // RmlUi drops bare text inside a flex button.
+    auto title = "<span>" + markup(t("Chat")) + "</span>";
+    title += badge(global_unread + private_unread);
+    title += home_chat_open_ ? "<span aria-hidden='true'>&#8722;</span>" : "<span aria-hidden='true'>+</span>";
+    set_text(document_, "home-chat-toggle", title);
+    if (!home_chat_open_) return;
+    if (!features.private_chat && home_chat_scope_ == MatchChatScope::private_chat)
+        set_home_chat_scope(MatchChatScope::global);
+
+    const bool direct = home_chat_scope_ == MatchChatScope::private_chat;
+    const auto& chat = direct ? menus_.private_chat : feed.chat();
+    const auto& recipient = menus_.chat_reply_target;
+    const auto& recipient_name = menus_.chat_reply_name;
+    for (const bool is_private : {false, true}) {
+        auto* tab = document_->GetElementById(is_private ? "home-chat-private" : "home-chat-global");
+        tab->SetClass("hidden", is_private && !features.private_chat);
+        tab->SetClass("on", direct == is_private);
+        tab->SetAttribute("aria-pressed", direct == is_private ? "true" : "false");
+        set_text_if_changed(*tab, markup(t(is_private ? "Private" : "Global")) +
+                                  badge(is_private ? private_unread : global_unread));
+    }
+    auto* people = document_->GetElementById("home-chat-people");
+    people->SetClass("hidden", !features.private_chat);
+    people->SetClass("on", home_chat_people_);
+    people->SetAttribute("aria-expanded", home_chat_people_ ? "true" : "false");
+    set_text(document_, "home-chat-recipient", direct ? markup(recipient_name) : "");
+    auto* checkbox = document_->GetElementById("home-chat-show-global");
+    if (bool(settings.show_global) != checkbox->HasAttribute("checked")) {
+        home_chat_syncing_checkbox_ = true;
+        if (settings.show_global) checkbox->SetAttribute("checked", "");
+        else checkbox->RemoveAttribute("checked");
+        home_chat_syncing_checkbox_ = false;
+    }
+
+    std::string rows;
+    const auto& servers = menus_.chat_servers;
+    const auto visible = chat_channel_visible(settings, home_chat_scope_, false);
+    const auto own_name = menus_.chat_player_name();
+    const auto now = std::chrono::steady_clock::now();
+    if (visible) for (const auto& line : chat.lines()) {
+        if (direct && !recipient.empty() && (line.you ? line.to_id : line.sender) != recipient) continue;
+        const auto visibility = chat_visibility(settings, home_chat_scope_, line, true, false,
+                                                menus_.chat_quiet(line.sender));
+        if (visibility == ChatVisibility::hidden) continue;
+        rows += "<div class='home-chat-line'>";
+        if (settings.timestamps) {
+            const auto age = std::chrono::duration_cast<std::chrono::seconds>(now - line.at).count();
+            rows += "<span class='es-muted'>" + chat_time_label(age) + "</span>&#160;";
+        }
+        if (visibility == ChatVisibility::filtered) {
+            rows += "<span class='es-muted'>" + markup(t("Filtered message")) + "</span></div>";
+            continue;
+        }
+        auto name = markup(chat_display_name(line));
+        if (settings.name_colors && line.name_rgb) name = std::format("<strong style='color: #{:06x};'>{}</strong>",
+                                                                    line.name_rgb, name);
+        rows += "<span class='es-muted'>[" + markup(t(home_social::channel_label(home_chat_scope_, line))) +
+            "]</span>&#160;";
+        if (!line.sender.empty() && !line.you) {
+            rows += std::format("<span class='home-chat-inline' role='button' tabindex='0'"
+                                " action='home-chat-name' item='{}'>{}</span>", line.id, name);
+        } else {
+            rows += name;
+        }
+        rows += ": ";
+        if (settings.replies < 2 && !line.reply_name.empty()) {
+            rows += "<span class='es-muted'>" + markup(line.reply_name);
+            if (!settings.replies) rows += " " + markup(line.reply_text);
+            rows += "</span> ";
+        }
+        const auto pos = chat_server_label_position(line.text, line.server_label, line.server_code);
+        const auto text = std::string_view(line.text);
+        rows += chat_mentioned(settings, text, own_name) && !line.you ? "<span class='es-red'>" : "<span class='es-soft'>";
+        if (pos == text.npos) {
+            rows += markup(text);
+        } else {
+            rows += markup(text.substr(0, pos));
+            const auto server = std::ranges::find(servers, line.server_code, &ChatLiveServer::code);
+            const auto* live = server == servers.end() ? nullptr : &*server;
+            const auto decision = chat_join_decision(live, menus_.chat_current_server, menus_.chat_online, false);
+            if (decision == ChatJoin::closed) {
+                rows += "[" + markup(t("Server closed")) + "]";
+            } else if (decision == ChatJoin::full || decision == ChatJoin::current) {
+                rows += markup(live->label.empty() ? line.server_label : live->label);
+                if (decision == ChatJoin::full) rows += " " + markup(t("Full"));
+            } else {
+                const bool confirm = decision == ChatJoin::confirm && menus_.chat_join_code_ == line.server_code &&
+                    std::chrono::steady_clock::now() < menus_.chat_join_until_;
+                const auto label = confirm ? t("Leave match?") : live->label.empty() ? line.server_label : live->label;
+                rows += std::format("<span class='home-chat-inline home-chat-server' role='button' tabindex='0'"
+                                    " action='home-chat-server' item='{}'>{}</span>", line.id, markup(label));
+            }
+            rows += markup(text.substr(pos + line.server_label.size()));
+        }
+        rows += "</span></div>";
+    }
+    if (rows.empty()) {
+        const auto label = !visible ? "Chat is hidden" : direct && recipient.empty() ? "Choose a player" : "No messages yet";
+        rows = "<div class='home-chat-line es-muted'>" + markup(t(label)) + "</div>";
+    }
+    auto* log = document_->GetElementById("home-chat-log");
+    const auto scroll = log->GetScrollTop();
+    const bool pinned = log->GetScrollHeight() - log->GetClientHeight() - scroll <= 4.f;
+    if (set_text_if_changed(*log, rows) && !home_chat_scroll_after_layout_) {
+        home_chat_scroll_ = pinned ? std::nullopt : std::optional<float>(scroll);
+        home_chat_scroll_after_layout_ = true;
+    }
+
+    auto* menu = document_->GetElementById("home-chat-menu");
+    const auto& selected = home_chat_selected_;
+    const bool menu_open = (home_chat_people_ && features.private_chat) || selected.action != ChatAction::none;
+    menu->SetClass("hidden", !menu_open);
+    menu->SetClass("home-chat-name-menu", menu_open && !home_chat_people_);
+    if (menu_open) {
+        std::string options;
+        if (home_chat_people_) {
+            for (std::size_t i = 0; i < menus_.chat_people.size(); ++i) {
+                options += std::format("<button class='es-control' action='home-chat-person' item='{}'>{}</button>",
+                                       i, markup(menus_.chat_people[i].name));
+            }
+            if (options.empty()) options = "<div class='es-muted'>" + markup(t("No players listed")) + "</div>";
+        } else {
+            options = "<div class='home-chat-line'>" + markup(selected.name) + "</div>";
+            const auto option = [&](const char* action, const char* label) {
+                options += std::format("<button class='es-control' action='home-chat-{}'>{}</button>",
+                                       action, markup(t(label)));
+            };
+            const bool blocked = chat_blocked(settings, selected.sender);
+            if (features.private_chat && !selected.discord && !blocked && selected.value)
+                option("message", "Message");
+            if (features.reply && selected.id && !blocked)
+                option("reply", "Reply");
+            option("block", blocked ? "Unblock" : "Block player");
+            if (features.report && selected.id)
+                option("report", home_chat_report_confirm_ ? "Confirm report" : "Report");
+        }
+        set_text_if_changed(*menu, options);
+    }
+    const bool pending = menus_.home_chat_queued_ || menus_.home_chat_sending_;
+    const auto& error = menus_.home_chat_error_;
+    const auto status = !error.empty() ? t(error) : pending ? t("Sending...") : !feed.available
+        ? t(menus_.home_chat_checked_ ? "Global chat unavailable. Retrying..." : "Connecting to global chat...")
+        : std::string{};
+    auto* status_row = document_->GetElementById("home-chat-status");
+    status_row->SetClass("hidden", status.empty());
+    set_text_if_changed(*status_row, markup(status));
+    auto* input = static_cast<Rml::ElementFormControl*>(document_->GetElementById("home-chat-input"));
+    auto* send = document_->GetElementById("home-chat-send");
+    const bool can_send = !pending && (direct ? chat.supported() : feed.available || features.private_chat);
+    if (can_send) send->RemoveAttribute("disabled");
+    else send->SetAttribute("disabled", "");
+    if (pending && !input->HasAttribute("disabled")) {
+        home_chat_resume_input_ = ui_.context().GetFocusElement() == input;
+        input->SetAttribute("disabled", "");
+    } else if (!pending && input->HasAttribute("disabled")) {
+        input->RemoveAttribute("disabled");
+        const auto* focus = ui_.context().GetFocusElement();
+        if (std::exchange(home_chat_resume_input_, false) && (!focus || focus == document_))
+            input->Focus();
+    }
+}
+
+void PlayerScreens::handle_home_chat_action(Rml::Element& element, std::string_view action)
+{
+    if (action == "home-chat-toggle") {
+        set_home_chat_open(!home_chat_open_, true);
+        return;
+    }
+    if (!home_chat_open_ || element.HasAttribute("disabled")) return;
+    if (action == "home-chat-send") {
+        send_home_chat();
+    } else if (action == "home-chat-settings") {
+        menus_.settings_tab_ = chat_settings_tab;
+        menus_.return_to_ = screen_;
+        menus_.set_screen(Screen::settings);
+    } else if (action == "home-chat-global" || action == "home-chat-private") {
+        set_home_chat_scope(action == "home-chat-global" ? MatchChatScope::global : MatchChatScope::private_chat);
+        home_chat_focus_ = true;
+    } else if (action == "home-chat-people") {
+        home_chat_selected_ = {};
+        home_chat_people_ = !home_chat_people_;
+        menus_.home_chat_due_ = {};
+    } else if (action == "home-chat-person") {
+        const auto i = element.GetAttribute<int>("item", -1);
+        if (i < 0 || i >= static_cast<int>(menus_.chat_people.size())) return;
+        const auto& person = menus_.chat_people[i];
+        home_chat_people_ = false;
+        home_chat_report_confirm_ = false;
+        home_chat_selected_ = {{}, ChatAction::person, person.dm ? 1 : 0, 0,
+                              MatchChatScope::private_chat, person.id, person.name};
+    } else if (action == "home-chat-name" || action == "home-chat-server") {
+        const auto& chat = home_chat_scope_ == MatchChatScope::global ? menus_.home_global_feed_.chat()
+                                                                     : menus_.private_chat;
+        const auto line = std::ranges::find(chat.lines(), element.GetAttribute<int>("item", -1), &LobbyChatLine::id);
+        if (line == chat.lines().end()) return;
+        if (action == "home-chat-server") {
+            menus_.join_chat_server(line->server_code);
+        } else if (!line->sender.empty() && !line->you) {
+            home_chat_selected_ = {{}, ChatAction::person, 1, line->id, home_chat_scope_,
+                                  line->sender, std::string(chat_display_name(*line)), {}, line->source == "discord"};
+            home_chat_report_confirm_ = false;
+        }
+    } else if (home_chat_selected_.action != ChatAction::none) {
+        const auto hit = home_chat_selected_;
+        if (action == "home-chat-message" || action == "home-chat-reply") {
+            const bool reply = action == "home-chat-reply";
+            if (reply && !menus_.chat_features.reply) return;
+            if (!reply && (!menus_.chat_features.private_chat || hit.discord)) return;
+            if (!reply && !hit.value) {
+                menus_.home_chat_error_ = "This player is not accepting private messages";
+                return;
+            }
+            const auto scope = reply ? hit.scope : MatchChatScope::private_chat;
+            set_home_chat_scope(scope);
+            if (scope == MatchChatScope::private_chat) {
+                menus_.chat_reply_target = hit.sender;
+                menus_.chat_reply_name = hit.name;
+                home_chat_scroll_.reset();
+                home_chat_scroll_after_layout_ = true;
+            }
+            home_chat_reply_ = reply ? hit.id : 0;
+            menus_.home_chat_error_.clear();
+            home_chat_focus_ = true;
+        } else if (action == "home-chat-block") {
+            auto& blocked = menus_.settings_.chat.blocked;
+            if (!std::erase_if(blocked, [&](const auto& entry) { return entry.id == hit.sender; }))
+                blocked.push_back({hit.sender, hit.name});
+            menus_.save();
+            home_chat_selected_ = {};
+            home_chat_focus_ = true;
+        } else if (action == "home-chat-report" && menus_.chat_features.report && hit.id) {
+            if (std::exchange(home_chat_report_confirm_, true) &&
+                menus_.send_home_chat({hit.scope, hit.name, 0, hit.sender, hit.id, "reportChat"})) {
+                home_chat_selected_ = {};
+                home_chat_focus_ = true;
+            }
+        }
+    }
+}
+
+void PlayerScreens::seed_home_chat_capture()
+{
+    if (home_chat_capture_seeded_ || Menus::lobby_capture_view() != "home") return;
+    const auto* state = std::getenv("AIMVAL_TEST_MENU_STATE");
+    if (!state || !std::string_view(state).starts_with("chat-")) return;
+    home_chat_capture_seeded_ = true;
+    auto fixture = nlohmann::json::parse(R"({
+        "code":"GLOBAL", "chatMax":500, "features":["private","reply","report"],
+        "chat":[
+            {"id":1,"name":"[Discord] Nova <3","source":"discord","sender":"nova","text":"Anyone up for DM?"},
+            {"id":2,"name":"Cedar","sender":"cedar","text":"Join me at [DM Sunset 2/24] & warm up",
+             "server":{"code":"SUNSET","label":"[DM Sunset 2/24]"}},
+            {"id":3,"name":"Lumen","sender":"lumen","text":"See you there."}
+        ],
+        "servers":[{"code":"SUNSET","label":"[DM Sunset 5/24]","joinable":true}],
+        "people":[{"id":"cedar","name":"Cedar","dm":true},{"id":"lumen","name":"Lumen","dm":true},
+                  {"id":"quill","name":"Quill","dm":false}],
+        "private":{"code":"INBOX","chatMax":500,"chat":[
+            {"id":1,"name":"Cedar","sender":"cedar","text":"Ready for a duel?","to":"Player"},
+            {"id":2,"name":"Player","sender":"self","you":true,"text":"Give me a minute.","to":"Cedar","toId":"cedar"}
+        ]}
+    })");
+    menus_.absorb_chat_presence(fixture);
+    menus_.absorb_chat_servers(fixture);
+    menus_.home_global_feed_.absorb(fixture, menus_.settings_.chat);
+    menus_.settings_.chat.timestamps = 1;
+    const std::string_view view(state);
+    if (view == "chat-private") set_home_chat_scope(MatchChatScope::private_chat);
+    if (view == "chat-global-off") menus_.settings_.chat.show_global = 0;
+}
+
+void PlayerScreens::update_home_rooms()
+{
+    nlohmann::json capture_rooms;
+    if (Menus::lobby_capture_view() == "home") {
+        const char* state = std::getenv("AIMVAL_TEST_MENU_STATE");
+        if (state && (std::string_view(state) == "one-room" || std::string_view(state) == "several-rooms")) {
+            capture_rooms = nlohmann::json::array({{{"code", "ARENA2"}, {"map", "ascent"}, {"name", "Duels"}, {"count", 1},
+                                          {"capacity", 2}, {"ping", 24}}});
+            if (std::string_view(state) == "several-rooms") {
+                capture_rooms.push_back({{"code", "PRACT2"}, {"map", "triad"}, {"name", "Community practice"},
+                                         {"count", 2}, {"capacity", 4}, {"ping", 67}});
+                capture_rooms.push_back({{"code", "DM2345"}, {"map", "duality"}, {"name", "NA East Deathmatch"}, {"count", 3},
+                                         {"capacity", 4}, {"ping", 94}});
+            }
+        }
+    }
+    const auto& rooms = capture_rooms.is_null() ? menus_.servers : capture_rooms;
+    const int open = update_room_list("home-rooms", "home-sort", rooms);
+    set_text(document_, "home-rooms-title", open > 0
+        ? std::format("{} ({})", t("Open servers"), open) : t("Open servers"));
+    auto* list = document_->GetElementById("home-rooms");
+    if (open == 0) {
+        list->RemoveAttribute("data-rooms");
+        set_text_if_changed(*list, "<p class='es-muted'>" + t(menus_.duel_list_failed_ ? "Lobby unavailable. Refresh to retry." :
+            capture_rooms.is_null() && menus_.servers.is_null() && Menus::lobby_capture_view().empty()
+                ? "Finding servers..." : "No open servers") + "</p>");
+    }
+}
+
+int PlayerScreens::update_room_list(const char* list_id, const char* sort_id, const nlohmann::json& rooms)
+{
+    const bool home = std::string_view(list_id) == "home-rooms";
+    std::vector<const nlohmann::json*> open;
+    for (const auto& room : rooms) {
+        if (!home && room.value("mode", "") == "deathmatch") continue;
+        const int count = directory::number(room, "count");
+        if (directory::unavailable(room).empty() && count >= 0 && directory::number(room, "capacity") > count)
+            open.push_back(&room);
+    }
+    std::ranges::stable_sort(open, [&](const auto* left, const auto* right) {
+        return directory::before(*left, *right, menus_.server_sort_, menus_.server_descending_);
+    });
+    std::string sorts;
+    if (open.size() > 1) for (const auto& [key, label] : {std::pair{"ping", "Ping"}, {"count", "Players"}, {"map", "Map"}}) {
+        const bool active = menus_.server_sort_ == key;
+        sorts += std::format("<button class='es-control' action='dir-sort-{}' aria-pressed='{}' aria-label='{}'><span>{}</span>{}</button>",
+            key, active, active ? std::format("{}, {}", label, menus_.server_descending_ ? "descending" : "ascending") : label, t(label),
+            active ? std::format("<img src='/{}' aria-hidden='true'/>", ensure_tool_icon_png(lobby_cache_dir(),
+                menus_.server_descending_ ? "chev-down" : "chev-up", true)) : "");
+    }
+    set_text_if_changed(*document_->GetElementById(sort_id), sorts);
+    if (open.empty()) return 0;
+
+    std::string rows;
+    for (const auto* entry : open) {
+        const auto& room = *entry;
+        const auto map = room.value("map", "");
+        const int ping = directory::number(room, "ping");
+        const auto ping_quality = ping < 0 ? "" : ping <= 40 ? "good" : ping <= 80 ? "fair" : "poor";
+        if (home) {
+            rows += std::format("<button class='home-room' action='join-server' code='{}' aria-label='Join {}'>"
+                "<menu-clip class='home-photo' data-map='{}' aria-hidden='true'/>"
+                "<div class='home-room-shade'></div><div class='home-room-shade-bottom'></div>"
+                "<span class='home-room-line'><strong class='home-server-name' title='{}'>{}</strong>"
+                "<span class='home-room-players' aria-label='Players'><img src='/{}' aria-hidden='true'/><strong></strong></span></span>"
+                "<span class='home-room-line'><span>{}</span><span class='home-ping'></span>"
+                "<span class='home-server-join'>Join</span></span></button>",
+                markup(room.value("code", "")), markup(server_name(room)), markup(map), markup(server_name(room)),
+                markup(server_name(room)), ensure_tool_icon_png(lobby_cache_dir(), "player"), markup(menus_.map_name(map)));
+            continue;
+        }
+        rows += std::format("<button class='home-room' action='join-server' code='{}'>"
+            "<menu-clip class='home-photo' data-map='{}' aria-hidden='true'/>"
+            "<div class='home-room-shade'></div><div class='home-room-shade-bottom'></div>"
+            "<span class='home-room-line'><strong>{}</strong><span class='home-room-players' aria-label='Players'><img src='/{}'/><strong>{}/{}</strong></span></span>"
+            "<span class='home-room-line'><span>{}</span><span class='home-ping {}'>{}</span></span></button>",
+            markup(room.value("code", "")), markup(map), markup(menus_.map_name(map)),
+            ensure_tool_icon_png(lobby_cache_dir(), "player"), directory::number(room, "count"), directory::number(room, "capacity"),
+            markup(server_name(room)), ping_quality,
+            directory::ping_text(room));
+    }
+    auto* list = document_->GetElementById(list_id);
+    if (list->GetAttribute<Rml::String>("data-rooms", {}) != rows) {
+        list->SetAttribute("data-rooms", rows);
+        const auto scroll = list->GetScrollTop();
+        list->SetInnerRML(rows);
+        list->SetScrollTop(scroll);
+        Rml::ElementList photos;
+        list->QuerySelectorAll(photos, ".home-photo");
+        for (auto* photo : photos)
+            update_pause_map_art(*photo, photo->GetAttribute<Rml::String>("data-map", {}));
+    }
+    if (home) {
+        for (std::size_t index = 0; index < open.size(); ++index) {
+            auto* row = list->GetChild(static_cast<int>(index));
+            const auto& room = *open[index];
+            set_text_if_changed(*row->QuerySelector(".home-room-players strong"),
+                std::format("{}/{}", directory::number(room, "count"), directory::number(room, "capacity")));
+            auto* ping = row->QuerySelector(".home-ping");
+            const int ms = directory::number(room, "ping");
+            ping->SetClassNames(ms < 0 ? "home-ping" : ms <= 40 ? "home-ping good" :
+                ms <= 80 ? "home-ping fair" : "home-ping poor");
+            set_text_if_changed(*ping, directory::ping_text(room, "Unknown"));
+        }
+    }
+    return static_cast<int>(open.size());
+}
+
 void PlayerScreens::update_servers()
 {
     using Page = DuelAccount::Page;
@@ -937,6 +1817,7 @@ void PlayerScreens::update_servers()
     const bool browser = a.page == Page::servers;
     const bool standings = a.page == Page::standings;
     const bool owner = a.page == Page::owner;
+    document_->SetClass("directory-light", theme_ && theme_->name == "Light");
     const auto button = [](std::string action, std::string label, int index = -1, std::string style = "es-control") {
         return std::format("<button class='{}' action='dir-{}' index='{}'>{}</button>",
                            style, action, index, markup(label));
@@ -959,12 +1840,18 @@ void PlayerScreens::update_servers()
                                 menus_.server_abilities_ == 1 ? "Abilities on" : "Abilities off") +
             button("open", menus_.server_open_ ? "Open slots" : "All servers"));
         const auto sort = [&](std::string key, std::string label, bool wide = false) {
-            if (menus_.server_sort_ == key) label += menus_.server_descending_ ? " desc" : " asc";
-            return button("sort-" + key, label, -1, wide ? "wide es-quiet" : "es-quiet");
+            const bool active = menus_.server_sort_ == key;
+            const auto direction = menus_.server_descending_ ? "descending" : "ascending";
+            const auto icon = active ? std::format("<img class='directory-sort-icon' src='/{}' aria-hidden='true'/>",
+                ensure_tool_icon_png(lobby_cache_dir(), menus_.server_descending_ ? "chev-down" : "chev-up")) : "";
+            const auto accessible = active ? std::format("{}, {}", label, direction) : label;
+            return std::format("<button class='{}es-quiet directory-label' action='dir-sort-{}' aria-label='{}'>{}{}</button>",
+                wide ? "wide " : "", key, markup(accessible), markup(label), icon);
         };
-        head = "<div class='directory-row es-muted'>" + sort("name", "Server", true) +
+        head = "<div class='directory-row es-muted'><span class='directory-photo-slot'></span>" + sort("name", "Server", true) +
             sort("map", "Map", true) + sort("count", "Players") + sort("ping", "Ping") +
-            "<span class='rules'>Abilities</span><span>Time left</span><span></span></div>";
+            "<span class='rules directory-label'>Abilities</span><span class='directory-label'>Time left</span>"
+            "<span class='directory-join'></span></div>";
         std::vector<const json*> visible;
         for (const auto& row : menus_.servers) {
             if (!menus_.server_map_.empty() && row.at("map") != menus_.server_map_) continue;
@@ -975,10 +1862,11 @@ void PlayerScreens::update_servers()
             visible.push_back(&row);
         }
         std::stable_sort(visible.begin(), visible.end(), [&](const json* left, const json* right) {
-            const auto& l = left->at(menus_.server_sort_);
-            const auto& r = right->at(menus_.server_sort_);
-            if ((l == -1) != (r == -1)) return r == -1;
-            return menus_.server_descending_ ? l > r : l < r;
+            if (menus_.server_sort_ == "name") {
+                const auto a = server_name(*left), b = server_name(*right);
+                return menus_.server_descending_ ? a > b : a < b;
+            }
+            return directory::before(*left, *right, menus_.server_sort_, menus_.server_descending_);
         });
         for (const auto* entry : visible) {
             const auto& row = *entry;
@@ -995,16 +1883,21 @@ void PlayerScreens::update_servers()
                         rules += " " + agent.get<std::string>();
                 } else rules = row.value("forceDefaultModel", false) ? "Off, default model" : "Off";
             }
-            rows += std::format("<div class='directory-row {}'><span class='wide'>{}</span>"
-                "<span class='wide'>{}</span><span>{}</span><span>{}</span><span class='rules'>{}</span>"
-                "<span>{}</span>{}</div>", code == menus_.selected_code_ ? "es-red-wash" : "es-raised",
-                markup(row.value("name", "")), markup(menus_.map_name(row.value("map", ""))),
-                count < 0 || capacity < 0 ? "Unknown" : std::format("{}/{}", count, capacity),
-                ping > 0 ? std::format("{} ms", ping) : unknown, markup(rules),
-                seconds < 0 ? unknown : std::format("{}:{:02}", seconds / 60, seconds % 60),
-                blocked.empty() ? std::format("<button action='join-server' code='{}' class='es-primary'{}>Join</button>",
-                                              code, menus_.account_signed_in() ? "" : " disabled='disabled'")
-                                : "<span class='es-muted'>" + blocked + "</span>");
+            const auto map = row.value("map", "");
+            const auto photo = "ui/menu/maps/" + map + "-large.jpg";
+            const auto art = has_asset(photo) ? std::format("still='/{}'", markup(photo)) : "";
+            const auto ping_class = ping < 0 ? "" : ping <= 40 ? "directory-good" : ping <= 80 ? "directory-fair" : "directory-poor";
+            rows += std::format("<div class='directory-row {}'><menu-clip class='directory-photo-slot' {} aria-hidden='true'/><strong class='wide'>{}</strong>"
+                "<span class='wide'>{}</span><span>{}</span><span class='directory-ping {}'>{}</span><span class='rules'>{}</span>"
+                "<span>{}</span>{}</div>", code == menus_.selected_code_ ? "es-red-wash" : "es-raised", art,
+                markup(server_name(row)), markup(menus_.map_name(map)),
+                count < 0 || capacity < 0 ? "Unknown" : std::format("{}/{}", count, capacity), ping_class,
+                directory::ping_text(row, unknown), markup(rules),
+                row.value("mode", "") == "deathmatch" ? "Endless" : seconds < 0 ? unknown : std::format("{}:{:02}", seconds / 60, seconds % 60),
+                blocked.empty() ? std::format("<button action='join-server' code='{}' class='es-control directory-join'{}>Join</button>",
+                                              code, (menus_.account_signed_in() || menus_.guest_can_join(code))
+                                                  ? "" : " disabled='disabled'")
+                                : "<span class='es-muted directory-join'>" + blocked + "</span>");
         }
         if (rows.empty()) rows = menus_.duel_list_failed_ ? "Lobby unavailable. Refresh to retry." :
             menus_.servers.is_null() ? "Finding servers..." : menus_.servers.empty() ? "No servers available" :
@@ -1034,7 +1927,7 @@ void PlayerScreens::update_servers()
                     if (rank == 100) break;
                     const int index = rank++;
                     rows += std::format("<div class='directory-row es-raised'><span>{}</span>{}{}</div>",
-                        rank, button("player", row.at("name").get<std::string>(), index, "wide es-control"), stats(row));
+                        rank, button("player", row.at("name").get<std::string>(), index, "wide es-control directory-label"), stats(row));
                 }
                 if (a.board.is_array() && a.board.empty()) rows = "No results for this period";
             } else {
@@ -1086,9 +1979,11 @@ void PlayerScreens::update_servers()
     set_text(document_, "account-error", markup(a.message));
     set_text(document_, "account-nav", nav);
     set_text(document_, "directory-head", head);
+    if (rows.empty()) rows = browser ? "No servers available" : "No account data available";
+    if (rows.front() != '<') rows = "<div class='directory-state es-muted'>" + markup(rows) + "</div>";
     auto* list = document_->GetElementById("server-list");
     const auto scroll = list->GetScrollTop();
-    list->SetInnerRML(rows);
+    set_text(document_, "server-list", rows);
     list->SetScrollTop(scroll);
 }
 
@@ -1147,7 +2042,7 @@ void PlayerScreens::change_duel_panel_control(Rml::Element& target)
         if (field.GetValue() != value) field.SetValue(value);
         return;
     }
-    if (value.empty()) return;
+    if (value.empty() || target.GetId() == "panel-visibility") return;
     auto& settings = menus_.settings_;
     if (target.GetId() == "panel-bot-server" || target.GetId() == "panel-friend-server") {
         if (value != "0" && value != "1") return;
@@ -1179,15 +2074,9 @@ void PlayerScreens::update_duel_panel()
     } else if (result.is_null()) {
         lobbies = empty("Loading lobbies...");
     } else {
-        const auto& rooms = result.at("rooms");
-        for (std::size_t i = 0; i < std::min<std::size_t>(rooms.size(), 8); ++i) {
-            try {
-                lobbies += lobby_row(rooms[i]);
-            } catch (const nlohmann::json::exception&) {
-                // Ignore malformed rows.
-            }
-        }
-        if (lobbies.empty()) lobbies = empty("No open lobbies. Host one or enter a code.");
+        const bool any = update_room_list("panel-lobbies", "panel-sort", result.at("rooms")) > 0;
+        duel_panel_markup_[0].clear();
+        if (!any) lobbies = empty("No open lobbies. Host one or enter a code.");
     }
 
     std::string stats;
@@ -1263,17 +2152,24 @@ void PlayerScreens::update_duel_panel()
             duel_panel_markup_[index] = std::move(rml);
         }
     };
-    update(0, "panel-lobbies", std::move(lobbies));
+    if (!lobbies.empty()) {
+        document_->GetElementById("panel-lobbies")->RemoveAttribute("data-rooms");
+        update(0, "panel-lobbies", std::move(lobbies));
+    }
     update(1, "panel-stats", std::move(stats));
     update(2, "panel-history", std::move(history));
     update(3, "panel-account", std::move(who));
     if (auto* account_row = document_->GetElementById("panel-account"))
         account_row->SetClass("hidden", !signed_in);
     const bool quick = menus_.quick_host_enabled();
-    const bool this_pc = quick && menus_.settings_.duel_friend_server == 1;
+    const bool this_pc = menus_.settings_.duel_friend_server == 1;
     const bool guest_ok = quick && menus_.quick_host_guest_ok();
-    for (const auto* id : {"panel-quick-field", "panel-quick-warn", "panel-quick-join-warn"})
-        document_->GetElementById(id)->SetClass("hidden", !quick);
+    document_->GetElementById("panel-visibility-field")->SetClass("hidden",
+        !this_pc || !signed_in || !menus_.quick_host_public_ok());
+    document_->GetElementById("panel-capacity-field")->SetClass("hidden",
+        !this_pc || !menus_.quick_host_arena_ok());
+    document_->GetElementById("panel-quick-warn")->SetClass("hidden", !this_pc || !quick);
+    document_->GetElementById("panel-quick-join-warn")->SetClass("hidden", !quick);
     document_->GetElementById("panel-quick-host")->SetClass("hidden", !this_pc);
     document_->GetElementById("panel-host")->SetClass("hidden", this_pc);
     for (const char* id : {"panel-host", "panel-join", "panel-quick-host"}) {
@@ -1289,9 +2185,9 @@ void PlayerScreens::update_duel_panel()
             const std::string prompt_rml = account.signing_in()
                 ? "<span class='es-soft'>Waiting for Discord sign in...</span>"
                   "<button action='account-cancel-sign-in' class='es-control'>Cancel</button>"
-                : "<span class='es-soft'>Sign in with Discord to host or join Duels.</span>"
+                : "<span class='es-soft'>Sign in with Discord to host or join a server.</span>"
                   "<button action='account-sign-in' class='es-primary'>Sign in</button>";
-            if (prompt->GetInnerRML() != prompt_rml) prompt->SetInnerRML(prompt_rml);
+            set_text(document_, "duel-signin-prompt", prompt_rml);
         }
     }
     if (auto* quick_el = document_->GetElementById("panel-quick-status")) {
@@ -1305,9 +2201,9 @@ void PlayerScreens::update_duel_panel()
                 quick_rml += "<button action='panel-quick-copy' class='dh-small es-control'>Copy invite</button>";
             }
             quick_rml += "<button action='panel-quick-cancel' class='dh-small es-quiet'>Cancel</button>";
-            quick_el->SetInnerRML(quick_rml);
+            set_text(document_, "panel-quick-status", quick_rml);
         } else {
-            quick_el->SetInnerRML("");
+            set_text(document_, "panel-quick-status", {});
         }
     }
 }
@@ -1328,16 +2224,14 @@ void PlayerScreens::update_content()
     if (i18n_.code() != menus_.ui_prefs_.language) {
         i18n_ = I18nCatalog::load(data_, menus_.ui_prefs_.language);
     }
-    if (auto* logo = document_->GetElementById("brand-logo")) {
-        if (ui_.has_asset("local/aimval-logo.png")) {
-            logo->SetAttribute("src", "/local/aimval-logo.png");
-            logo->SetProperty("display", "inline-block");
-        } else {
-            logo->SetProperty("display", "none");
-        }
-    }
     apply_translations();
     set_text(document_, "tb-sens-val", std::format("{:.3f}", menus_.settings_.sensitivity));
+    if (screen_ == Screen::creator) {
+        if (auto* header = document_->GetElementById("lab-header")) {
+            header->QuerySelector("[action=nav-workshop]")->SetClass("on", workshop_open_);
+            header->QuerySelector("[action=nav-creator-page]")->SetClass("on", !workshop_open_);
+        }
+    }
     if (screen_ == Screen::match_overlay) {
         return;
     }
@@ -1362,6 +2256,8 @@ void PlayerScreens::update_content()
         return;
     }
     if (screen_ == Screen::online_hud) {
+        if (auto* room = document_->GetElementById("spectator-panel"))
+            room->SetProperty("display", room_status_.empty() ? "none" : "inline-block");
         std::string status;
         std::string_view remaining = room_status_;
         bool first = true;
@@ -1373,7 +2269,7 @@ void PlayerScreens::update_content()
             remaining.remove_prefix(separator + 3);
             first = false;
         }
-        set_text(document_, "room-status", status);
+        set_text(document_, "spectator-status", status);
         return;
     }
     if (screen_ == Screen::settings) {
@@ -1388,13 +2284,14 @@ void PlayerScreens::update_content()
         update_calibration();
         return;
     }
-    if (screen_ == Screen::agent_picker) {
+    if (screen_ == Screen::agent_picker || screen_ == Screen::server_agent_picker) {
         update_agent_picker();
         return;
     }
     if (screen_ == Screen::creator) {
         update_creator();
         if (auto* panel = document_->GetElementById("workshop-panel")) panel->SetClass("is-hidden", !workshop_open_);
+        if (auto* bar = document_->GetElementById("creator-bar")) bar->SetClass("is-hidden", workshop_open_);
         if (auto* shell = document_->GetElementById("creator-shell")) shell->SetClass("is-hidden", workshop_open_);
         if (auto* toolbar = document_->GetElementById("creator-toolbar")) toolbar->SetClass("is-hidden", workshop_open_);
         set_text(document_, "workshop-status", markup(creator_status_));
@@ -1423,7 +2320,10 @@ void PlayerScreens::update_content()
 
     if (screen_ == Screen::results) {
         const auto& result = menus_.result_;
-        set_text(document_, "verdict", t(verdict_label(result.end_reason)));
+        const auto verdict = verdict_label(result.end_reason);
+        auto* badge = document_->GetElementById("verdict");
+        badge->SetProperty("display", verdict == "Results" ? "none" : "block");
+        set_text(document_, "verdict", t(verdict));
         set_text(document_, "time", std::format("{:.1f} s", result.seconds));
         set_text(document_, "score", result.score ? std::format("{:.0f}", *result.score) : "-");
         set_text(document_, "hit-rate",
@@ -1435,15 +2335,16 @@ void PlayerScreens::update_content()
             if (result.best_scores[i]) {
                 const bool current = int(i) == result.rank;
                 records += std::format(
-                    "<span class='record-pill es-raised es-line {} {}'>{}: {}</span>",
+                    "<div class='result-record es-line {} {}'><span>{}</span><span>{}</span></div>",
                     rank_classes[i], current ? "es-red-wash" : "",
                     t(ranks[i]), result.record_text(*result.best_scores[i]));
             }
         }
         set_text(document_, "records",
                  records.empty() ? std::format("<span class='es-muted'>{}</span>",
-                                               t("No rank records yet"))
+                                               t("Your rank records will show up here."))
                                  : records);
+        update_more_drills();
         auto movement = result.movement_summary;
         if (Menus::lobby_capture_view() == "movement-result" || Menus::lobby_capture_view() == "preaim-result") {
             movement.emplace();
@@ -1467,10 +2368,10 @@ void PlayerScreens::update_content()
                     : std::string("-");
             };
             const auto row = [&](const char* label, const std::string& value) {
-                return std::format("<span class='record-pill es-raised es-line'>{}: {}</span>",
-                                   t(label), value);
+                return std::format("<div class='result-metric'><strong>{}</strong><span class='es-muted'>{}</span></div>",
+                                   value, t(label));
             };
-            summary = std::format("<div class='records-section'><h2>{}</h2><div class='records-list'>", t("Movement"));
+            summary = std::format("<div class='records-section'><h2>{}</h2><div class='result-metrics'>", t("Movement"));
             summary += row("Clean shots", std::format("{} ({}/{})", percent(m.clean_shots), m.clean_shots, m.shots));
             summary += row("Deadzone shots", std::format("{} ({})", percent(m.deadzone_shots), m.deadzone_shots));
             summary += row("Crouch shots", percent(m.crouch_shots));
@@ -1484,9 +2385,10 @@ void PlayerScreens::update_content()
             preaim = av::client::PreaimSummary{78, 75.0, 85, 12};
         if (preaim) {
             const auto row = [&](const char* label, const std::string& value) {
-                return std::format("<span class='record-pill es-raised es-line'>{}: {}</span>", t(label), value);
+                return std::format("<div class='result-metric'><strong>{}</strong><span class='es-muted'>{}</span></div>",
+                                   value, t(label));
             };
-            summary += std::format("<div class='records-section'><h2>{}</h2><div class='records-list'>", t("Pre-aim"));
+            summary += std::format("<div class='records-section'><h2>{}</h2><div class='result-metrics'>", t("Pre-aim"));
             summary += row("Score", std::format("{}/100", preaim->score));
             if (preaim->placement) {
                 summary += row("First-sight placement", std::format("{:.0f}/100", *preaim->placement));
@@ -1517,7 +2419,7 @@ void PlayerScreens::submit_workshop_score(const WorkshopOrigin& origin, const av
         const auto started = std::chrono::steady_clock::now();
         workshop_submissions_.push_back({std::async(std::launch::async,
             [session = *workshop_session_, origin, payload = std::move(*payload)] {
-                return av::workshop::submit_verified_score(session, origin.account_id, origin.code, origin.published, payload);
+                return av::workshop::submit_verified_score(session, origin.account_id, origin.code, origin.published, payload, origin.builtin);
             }), started, workshop_session_->token, origin.account_id, origin.code, workshop_score_generation_, std::move(recording)});
     } catch (...) { av::log(av::LogLevel::warning, "Workshop score submission could not start"); }
 }
@@ -1525,8 +2427,12 @@ void PlayerScreens::submit_workshop_score(const WorkshopOrigin& origin, const av
 MenuAction PlayerScreens::draw(const av::D3D11Renderer& renderer, Screen screen, bool escape,
                                double fov, bool reflex_available, float combat_report_opacity)
 {
-    if (screen == Screen::drills) {
+    if (screen == Screen::drills || screen == Screen::results) {
         const auto width = renderer.width();
+        if (home_width_ != width) {
+            home_width_ = width;
+            if (home_active_ || screen == Screen::results) update_ = true;
+        }
         const int columns = width >= 1600 ? 4 : width >= 1200 ? 3 : width >= 960 ? 2 : 1;
         if (drill_columns_ != columns) {
             drill_columns_ = columns;
@@ -1541,9 +2447,12 @@ MenuAction PlayerScreens::draw(const av::D3D11Renderer& renderer, Screen screen,
             update_ = true;
         }
     }
-    if (std::abs(fov_ - fov) > 1e-6 || reflex_available_ != reflex_available) {
+    const bool anti_lag_available = menus_.amd_anti_lag_available();
+    if (std::abs(fov_ - fov) > 1e-6 || reflex_available_ != reflex_available ||
+        amd_anti_lag_available_ != anti_lag_available) {
         fov_ = fov;
         reflex_available_ = reflex_available;
+        amd_anti_lag_available_ = anti_lag_available;
         if (screen == Screen::settings) {
             update_ = true;
         }
@@ -1552,13 +2461,39 @@ MenuAction PlayerScreens::draw(const av::D3D11Renderer& renderer, Screen screen,
     if (screen_ == Screen::creator && screen != Screen::creator) {
         clear_workshop_publish();
         workshop_publish_status_.clear();
-        workshop_sign_in_stop_.request_stop();
         workshop_play_stale_ = true;
     }
+    if (escape && screen == screen_ && dismiss_menu_select()) escape = false;
+    if (escape && screen == Screen::drills && screen_ == screen && home_chat_open_ &&
+        !import_.document && document_ && !document_->IsClassSet("updates-open")) {
+        auto* panel = document_->GetElementById("home-global-chat");
+        auto* focus = ui_.context().GetFocusElement();
+        if (home_chat_people_ || home_chat_selected_.action != ChatAction::none) {
+            home_chat_people_ = false;
+            home_chat_selected_ = {};
+            home_chat_focus_ = true;
+            escape = false;
+        } else {
+            for (auto* node = focus; node; node = node->GetParentNode()) {
+                if (node != panel) continue;
+                set_home_chat_open(false, true);
+                escape = false;
+                break;
+            }
+        }
+    }
     if (screen == Screen::creator && escape) workshop_play_stale_ = true;
-    if (!document_ || screen != screen_) {
+    apply_theme();
+    // Every open reloads the document so the opening animation plays again.
+    const bool reopened = screen == Screen::buy_menu && buy_open_seen_ != menus_.buy_opens();
+    if (!document_ || screen != screen_ || reopened) {
+        if (home_chat_open_ && (!document_ || screen != screen_)) set_home_chat_open(false);
+        buy_open_seen_ = menus_.buy_opens();
+        // dp is context wide and only the buy menu scales it.
+        if (screen != Screen::buy_menu) context.SetDensityIndependentPixelRatio(1.f);
         if (screen_ == Screen::drills && screen != Screen::drills) {
             lobby_motion_reset();
+            workshop_play_stale_ = true;
         }
         close_import_wizard();
         creator_fly_keys_ = 0;
@@ -1571,6 +2506,7 @@ MenuAction PlayerScreens::draw(const av::D3D11Renderer& renderer, Screen screen,
             document_->Close();
         }
         screen_ = screen;
+        drawn_player_menu_.reset();
         if (screen == Screen::settings && Menus::lobby_capture_view() == "openvaim-import") {
             openvaim_import_open_ = true;
             auto& preview = openvaim_preview_.emplace();
@@ -1587,8 +2523,8 @@ MenuAction PlayerScreens::draw(const av::D3D11Renderer& renderer, Screen screen,
             preview.history = nlohmann::json::array({nlohmann::json::object(), nlohmann::json::object(), nlohmann::json::object()});
             preview.history_skipped = 1;
         }
+        if (screen == Screen::drills || screen == Screen::results) lobby_update_runs_cache_ = true;
         if (screen == Screen::drills) {
-            lobby_update_runs_cache_ = true;
             if (playlist_running_ && !playlist_paused_) {
                 // A failed load returns here before a new result exists.
                 playlist_paused_ = true;
@@ -1617,7 +2553,21 @@ MenuAction PlayerScreens::draw(const av::D3D11Renderer& renderer, Screen screen,
         if (!document_) {
             throw std::runtime_error("Could not load AimVal's RmlUi screen");
         }
-        if (screen == Screen::drills) initialize_duel_panel();
+        apply_title_brand(ui_, document_->GetElementById("title-brand"));
+        install_menu_header();
+        if (screen == Screen::settings && (menus_.match_settings() || menus_.return_to_ == Screen::pause)) {
+            install_menu_backdrop();
+        }
+        if (screen == Screen::creator && std::exchange(open_workshop_from_header_, false)) {
+            handle_creator_action("creator-workshop", document_->QuerySelector("[action=nav-workshop]"));
+        }
+        if (screen == Screen::drills) {
+            lobby_boards_.clear();
+            lobby_board_status_.clear();
+            workshop_account_dir_.reset();
+            initialize_duel_panel();
+            if (home_active_ && Menus::lobby_capture_view().empty()) menus_.refresh_duel_panel();
+        }
         if (screen == Screen::servers)
             static_cast<Rml::ElementFormControl*>(document_->GetElementById("directory-code"))
                 ->SetValue(menus_.selected_code_);
@@ -1645,6 +2595,11 @@ MenuAction PlayerScreens::draw(const av::D3D11Renderer& renderer, Screen screen,
         }
         if (screen == Screen::creator) {
             const auto& capture_view = Menus::lobby_capture_view();
+            if (capture_view == "creator-detailed") {
+                if (!creator_loaded_) creator_load();
+                creator_["place"] = "ascent";
+                creator_detailed_ = true;
+            }
             const bool ranked_fixture = capture_view == "workshop-ranked" || capture_view == "workshop-anonymous" || capture_view == "workshop-publish";
             if (capture_view == "workshop" || capture_view == "workshop-week" || capture_view == "workshop-scores" || ranked_fixture) {
                 if (!creator_loaded_) creator_load();
@@ -1707,6 +2662,7 @@ MenuAction PlayerScreens::draw(const av::D3D11Renderer& renderer, Screen screen,
             document_->AddEventListener("mouseover", this);
             buy_menu_drawn_.reset();
             buy_hover_.clear();
+            buy_sound_ = {};
         }
         if (screen == Screen::drills) {
             document_->AddEventListener("mouseover", this);
@@ -1725,10 +2681,17 @@ MenuAction PlayerScreens::draw(const av::D3D11Renderer& renderer, Screen screen,
             loading_motion_started_ = false;
             loading_destination_.clear();
             loading_started_at_ = {};
+            ++loading_plan_serial_;
+            loading_plan_key_.clear();
+            loading_plan_art_.clear();
+            loading_plan_bots_ = 0;
+            loading_plan_starts_ = 0;
         }
+        document_->AddEventListener("keydown", this, true);
         apply_motion_classes(document_,
                              menus_.settings_.interface_mode == InterfaceMode::performance);
         if (screen == Screen::agent_picker) {
+            document_->SetClass("ap-match", true);
             agent_focus_ = 0;
             for (size_t i = 0; i < catalog_.agents.size(); ++i) {
                 if (catalog_.agents[i].id == menus_.ui_prefs_.agent) {
@@ -1792,6 +2755,10 @@ MenuAction PlayerScreens::draw(const av::D3D11Renderer& renderer, Screen screen,
         close_import_wizard();
         escape = false;
     }
+    if (escape && document_->IsClassSet("updates-open")) {
+        document_->SetClass("updates-open", false);
+        escape = false;
+    }
     if (escape) {
         auto* focused = context.GetFocusElement();
         Rml::Element* active_input =
@@ -1828,34 +2795,51 @@ MenuAction PlayerScreens::draw(const av::D3D11Renderer& renderer, Screen screen,
             auto ticket = consume_workshop_ticket(response);
             if (it->generation == workshop_score_generation_ && workshop_score_identity_current(workshop_session_, it->account) &&
                 workshop_session_->token == it->token) {
-                if (it->recording && ticket && workshop_uploads_.size() < 16) {
+                if (menus_.settings_.share_ranked_replays && it->recording && ticket && workshop_uploads_.size() < 16) {
                     try {
                         workshop_uploads_.reserve(16);
                         workshop_uploads_.push_back(std::async(std::launch::async,
                             [session = *workshop_session_, code = it->code, ticket = std::move(*ticket), recording = it->recording] {
-                                const auto data = recording->to_json();
+                                const auto data = recording->dump(av::workshop::expanded_limit);
                                 if (!data) throw std::runtime_error("Invalid Workshop recording");
-                                av::workshop::upload_run(session, code, ticket, data->dump());
+                                av::workshop::upload_run(session, code, ticket, *data, recording->dash_dodge());
                             }));
                     } catch (...) { av::log(av::LogLevel::warning, "Workshop run upload could not start"); }
                 }
+                lobby_boards_.erase(it->code);
+                update_ = true;
                 workshop_score_cache_ = WorkshopScoreCache{std::move(response), it->started, it->token, it->account, it->code};
             }
         } catch (...) { av::log(av::LogLevel::warning, "Workshop score submission failed"); }
         it = workshop_submissions_.erase(it);
     }
     if (workshop_play_.valid() && workshop_play_.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
-        const bool current = workshop_play_current(workshop_play_stale_, screen == Screen::creator, workshop_open_,
+        const bool from_home = std::exchange(workshop_play_from_home_, false);
+        const bool from_drills = screen == Screen::drills && (from_home ? home_active_
+            : !home_active_ && menus_.replay_return == Screen::drills);
+        const bool current = workshop_play_current(workshop_play_stale_, screen == Screen::creator || from_drills, workshop_open_ || from_drills,
             action_ == MenuAction::none, workshop_play_token_,
             workshop_session_ ? workshop_session_->token : std::string{});
         try {
             auto origin = workshop_play_.get();
             if (current) {
-                if (menus_.select_workshop_drill(std::move(origin))) action_ = MenuAction::start;
-                else creator_status_ = "Could not play this drill. Please try again.";
+                const bool replay = origin.replay != nullptr;
+                WorkshopRun run{origin.code, origin.ranked};
+                if (!menus_.select_workshop_drill(std::move(origin))) {
+                    if (from_home) menus_.error("Could not play this drill. Please try again.");
+                    else (from_drills ? lobby_board_status_ : creator_status_) = "Could not play this drill. Please try again.";
+                } else if (replay) {
+                    lobby_board_status_.clear();
+                    action_ = MenuAction::start;
+                } else {
+                    workshop_run_ = std::move(run);
+                    lobby_scene_cache_.erase(workshop_run_->code);
+                    open_drill_page();
+                }
             }
         } catch (const std::exception& error) {
-            if (current) creator_status_ = std::string("Could not play drill: ") + error.what();
+            if (current && from_home) menus_.error(std::string("Could not play drill: ") + error.what());
+            else if (current) (from_drills ? lobby_board_status_ : creator_status_) = std::string(from_drills ? "Could not play the replay: " : "Could not play drill: ") + error.what();
         }
         workshop_play_token_.clear();
         workshop_play_code_.clear();
@@ -1890,6 +2874,18 @@ MenuAction PlayerScreens::draw(const av::D3D11Renderer& renderer, Screen screen,
         coach_download_.reset();
         update_ = true;
     }
+    if (const bool signed_in = menus_.account_signed_in(); std::exchange(header_signed_in_, signed_in) != signed_in) {
+        set_text(document_, "lab-profile-label", signed_in ? markup(menus_.account_profile_.effective_name()) : t("Discord sign in"));
+        update_ = true;
+    }
+    if (screen == Screen::drills) {
+        const auto ready = [](const auto& request) {
+            return request.valid() && request.wait_for(std::chrono::seconds(0)) == std::future_status::ready;
+        };
+        if (home_active_ && ready(home_catalog_)) update_ = true;
+        if (ready(workshop_sign_in_) || ready(workshop_identity_) || ready(lobby_board_request_)) update_ = true;
+        if (std::chrono::steady_clock::now() >= lobby_board_due_ && GetForegroundWindow() == static_cast<HWND>(menus_.window_)) update_ = true;
+    }
     if (screen == Screen::creator && workshop_open_ && workshop_catalog_.valid() &&
         workshop_catalog_.wait_for(std::chrono::seconds(0)) == std::future_status::ready) update_ = true;
     if (screen == Screen::creator && workshop_sign_in_.valid() &&
@@ -1904,16 +2900,29 @@ MenuAction PlayerScreens::draw(const av::D3D11Renderer& renderer, Screen screen,
         workshop_publish_.wait_for(std::chrono::seconds(0)) == std::future_status::ready) update_ = true;
     if (screen == Screen::creator) for (auto& request : workshop_scores_)
         if (request.second.wait_for(std::chrono::seconds(0)) == std::future_status::ready) update_ = true;
+    if (std::exchange(labels_changed, false)) translate_labels(*document_, i18n_);
     if (!creator_hunter_dragging_ && std::exchange(update_, false)) {
         update_content();
+        labels_changed = true;
     }
     if (screen == Screen::pause) {
-        if (auto* button = document_->GetElementById("btn-change-skin"))
-            button->SetProperty("display", menus_.practice_held_key_.empty() ? "none" : "block");
+        const bool practice = menus_.practice_selection_.has_value();
+        document_->GetElementById("btn-practice-save")->SetProperty("display",
+            practice && !menus_.path_.empty() ? "block" : "none");
+        auto* finish = document_->GetElementById("btn-finish");
+        if (practice) finish->SetProperty("display", "none");
+        else finish->RemoveProperty("display");
+        document_->GetElementById("practice-throws")->SetClass("hidden", !practice);
+        document_->GetElementById("practice-find")->SetClass("hidden", !menus_.practice_can_find);
+        document_->GetElementById("practice-found")->SetClass("hidden", !menus_.practice_has_result);
+        document_->GetElementById("practice-save-found")->SetClass("hidden", menus_.path_.empty());
+        set_text_if_changed(*document_->GetElementById("practice-hint"), markup(menus_.practice_hint));
+        const bool can_change_skin = !menus_.practice_held_key_.empty();
+        document_->GetElementById("btn-change-skin")->SetProperty("display", can_change_skin ? "block" : "none");
     }
     if (screen == Screen::loading || screen == Screen::connecting) {
         tick_loading_motion();
-    } else if (screen == Screen::drills) {
+    } else if (screen == Screen::drills && !home_active_ && !practice_active_) {
         // RmlUi still has the previous render timestamp during content preparation.
         update_lobby_motion(av::monotonic_ns() / 1e9);
     }
@@ -1970,25 +2979,57 @@ MenuAction PlayerScreens::draw(const av::D3D11Renderer& renderer, Screen screen,
         update_import_wizard();
     }
     const auto available_update = menus_.update_watcher.available();
+    const bool updates_open = document_->IsClassSet("updates-open");
+    if (updates_open) {
+        set_text(document_, "updates-status", available_update
+            ? "AimVal " + markup(*available_update) + " is available."
+            : "AimVal is up to date.");
+        set_text(document_, "updates-error", markup(menus_.error_));
+        document_->GetElementById("updates-notes")->SetClass("hidden", available_update.has_value());
+        auto* restart = document_->GetElementById("updates-restart");
+        const bool disabled = !available_update;
+        if (restart->HasAttribute("disabled") != disabled) {
+            if (!disabled) restart->RemoveAttribute("disabled");
+            else restart->SetAttribute("disabled", "");
+        }
+    }
     if (auto* toast = document_->GetElementById("update-toast")) {
-        const bool visible = toast_visible(screen == Screen::drills || screen == Screen::duel_lobby,
+        const bool visible = !updates_open && toast_visible(screen == Screen::drills || screen == Screen::duel_lobby,
             import_.document || playlist_delete_pending_ || playlist_editing_,
             menus_.dismissed_update, available_update);
-        toast->SetProperty("display", visible ? "block" : "none");
         if (visible) set_text(document_, "update-toast-text",
-                              "AimVal " + markup(*available_update) + " is available.");
+                              "AIMVAL " + markup(*available_update) + " is available.");
+        toast->SetClass("menu-toast-visible", visible);
     }
     if (auto* updates = document_->GetElementById("nav-updates")) {
-        updates->SetInnerRML(available_update ? "Updates <span class='es-red'>●</span>" : "Updates");
-        updates->SetAttribute("title", available_update ? "AimVal " + *available_update + " is available" : "Updates");
+        set_text_if_changed(*updates, available_update ? "Updates <span class='es-red'>●</span>" : "Updates");
+        const auto title = available_update ? "AimVal " + *available_update + " is available" : "Updates";
+        if (updates->GetAttribute<Rml::String>("title", "") != title)
+            updates->SetAttribute("title", title);
     }
     // A manual advance or retry can queue a launch before this draw. The old
     // result must not be recorded against the next row while the action waits.
     if (screen == Screen::results && playlist_running_ && !playlist_paused_ &&
         action_ == MenuAction::none && !escape) update_playlist_results();
-    if (screen == Screen::drills && std::exchange(update_duel_panel_, false)) update_duel_panel();
+    if (screen == Screen::drills && std::exchange(update_duel_panel_, false)) {
+        if (home_active_) update_home_rooms();
+        else update_duel_panel();
+    }
+    if (screen == Screen::drills && home_active_) update_home_standings();
     if (screen == Screen::calibration) {
         update_calibration();
+    }
+    if (screen == Screen::drills && home_active_) {
+        update_quick_status("home-quick-status");
+        if (!document_->IsClassSet("updates-open")) update_home_social();
+    } else if (screen == Screen::online) {
+        update_host_controls();
+        set_text(document_, "room-host-error",
+            room_join_feedback_ ? "" : markup(menus_.error_));
+        set_text(document_, "room-join-error",
+            room_join_feedback_ ? markup(menus_.error_) : "");
+    } else if (screen == Screen::servers) {
+        update_quick_status("directory-quick-status");
     }
     if (error_ != menus_.error_) {
         error_ = menus_.error_;
@@ -1997,8 +3038,10 @@ MenuAction PlayerScreens::draw(const av::D3D11Renderer& renderer, Screen screen,
     if (escape) {
         if (screen == Screen::creator && workshop_open_) {
             if (workshop_scores_open_) { workshop_play_stale_ = true; workshop_scores_code_.clear(); workshop_scores_open_ = false; workshop_scores_pending_.clear(); ++workshop_scores_generation_; creator_status_.clear(); }
-            else { clear_workshop_publish(); workshop_publish_status_.clear(); workshop_sign_in_stop_.request_stop(); workshop_open_ = false; workshop_stale_ = true; }
+            else { clear_workshop_publish(); workshop_publish_status_.clear(); workshop_open_ = false; workshop_stale_ = true; }
             update_ = true;
+        } else if (screen == Screen::server_agent_picker) {
+            menus_.cancel_server_agent_picker();
         } else if (screen == Screen::pause || screen == Screen::agent_picker) {
             action_ = MenuAction::resume;
         } else if (screen == Screen::results) {
@@ -2007,9 +3050,24 @@ MenuAction PlayerScreens::draw(const av::D3D11Renderer& renderer, Screen screen,
         } else if (screen == Screen::duel_summary) {
             menus_.close_duel_summary();
         } else if (screen == Screen::collection || screen == Screen::calibration) {
-            menus_.set_screen(screen == Screen::collection && menus_.return_to_ == Screen::pause ? Screen::pause : Screen::drills);
-        } else if (screen == Screen::creator || screen == Screen::online) {
-            if (!menus_.connecting && !menus_.party_busy) menus_.set_screen(Screen::drills);
+            auto* inspect = screen == Screen::collection ? document_->GetElementById("col-inspect") : nullptr;
+            auto* options = screen == Screen::collection ? document_->GetElementById("col-weapon-options") : nullptr;
+            if (inspect && !inspect->IsClassSet("hidden")) inspect->SetClass("hidden", true);
+            else if (options && !options->IsClassSet("hidden")) {
+                handle_collection_action("col-weapon-toggle", document_->GetElementById("collection-weapon"));
+            }
+            else menus_.set_screen(screen == Screen::collection && menus_.return_to_ == Screen::pause ? Screen::pause : Screen::drills);
+        } else if (screen == Screen::online) {
+            if (menus_.quick_host_active()) menus_.cancel_quick_host();
+            else if (!menus_.connecting && !menus_.party_busy && menus_.party_command.is_null()) {
+                menus_.error({});
+                menus_.set_screen(Screen::drills);
+            }
+        } else if (screen == Screen::creator) {
+            auto* options = document_->GetElementById("creator-place-options");
+            if (options && options->IsVisible()) {
+                handle_creator_action("creator-place-toggle", document_->GetElementById("creator-place-choice"));
+            } else if (!menus_.connecting && !menus_.party_busy) menus_.set_screen(Screen::drills);
         } else if (screen == Screen::servers) {
             menus_.server_back();
         } else if (screen == Screen::duel_lobby) {
@@ -2017,59 +3075,125 @@ MenuAction PlayerScreens::draw(const av::D3D11Renderer& renderer, Screen screen,
         } else if (screen == Screen::duel_setups) {
             if (!menus_.connecting) menus_.set_screen(Screen::creator);
         } else if (screen == Screen::settings) {
-            menus_.return_from_settings();
+            if (openvaim_import_open_) {
+                handle_settings_action("ov-cancel", document_->GetElementById("ov-close"));
+                update_ = true;
+            } else {
+                menus_.return_from_settings();
+            }
         } else if (screen == Screen::drills) {
-            dismiss_lobby_overlay();
+            if (home_active_ && menus_.quick_host_active()) menus_.cancel_quick_host();
+            else dismiss_lobby_overlay();
         }
     }
     if (screen == Screen::match_overlay) {
         const auto controls = menus_.match_controls();
+        if (!controls.host || controls.available_maps.empty()) menus_.host_map_picker_open_ = false;
+        const bool host_picker_open = menus_.host_map_picker_open_;
+        document_->GetElementById("match-overlay-panel")->SetClass("hidden", host_picker_open);
+        document_->GetElementById("host-map-picker")->SetClass("hidden", !host_picker_open);
+        auto* host_map_button = document_->GetElementById("btn-host-map");
+        if (controls.available_maps.empty()) host_map_button->SetAttribute("disabled", "");
+        else host_map_button->RemoveAttribute("disabled");
+        if (host_picker_open) {
+            std::string rows;
+            for (const auto& id : controls.available_maps) {
+                rows += std::format("<button action='host-map-select' map='{}' class='es-control'>{}</button>",
+                                    markup(id), markup(menus_.map_name(id)));
+            }
+            auto* list = document_->GetElementById("host-map-list");
+            if (list->GetAttribute<Rml::String>("map-rows", {}) != rows) {
+                list->SetAttribute("map-rows", rows);
+                list->SetInnerRML(rows);
+            }
+        }
+        document_->GetElementById("btn-overlay-spectate")->SetProperty(
+            "display", controls.can_spectate ? "inline-block" : "none");
+        set_text(document_, "btn-overlay-spectate", t(controls.spectating ? "Play" : "Spectate"));
         auto* scene = document_->GetElementById("overlay-scene");
         scene->SetProperty("display", controls.duel ? "flex" : "none");
         auto* map_controls = document_->GetElementById("overlay-map-controls");
-        const bool show_map_picker = controls.host || controls.map_picker;
+        const bool show_map_picker = controls.map_picker;
+        document_->GetElementById("match-overlay-panel")->SetClass(
+            "plain-match", !controls.duel && !controls.host && !show_map_picker);
+        std::string art_map = controls.map;
+        std::string scene_line = controls.map.empty() ? std::string{} : t(menus_.map_name(controls.map));
+        if (controls.scene && controls.scene_limit) {
+            scene_line += std::format(" &#183; {} {} / {}", t("Scene"), controls.scene, controls.scene_limit);
+        }
+        set_text(document_, "overlay-scene-line", scene_line);
         map_controls->SetProperty("display", show_map_picker ? "flex" : "none");
         if (show_map_picker) {
             auto* maps = static_cast<Rml::ElementFormControlSelect*>(
                 document_->GetElementById("overlay-map"));
             auto* switch_btn = document_->GetElementById("btn-overlay-map");
-            const std::string key = std::string(controls.host ? "1:" : "0:") + controls.map +
-                ":" + std::to_string(controls.available_maps.size());
+            std::string key = controls.map;
+            for (const auto& map : controls.available_maps) key += ":" + map;
             if (maps->GetAttribute<Rml::String>("current-map", "-") != key) {
                 maps->SetAttribute("current-map", key);
                 maps->RemoveAll();
-                if (controls.host) {
-                    maps->Add("Random", "random");
-                    for (const auto id : av::sim::upstream_map_ids()) {
-                        if (id != controls.map) {
-                            maps->Add(markup(menus_.map_name(std::string(id))), std::string(id));
-                        }
-                    }
-                    maps->SetValue("random");
-                    if (switch_btn) switch_btn->RemoveAttribute("disabled");
-                } else if (controls.available_maps.empty()) {
-                    const auto label = controls.map.empty()
-                        ? std::string("Arena") : menus_.map_name(controls.map);
-                    maps->Add(markup(label), controls.map);
-                    maps->SetValue(controls.map);
-                    if (switch_btn) switch_btn->SetAttribute("disabled", "");
-                } else {
-                    for (const auto& id : controls.available_maps) {
-                        maps->Add(markup(menus_.map_name(id)), id);
-                    }
-                    maps->SetValue(controls.available_maps.front());
-                    if (switch_btn) switch_btn->RemoveAttribute("disabled");
+                const auto label = controls.map.empty()
+                    ? std::string("Arena") : menus_.map_name(controls.map);
+                const auto add_map = [&](const std::string& map, std::string_view text) {
+                    const int row = maps->Add(markup(text), map);
+                    if (auto* option = maps->GetOption(row)) update_pause_map_art(*option, map);
+                };
+                add_map(controls.map, label);
+                for (const auto& id : controls.available_maps) {
+                    if (id != controls.map) add_map(id, menus_.map_name(id));
+                }
+                maps->SetValue(controls.map);
+            }
+            if (!maps->GetValue().empty()) art_map = maps->GetValue();
+            if (art_map == controls.map) switch_btn->SetAttribute("disabled", "");
+            else switch_btn->RemoveAttribute("disabled");
+            update_pause_map_art(*document_->GetElementById("overlay-map-art"), art_map);
+        }
+        auto* host = document_->GetElementById("overlay-host");
+        const bool practice = !controls.practice_code.empty();
+        host->SetProperty("display", controls.host && !practice ? "flex" : "none");
+        set_text(document_, "match-overlay-title", t(practice ? "Practice" : "Match"));
+        document_->GetElementById("overlay-practice")->SetClass("hidden", !practice);
+        if (practice) {
+            set_text(document_, "overlay-practice-code", std::format("{} {}", t("Copy code"), controls.practice_code));
+            auto* agents = static_cast<Rml::ElementFormControlSelect*>(
+                document_->GetElementById("overlay-practice-agent"));
+            const auto mask = agents->GetAttribute<int>("agent-mask", -1);
+            if (mask != controls.practice_agents) {
+                agents->SetAttribute("agent-mask", controls.practice_agents);
+                agents->RemoveAll();
+                if (controls.practice_agents) {
+                    for (const auto& agent : duel_agents) agents->Add(markup(agent.name), agent.id);
+                    agents->SetValue(controls.practice_agent);
                 }
             }
         }
-        auto* host = document_->GetElementById("overlay-host");
-        host->SetProperty("display", controls.host ? "flex" : "none");
         if (controls.host) {
             set_text(document_, "overlay-pause", controls.paused ? "Resume match" : "Pause match");
         }
         auto* status = document_->GetElementById("overlay-status");
-        status->SetProperty("display", controls.status.empty() ? "none" : "block");
-        set_text(document_, "overlay-status", markup(controls.status));
+        set_text(document_, "overlay-status", controls.status.empty()
+            ? t(controls.paused ? "Paused" : "Round active") : markup(controls.status));
+    }
+    if (screen == Screen::online_hud && drawn_player_menu_ != menus_.player_menu) {
+        const auto& menu = menus_.player_menu;
+        if (auto* panel = document_->GetElementById("player-menu")) {
+            panel->SetProperty("display", menu.name.empty() ? "none" : "block");
+            if (!menu.name.empty()) {
+                panel->SetProperty("left", std::format("{}px", menu.x));
+                panel->SetProperty("top", std::format("{}px", menu.y));
+                panel->SetProperty("width", std::format("{}px", menu.width));
+                const auto row = [&](const std::string& label, const char* style) {
+                    return std::format("<div class='{}' style='height:{}px'>{}</div>",
+                                       style, menu.height, markup(label));
+                };
+                auto html = row(menu.name, "es-line es-soft");
+                for (int i = 0; i < int(menu.rows.size()); ++i)
+                    html += row(menu.rows[i], i == menu.hover ? "es-red-wash" : "es-text");
+                set_text(document_, "player-menu", html);
+            }
+        }
+        drawn_player_menu_ = menu;
     }
     if (screen == Screen::combat_report) {
         if (auto* panel = document_->GetElementById("combat-report-panel"))
@@ -2084,6 +3208,85 @@ MenuAction PlayerScreens::draw(const av::D3D11Renderer& renderer, Screen screen,
         renderer.context()->OMSetRenderTargets(1, &target, nullptr);
     }
     ui_.render(int(renderer.width()), int(renderer.height()));
+    if (screen == Screen::drills && home_active_ && home_chat_open_) {
+        if (std::exchange(home_chat_focus_, false)) document_->GetElementById("home-chat-input")->Focus();
+        if (std::exchange(home_chat_scroll_after_layout_, false)) {
+            auto* log = document_->GetElementById("home-chat-log");
+            log->SetScrollTop(home_chat_scroll_.value_or(log->GetScrollHeight()));
+        }
+    }
+    menu_select_.position_shadow();
+    if (screen == Screen::drills || screen == Screen::results) {
+        Rml::ElementList captions;
+        document_->QuerySelectorAll(captions, ".home-drill-copy strong, .home-standing-copy strong, .home-tile-copy strong");
+        for (auto* caption : captions) fit_menu_label(*caption);
+    }
+    if (screen == Screen::drills && home_active_ && Menus::lobby_capture_view() == "home" &&
+        menus_.path_.empty() && std::getenv("AIMVAL_TEST_HOME_EMPTY")) {
+        static bool tested{};
+        if (!std::exchange(tested, true)) check_home_empty_shelves();
+    }
+    if (screen == Screen::results && std::getenv("AIMVAL_TEST_RESULTS_PICK")) {
+        static bool tested{};
+        if (!std::exchange(tested, true)) check_results_pick();
+    }
+    if (screen == Screen::drills && Menus::lobby_capture_view() == "watch" && menus_.path_.empty()) {
+        if (lobby_board_status_.starts_with("Could not")) throw std::runtime_error(lobby_board_status_);
+        if (!workshop_play_.valid() && action_ == MenuAction::none && lobby_boards_.contains(lobby_board_code_)) {
+            auto* watch = document_->QuerySelector("[action=ml-board-watch]");
+            if (!watch && !lobby_board_full_) {
+                document_->GetElementById("ml-board-toggle")->Click();
+            } else if (!watch) throw std::runtime_error("No Watch button on " + lobby_board_code_);
+            else watch->Click();
+        }
+    }
+    const char* hover_test = std::getenv("AIMVAL_TEST_MENU_HOVER");
+    if (screen == Screen::drills && home_active_) {
+        Rml::ElementList names;
+        document_->QuerySelectorAll(names, ".home-server-name");
+        for (auto* name : names) fit_menu_label(*name);
+    }
+    const std::string_view hover_targets = hover_test ? hover_test : "";
+    if (!hover_targets.empty() && !document_->HasAttribute("data-hover-tested") &&
+        (screen != Screen::duel_lobby || !menus_.party_state.is_null()) &&
+        (screen != Screen::servers || !menus_.servers.is_null()) &&
+        document_->QuerySelector(std::string(hover_targets.substr(0, hover_targets.find(';'))))) {
+        auto& context = ui_.context();
+        Rml::Element* focus_target = nullptr;
+        for (auto rest = hover_targets; !rest.empty();) {
+            const auto separator = rest.find(';');
+            const auto selector = std::string(rest.substr(0, separator));
+            rest = separator == rest.npos ? std::string_view{} : rest.substr(separator + 1);
+            auto* element = document_->QuerySelector(selector);
+            if (!element || !element->IsVisible(true))
+                throw std::runtime_error("Menu hover test: missing visible control " + selector);
+            const auto position = element->GetAbsoluteOffset(Rml::BoxArea::Border);
+            const auto size = element->GetBox().GetSize(Rml::BoxArea::Border);
+            const auto original = element->GetObserverPtr();
+            for (const float x : {0.12f, 0.30f, 0.50f, 0.70f, 0.88f}) {
+                const int mouse_x = int(position.x + size.x * x);
+                const int mouse_y = int(position.y + size.y * 0.5f);
+                context.ProcessMouseMove(mouse_x, mouse_y, 0);
+                auto* hit = context.GetHoverElement();
+                if (!hit || !element->IsPseudoClassSet("hover"))
+                    throw std::runtime_error(std::format("Menu hover test: pointer missed {} at ({}, {}), hit {} #{}",
+                        selector, mouse_x, mouse_y, hit ? hit->GetTagName() : "none", hit ? hit->GetId() : ""));
+                const auto hovered = hit->GetObserverPtr();
+                update_content();
+                if (screen_ == Screen::drills && !home_active_ && lobby_duels_open_) update_duel_panel();
+                context.Update();
+                if (!original || !hovered || context.GetHoverElement() != hovered.get() ||
+                    !original->IsPseudoClassSet("hover"))
+                    throw std::runtime_error("Menu hover test: update replaced or unhovered " + selector);
+            }
+            av::log(av::LogLevel::info, "Menu hover test passed: " + selector);
+            focus_target = original.get();
+        }
+        context.ProcessMouseLeave();
+        if (focus_target) focus_target->Focus(true);
+        document_->SetAttribute("data-hover-tested", true);
+    }
+    if (screen == Screen::settings) layout_theme_cards();
     if (const auto scroll = std::exchange(playlist_pending_scroll_, std::nullopt)) {
         if (screen == Screen::drills && lobby_picks_.map == "Playlists") {
             if (auto* stage = document_->GetElementById("playlist-stage")) stage->SetScrollTop(*scroll);
@@ -2177,6 +3380,12 @@ void PlayerScreens::ProcessEvent(Rml::Event& event)
     }
     if (screen_ == Screen::creator && handle_creator_detailed_event(event)) return;
     if (event.GetId() == Rml::EventId::Keyup) return;
+    if (event.GetId() == Rml::EventId::Mousescroll && !event.GetParameter("ctrl_key", false)) {
+        const auto vertical = event.GetParameter("wheel_delta_y", 0.f);
+        const auto horizontal = event.GetParameter("wheel_delta_x", 0.f);
+        const auto delta = std::abs(vertical) > std::abs(horizontal) ? vertical : horizontal;
+        if (delta && scroll_home_shelf(event.GetTargetElement(), delta > 0 ? 1 : -1)) event.StopPropagation();
+    }
     if (event.GetId() == Rml::EventId::Mousedown || event.GetId() == Rml::EventId::Mouseup ||
         event.GetId() == Rml::EventId::Mousemove || event.GetId() == Rml::EventId::Mousescroll) return;
     if (event.GetId() == Rml::EventId::Dragstart || event.GetId() == Rml::EventId::Drag
@@ -2186,40 +3395,46 @@ void PlayerScreens::ProcessEvent(Rml::Event& event)
         return;
     }
     if (event.GetId() == Rml::EventId::Mouseover) {
-        if (screen_ == Screen::buy_menu) {
-            hover_buy(event.GetTargetElement());
-        } else {
-            handle_lobby_hover(event.GetTargetElement());
-        }
+        if (screen_ == Screen::buy_menu) hover_buy(event.GetTargetElement());
         return;
     }
-    if (event.GetId() == Rml::EventId::Focus || event.GetId() == Rml::EventId::Blur ||
-        event.GetId() == Rml::EventId::Mouseout) {
-        if (screen_ == Screen::drills) {
-            auto* target = event.GetTargetElement();
-            if (event.GetId() == Rml::EventId::Focus) {
-                handle_lobby_hover(target);
-            } else if (target) {
-                for (auto* el = target; el; el = el->GetParentNode()) {
-                    if (!el->HasAttribute("data-preview-map")) continue;
-                    const std::string label = el->GetAttribute<Rml::String>("data-preview-map", {});
-                    if (label == lobby_hovered_map_) lobby_hovered_map_.clear();
-                    break;
-                }
-            }
-        }
+    if (event.GetId() == Rml::EventId::Mouseout) return;
+    if (event.GetId() == Rml::EventId::Focus || event.GetId() == Rml::EventId::Blur) {
+        if (screen_ == Screen::buy_menu && event.GetId() == Rml::EventId::Focus) hover_buy(event.GetTargetElement());
         // A blur also commits the active edit below. Returning here used to
         // discard names and numeric edits whenever a player clicked away.
         if (event.GetId() != Rml::EventId::Blur) return;
     }
     if (event.GetId() == Rml::EventId::Keydown) {
-        if (screen_ == Screen::drills && event.GetPhase() == Rml::EventPhase::Capture)
-            handle_lobby_search_keydown(event);
-        else
+        if (event.GetPhase() == Rml::EventPhase::Capture) {
+            const auto key = static_cast<Rml::Input::KeyIdentifier>(event.GetParameter("key_identifier", 0));
+            if (menu_select_.keydown(event.GetTargetElement(), key)) event.StopPropagation();
+            else if (screen_ == Screen::drills && event.GetCurrentElement() != document_) {
+                handle_lobby_search_keydown(event);
+            }
+        } else {
             handle_keydown(event);
+        }
         return;
     }
     if (event.GetId() == Rml::EventId::Change) {
+        if (screen_ == Screen::drills && event.GetTargetElement() &&
+            event.GetTargetElement()->GetId() == "practice-visibility") {
+            const auto* field = static_cast<Rml::ElementFormControl*>(event.GetTargetElement());
+            const bool solo = field->GetValue() == "solo";
+            set_text(document_, "practice-load", t(solo ? "Load map" : "Host Practice"));
+            document_->GetElementById("practice-positions")->SetClass("hidden", !solo);
+            document_->GetElementById("practice-positions-heading")->SetClass(
+                "hidden", !solo || practice_poses_.empty());
+            return;
+        }
+        if (screen_ == Screen::match_overlay && event.GetTargetElement() &&
+            event.GetTargetElement()->GetId() == "overlay-practice-agent") {
+            const auto* field = static_cast<Rml::ElementFormControl*>(event.GetTargetElement());
+            if (field->GetValue() != menus_.match_controls().practice_agent)
+                menus_.request_match_overlay(MatchOverlayAction::practice_agent, field->GetValue());
+            return;
+        }
         if (screen_ == Screen::results && event.GetTargetElement() && event.GetTargetElement()->GetId() == "replay-seek") {
             if (!updating_replay_seek_)
                 menus_.practice_playback_.seek(menus_.practice_timeline_, event.GetParameter<float>("value", 0));
@@ -2227,8 +3442,43 @@ void PlayerScreens::ProcessEvent(Rml::Event& event)
         }
         const bool linebreak = event.GetParameter<bool>("linebreak", false);
         auto* target = event.GetTargetElement();
+        if (target && (target->GetId() == "home-code" || target->GetId() == "room-code" ||
+                       target->GetId() == "directory-code")) {
+            if (linebreak) join_browser_room(static_cast<Rml::ElementFormControl*>(target)->GetValue());
+            return;
+        }
+        if (screen_ == Screen::online && target && target->GetId() == "room-map") {
+            update_pause_map_art(*document_->GetElementById("room-map-photo"),
+                static_cast<Rml::ElementFormControlSelect*>(target)->GetValue());
+            return;
+        }
+        if (screen_ == Screen::online && target && target->GetId() == "room-capacity") {
+            set_text(document_, "room-capacity-label", "Players (" +
+                static_cast<Rml::ElementFormControl*>(target)->GetValue() + ")");
+            return;
+        }
         if (screen_ == Screen::drills && target && target->GetId().starts_with("panel-")) {
+            if (target->GetId() == "panel-capacity") {
+                const auto value = static_cast<Rml::ElementFormControl*>(target)->GetValue();
+                document_->GetElementById("panel-capacity-label")->SetInnerRML(
+                    "Players: " + std::to_string(std::stoi(value)));
+                return;
+            }
             change_duel_panel_control(*target);
+            if (linebreak && target->GetId() == "panel-code") join_browser_room(menus_.duel_panel_code_);
+            return;
+        }
+        if (screen_ == Screen::drills && home_active_ && target && target->GetId() == "home-chat-input") {
+            const auto* field = static_cast<Rml::ElementFormControl*>(target);
+            home_chat_drafts_[static_cast<int>(home_chat_scope_)] = field->GetValue();
+            if (linebreak) send_home_chat();
+            return;
+        }
+        if (screen_ == Screen::drills && home_active_ && target && target->GetId() == "home-chat-show-global") {
+            if (!home_chat_syncing_checkbox_) {
+                menus_.settings_.chat.show_global = target->HasAttribute("checked");
+                menus_.save();
+            }
             return;
         }
         if (screen_ == Screen::duel_lobby && target && target->GetId() == "duel-chat-input") {
@@ -2253,6 +3503,11 @@ void PlayerScreens::ProcessEvent(Rml::Event& event)
         if (screen_ == Screen::duel_lobby && target && target->GetTagName() == "select") {
             const auto& id = target->GetId();
             const auto value = static_cast<Rml::ElementFormControl*>(target)->GetValue();
+            if (id == "duel-vulcan-color") {
+                if (!updating_vulcan_color_ && !value.empty())
+                    menus_.duel_lobby_action("color", value);
+                return;
+            }
             if (id == "party-map") menus_.duel_lobby_settings({{"map", value}});
             if (id == "party-weapon") menus_.duel_lobby_settings({{"weapon", value}});
             if (id == "party-scenes" && !value.empty())
@@ -2282,7 +3537,7 @@ void PlayerScreens::ProcessEvent(Rml::Event& event)
         const auto& id = target->GetId();
         // Import needs an explicit Enter, search is live, and a cancelled
         // rename may still be focused while its element is being removed.
-        if (id == "playlist-import" || id == "ml-search-input" ||
+        if (id == "playlist-import" || id == "ml-search-input" || id == "home-chat-input" ||
             (id == "ml-rename-input" && !lobby_renaming_) ||
             (id == "playlist-name" && !playlist_editing_)) return;
         for (auto* el = ui_.context().GetHoverElement(); el; el = el->GetParentNode()) {
@@ -2337,6 +3592,29 @@ void PlayerScreens::handle_keydown(Rml::Event& event)
     const auto key = static_cast<Rml::Input::KeyIdentifier>(
         event.GetParameter("key_identifier", 0));
     auto* target = event.GetTargetElement();
+    if (target && screen_ == Screen::drills && home_active_ &&
+        target->GetAttribute<Rml::String>("action", {}).starts_with("home-chat-") &&
+        (key == Rml::Input::KI_RETURN || key == Rml::Input::KI_NUMPADENTER || key == Rml::Input::KI_SPACE)) {
+        if (!target->HasAttribute("disabled")) handle_click(target, &event);
+        event.StopPropagation();
+        return;
+    }
+    if (target && target->GetId() == "home-standings-rows" &&
+        (key == Rml::Input::KI_UP || key == Rml::Input::KI_DOWN ||
+         key == Rml::Input::KI_PRIOR || key == Rml::Input::KI_NEXT)) {
+        const bool page = key == Rml::Input::KI_PRIOR || key == Rml::Input::KI_NEXT;
+        const float distance = page ? target->GetClientHeight() : 48.f;
+        const bool up = key == Rml::Input::KI_UP || key == Rml::Input::KI_PRIOR;
+        target->SetScrollTop(target->GetScrollTop() + (up ? -distance : distance));
+        event.StopPropagation();
+        return;
+    }
+    if (target && target->IsClassSet("home-track") &&
+        (key == Rml::Input::KI_LEFT || key == Rml::Input::KI_RIGHT) &&
+        scroll_home_shelf(target, key == Rml::Input::KI_LEFT ? -1 : 1)) {
+        event.StopPropagation();
+        return;
+    }
     if (screen_ == Screen::results && playlist_running_ && !playlist_paused_ && !menus_.replay_open_) {
         if (!playlist_recorded_ || action_ != MenuAction::none) return;
         if (key == Rml::Input::KI_SPACE || key == Rml::Input::KI_RETURN) {
@@ -2355,18 +3633,13 @@ void PlayerScreens::handle_keydown(Rml::Event& event)
     }
     if (target && target->GetTagName() == "input") {
         if (key == Rml::Input::KI_RETURN || key == Rml::Input::KI_NUMPADENTER) {
-            if ((screen_ == Screen::duel_lobby && target->GetId() == "duel-chat-input") ||
-                (screen_ == Screen::drills && target->GetId() == "playlist-import")) {
-                // Change(linebreak) already handles Enter. A second import would
-                // reject the just-populated playlist as nonempty.
-            } else if (screen_ == Screen::servers && target->GetId() == "directory-code") {
-                directory_action("dir-join");
+            const auto& id = target->GetId();
+            if (id == "duel-chat-input" || id == "playlist-import" || id == "directory-code" ||
+                id == "room-code" || id == "home-code" || id == "panel-code" || id == "home-chat-input") {
+                // These fields submit through Change(linebreak).
             } else if (screen_ == Screen::drills && target->GetId() == "profile-name-input") {
                 menus_.account_action("account-save-name",
                     static_cast<Rml::ElementFormControl*>(target)->GetValue());
-            } else if (screen_ == Screen::drills && target->GetId() == "panel-code") {
-                if (menus_.account_signed_in())
-                    menus_.duel_lobby_action("join", menus_.duel_panel_code_);
             } else if (!handle_lobby_input(target, true)) {
                 handle_input_commit(target, false);
             }
@@ -2374,59 +3647,71 @@ void PlayerScreens::handle_keydown(Rml::Event& event)
         }
         return;
     }
-    if (screen_ == Screen::agent_picker) {
-        const int n = int(catalog_.agents.size());
-        if (n <= 0) {
+    if (screen_ == Screen::agent_picker || screen_ == Screen::server_agent_picker) {
+        auto* list = document_->GetElementById("ap-list");
+        const int count = list->GetNumChildren();
+        if (count == 0) return;
+        const bool in_match = screen_ == Screen::agent_picker;
+        const int digit = key >= Rml::Input::KI_1 && key <= Rml::Input::KI_9
+            ? key - Rml::Input::KI_1 : key - Rml::Input::KI_NUMPAD1;
+        if (in_match && key == Rml::Input::KI_N) {
+            action_ = MenuAction::resume;
+        } else if (in_match && digit >= 0 && digit < std::min(count, 9)) {
+            handle_agent_action("ap-pick", list->GetChild(digit));
+            handle_agent_action("ap-confirm", nullptr);
+        } else if (key == Rml::Input::KI_LEFT || key == Rml::Input::KI_UP ||
+                   key == Rml::Input::KI_RIGHT || key == Rml::Input::KI_DOWN) {
+            int index = 0;
+            for (int i = 0; i < count; ++i) {
+                auto* card = list->GetChild(i);
+                if (card == target || card->GetAttribute<Rml::String>("aria-pressed", "") == "true")
+                    index = i;
+                if (card == target) break;
+            }
+            int step = 1;
+            if (key == Rml::Input::KI_UP || key == Rml::Input::KI_DOWN) {
+                const auto y = list->GetChild(0)->GetAbsoluteOffset(Rml::BoxArea::Border).y;
+                while (step < count && list->GetChild(step)->GetAbsoluteOffset(Rml::BoxArea::Border).y == y)
+                    ++step;
+            }
+            const bool reverse = key == Rml::Input::KI_LEFT || key == Rml::Input::KI_UP;
+            auto* card = list->GetChild((index + count + (reverse ? -step : step)) % count);
+            handle_agent_action("ap-pick", card);
+            card->Focus(true);
+            card->ScrollIntoView(Rml::ScrollIntoViewOptions{Rml::ScrollAlignment::Nearest});
+        } else if (key == Rml::Input::KI_RETURN || key == Rml::Input::KI_NUMPADENTER ||
+                   key == Rml::Input::KI_SPACE) {
+            if (target && target->HasAttribute("action")) {
+                if (!target->HasAttribute("disabled")) {
+                    const auto action = target->GetAttribute<Rml::String>("action", "");
+                    handle_agent_action(action, target);
+                    if (in_match && action == "ap-pick" && key != Rml::Input::KI_SPACE)
+                        handle_agent_action("ap-confirm", nullptr);
+                }
+            } else if (key != Rml::Input::KI_SPACE) {
+                handle_agent_action("ap-confirm", nullptr);
+            }
+        } else {
             return;
         }
-        if (key == Rml::Input::KI_N) {
-            action_ = MenuAction::resume;
-            event.StopPropagation();
-        } else if (key == Rml::Input::KI_1 || key == Rml::Input::KI_NUMPAD1) {
-            menus_.ui_prefs_.agent = catalog_.agents[0].id;
-            menus_.save_ui_prefs();
-            action_ = MenuAction::start;
-            event.StopPropagation();
-        } else if ((key == Rml::Input::KI_2 || key == Rml::Input::KI_NUMPAD2) && n > 1) {
-            menus_.ui_prefs_.agent = catalog_.agents[1].id;
-            menus_.save_ui_prefs();
-            action_ = MenuAction::start;
-            event.StopPropagation();
-        } else if ((key == Rml::Input::KI_3 || key == Rml::Input::KI_NUMPAD3) && n > 2) {
-            menus_.ui_prefs_.agent = catalog_.agents[2].id;
-            menus_.save_ui_prefs();
-            action_ = MenuAction::start;
-            event.StopPropagation();
-        } else if ((key == Rml::Input::KI_4 || key == Rml::Input::KI_NUMPAD4) && n > 3) {
-            menus_.ui_prefs_.agent = catalog_.agents[3].id;
-            menus_.save_ui_prefs();
-            action_ = MenuAction::start;
-            event.StopPropagation();
-        } else if ((key == Rml::Input::KI_5 || key == Rml::Input::KI_NUMPAD5) && n > 4) {
-            menus_.ui_prefs_.agent = catalog_.agents[4].id;
-            menus_.save_ui_prefs();
-            action_ = MenuAction::start;
-            event.StopPropagation();
-        } else if (key == Rml::Input::KI_LEFT || key == Rml::Input::KI_UP) {
-            agent_focus_ = (agent_focus_ + n - 1) % n;
-            update_ = true;
-            event.StopPropagation();
-        } else if (key == Rml::Input::KI_RIGHT || key == Rml::Input::KI_DOWN) {
-            agent_focus_ = (agent_focus_ + 1) % n;
-            update_ = true;
-            event.StopPropagation();
-        } else if (key == Rml::Input::KI_RETURN || key == Rml::Input::KI_NUMPADENTER) {
-            menus_.ui_prefs_.agent = catalog_.agents[std::clamp(agent_focus_, 0, n - 1)].id;
-            menus_.save_ui_prefs();
-            action_ = MenuAction::start;
-            event.StopPropagation();
-        }
+        event.StopPropagation();
     }
 }
 
 void PlayerScreens::handle_click(Rml::Element* element, Rml::Event* event)
 {
     const auto action = element->GetAttribute<Rml::String>("action", {});
+    if (action == "open-discord" && (screen_ == Screen::pause || screen_ == Screen::match_overlay)) {
+        menus_.open_discord();
+        return;
+    }
+    if (screen_ == Screen::drills && home_active_ && action.starts_with("home-chat-")) {
+        handle_home_chat_action(*element, action);
+        return;
+    }
+    if (action == "settings" && screen_ == Screen::settings) return;
+    if (action == "collection" && screen_ == Screen::collection) return;
+    if (action == "calibration" && screen_ == Screen::calibration) return;
     if (screen_ == Screen::collection && menus_.return_to_ == Screen::pause &&
         (action == "creator" || action == "online" || action == "calibration" ||
          action == "settings" || action == "quit")) return;
@@ -2481,7 +3766,83 @@ void PlayerScreens::handle_click(Rml::Element* element, Rml::Event* event)
             return;
         }
     }
-    if (handle_lobby_action(action, element)) {
+    if (screen_ == Screen::pause && action.starts_with("practice-")) {
+        if (menus_.practice_action && menus_.practice_selection_ && action_ == MenuAction::none)
+            action_ = menus_.practice_action(action);
+        update_ = true;
+        return;
+    }
+    if (screen_ == Screen::drills && (action == "practice-map" || action == "practice-load" ||
+        action == "practice-position")) {
+        if (!practice_active_ || action_ != MenuAction::none) return;
+        const auto map = element->GetAttribute<Rml::String>("value", {});
+        if (map.empty() || map == "*" || std::ranges::find(menus_.maps_, map) == menus_.maps_.end()) return;
+        if (action == "practice-map" && practice_map_ != map) {
+            practice_map_ = map;
+        } else if (practice_map_ == map) {
+            const auto* visibility = static_cast<Rml::ElementFormControl*>(
+                document_->GetElementById("practice-visibility"));
+            if (action != "practice-position" && visibility->GetValue() != "solo") {
+                if (menus_.connecting || menus_.party_busy) return;
+                if (!menus_.account_signed_in()) {
+                    menus_.account_action("account-sign-in");
+                    return;
+                }
+                menus_.room_request = {.map = map, .mode = "practice",
+                                       .private_room = visibility->GetValue() == "code"};
+                action_ = MenuAction::connect;
+                return;
+            }
+            menus_.practice_selection_ = Drill{
+                .id = "practice-" + map, .name = menus_.map_name(map), .map = map,
+                .type = "practice", .weapon = "vandal", .duration = 86400.0,
+            };
+            if (action == "practice-position") {
+                if (index < 0 || static_cast<std::size_t>(index) >= practice_poses_.size()) {
+                    menus_.practice_selection_.reset();
+                    return;
+                }
+                menus_.practice_selection_->practice_pose = practice_poses_[index];
+            }
+            action_ = MenuAction::start;
+        }
+        update_ = true;
+        return;
+    }
+    if (action == "nav-home" || action == "nav-drills" || action == "nav-practice" ||
+        action == "nav-playlists" || action == "nav-profile") {
+        if (action == "nav-profile") menus_.account_action("profile-open");
+        else {
+            document_->SetClass("updates-open", false);
+            if (workshop_play_from_home_ && action != "nav-home") workshop_play_stale_ = true;
+            home_active_ = action == "nav-home";
+            if (!home_active_) set_home_chat_open(false);
+            practice_active_ = action == "nav-practice";
+            if (home_active_) home_workshop_failed_ = false;
+            if (home_active_) {
+                pending_playlist_tab_.reset();
+                menus_.refresh_duel_panel();
+            } else pending_playlist_tab_ = action == "nav-playlists";
+        }
+        menus_.set_screen(Screen::drills);
+        update_ = true;
+        return;
+    }
+    if (action == "nav-workshop" || action == "nav-creator-page") {
+        if (screen_ == Screen::creator && action == "nav-workshop") {
+            handle_creator_action("creator-workshop", element);
+        } else if (screen_ == Screen::creator) {
+            if (workshop_open_) handle_creator_action("workshop-close", element);
+        } else {
+            open_workshop_from_header_ = action == "nav-workshop";
+            workshop_open_ = false;
+            menus_.return_to_ = screen_;
+            menus_.set_screen(Screen::creator);
+        }
+        update_ = true;
+        return;
+    }
+    if (handle_home_action(action, element) || handle_lobby_action(action, element)) {
         update_ = true;
         return;
     }
@@ -2548,39 +3909,65 @@ void PlayerScreens::handle_click(Rml::Element* element, Rml::Event* event)
         menus_.return_to_ = screen_;
         menus_.set_screen(Screen::calibration);
     } else if (action == "online") {
+        if (menus_.quick_host_active()) return;
         menus_.error({});
         menus_.set_screen(Screen::online);
-    } else if (screen_ == Screen::servers && action.starts_with("dir-")) {
+    } else if (action == "online-home") {
+        if (!menus_.connecting && !menus_.party_busy && menus_.party_command.is_null()) {
+            menus_.cancel_quick_host();
+            menus_.error({});
+            menus_.set_screen(Screen::drills);
+        }
+    } else if (action == "home-refresh") {
+        menus_.error({});
+        menus_.refresh_duel_panel();
+    } else if (action == "home-join-code" || action == "join-room") {
+        const auto* code = static_cast<Rml::ElementFormControl*>(document_->GetElementById(
+            action == "home-join-code" ? "home-code" : "room-code"));
+        join_browser_room(code->GetValue());
+    } else if (action == "host-room") {
+        host_online_room();
+    } else if (action == "room-location") {
+        const auto mode = static_cast<Rml::ElementFormControl*>(document_->GetElementById("room-mode"))->GetValue();
+        if (mode == "deathmatch") return;
+        const bool pc = element->GetAttribute<Rml::String>("value", "") == "pc";
+        if (element->GetAttribute<Rml::String>("aria-pressed", "") == "true") return;
+        if (!pc && menus_.quick_host && menus_.quick_host->role() == QuickHostSession::Role::host)
+            menus_.cancel_quick_host();
+        if (mode == "solo") menus_.settings_.duel_bot_server = pc ? 0 : 1;
+        else menus_.settings_.duel_friend_server = pc ? 1 : 0;
+        if (!room_join_feedback_) menus_.error({});
+        menus_.save();
+    } else if ((screen_ == Screen::servers && action.starts_with("dir-")) || action.starts_with("dir-sort-")) {
         directory_action(action, index);
     } else if (action == "servers") {
         menus_.duel_lobby_action("servers");
     } else if (action == "online-back") {
         if (!menus_.party_busy) menus_.set_screen(Screen::online);
     } else if (action == "join-server") {
-        if (!menus_.account_signed_in()) {
-            menus_.account_action("account-sign-in");
-            return;
-        }
+        const auto code = element->GetAttribute<Rml::String>("code", {});
         if (screen_ == Screen::servers)
             static_cast<Rml::ElementFormControl*>(document_->GetElementById("directory-code"))
-                ->SetValue(element->GetAttribute<Rml::String>("code", {}));
-        menus_.duel_lobby_action("join", element->GetAttribute<Rml::String>("code", {}));
+                ->SetValue(code);
+        join_browser_room(code);
     } else if (action == "panel-join") {
         if (!menus_.account_signed_in() && !menus_.guest_can_join(menus_.duel_panel_code_)) {
             menus_.account_action("account-sign-in");
             return;
         }
-        menus_.duel_lobby_action("join", menus_.duel_panel_code_);
+        menus_.duel_lobby_action("play", menus_.duel_panel_code_);
     } else if (action == "panel-refresh") {
         menus_.refresh_duel_panel();
-    } else if (action == "panel-host" || action == "panel-solo") {
-        if (action == "panel-host" && !menus_.account_signed_in()) {
-            menus_.account_action("account-sign-in");
-            return;
-        }
-        action_ = menus_.launch_panel_duel(action == "panel-solo");
+    } else if (action == "panel-solo") {
+        action_ = menus_.launch_panel_duel(true);
     } else if (action == "panel-quick-host") {
-        menus_.start_quick_host();
+        const auto* visibility = static_cast<Rml::ElementFormControl*>(
+            document_->GetElementById("panel-visibility"));
+        const auto* capacity = static_cast<Rml::ElementFormControl*>(
+            document_->GetElementById("panel-capacity"));
+        menus_.start_quick_host(menus_.account_signed_in() && menus_.quick_host_public_ok() &&
+            visibility->GetValue() == "public",
+            static_cast<std::size_t>(std::clamp(std::stoi(capacity->GetValue()), 2, 8)));
     } else if (action == "panel-quick-copy") {
         menus_.copy_quick_invite();
     } else if (action == "panel-quick-cancel") {
@@ -2602,36 +3989,28 @@ void PlayerScreens::handle_click(Rml::Element* element, Rml::Event* event)
         if (index >= 0 && index <= 7) {
             menus_.duel_lobby_action("color", std::to_string(index));
         }
+    } else if (action == "party-abilities") {
+        if (!menus_.party_state.is_null())
+            menus_.duel_lobby_settings({{"abilities", !menus_.party_state.value("abilities", false)}});
+    } else if (action == "duel-agent") {
+        const auto field = element->GetAttribute<Rml::String>("field", {});
+        if (is_valid_duel_agent(field)) {
+            menus_.duel_lobby_action("agent", field);
+        }
     } else if (action == "send-chat") {
         send_lobby_chat();
     } else if (action == "ready-party") {
         menus_.duel_lobby_action("ready", menus_.duel_identity_name());
-    } else if (action == "host-pvp" || action == "host-duels" ||
-               action == "host-solo" || action == "join-room") {
-        if (menus_.connecting || menus_.party_busy) return;
-        if ((action == "host-duels" || action == "join-room") && !menus_.account_signed_in()) {
+    } else if (action == "panel-host") {
+        if (menus_.connecting || menus_.party_busy || !menus_.party_command.is_null()) return;
+        if (!menus_.account_signed_in()) {
             menus_.account_action("account-sign-in");
             return;
         }
-        const auto value = [&](const char* id) {
-            auto* field = dynamic_cast<Rml::ElementFormControl*>(document_->GetElementById(id));
-            return field ? field->GetValue() : std::string{};
-        };
-        if (action == "join-room") {
-            menus_.duel_lobby_action("join", value("room-code"));
-        } else {
-            menus_.room_request = {{}, value("room-map"), action == "host-pvp" ? "pvp" : "duels",
-                                   action == "host-solo" ? value("room-rank") : std::string{},
-                                   action != "host-pvp" ? value("room-weapon") : std::string{}};
-            if (action == "host-duels") {
-                menus_.duel_lobby_action("host");
-            } else {
-                action_ = MenuAction::connect;
-            }
-        }
-    } else if (action == "duel-setups") {
-        menus_.error({});
-        menus_.set_screen(Screen::duel_setups);
+        const auto* map = static_cast<Rml::ElementFormControl*>(document_->GetElementById("panel-map"));
+        menus_.room_request = {{}, map->GetValue(), "duelpool"};
+        menus_.resolve_room_loadout(menus_.room_request);
+        action_ = MenuAction::connect;
     } else if (action == "creator") {
         menus_.return_to_ = screen_;
         menus_.set_screen(Screen::creator);
@@ -2642,13 +4021,15 @@ void PlayerScreens::handle_click(Rml::Element* element, Rml::Event* event)
         menus_.return_to_ = screen_;
         menus_.set_screen(Screen::settings);
     } else if (action == "update-later") {
+        document_->SetClass("updates-open", false);
         if (const auto available = menus_.update_watcher.available()) menus_.dismissed_update = *available;
     } else if (action == "update-restart") {
-        action_ = MenuAction::update_restart;
+        if (menus_.update_watcher.available()) action_ = MenuAction::update_restart;
     } else if (action == "updates") {
-        menus_.dismissed_update.clear();
-        // With a pending update, show the restart prompt instead of opening old notes.
-        if (!menus_.update_watcher.available() && !open_updates_notes(running_build_version(av::executable_folder()))) {
+        menus_.error({});
+        document_->SetClass("updates-open", true);
+    } else if (action == "update-notes") {
+        if (!open_updates_notes(running_build_version(av::executable_folder()))) {
             menus_.error("Could not open the AimVal launcher.");
         }
     } else if (action == "bar-sens") {
@@ -2661,10 +4042,18 @@ void PlayerScreens::handle_click(Rml::Element* element, Rml::Event* event)
         menus_.return_from_settings();
     } else if (action == "overlay-resume") {
         menus_.request_match_overlay(MatchOverlayAction::resume);
+    } else if (action == "overlay-spectate" && screen_ == Screen::match_overlay) {
+        const auto controls = menus_.match_controls();
+        if (controls.can_spectate) {
+            menus_.request_match_overlay(controls.spectating ? MatchOverlayAction::play : MatchOverlayAction::spectate);
+        }
     } else if (action == "overlay-settings") {
         menus_.request_match_overlay(MatchOverlayAction::settings);
     } else if (action == "overlay-leave") {
         menus_.request_match_overlay(MatchOverlayAction::leave);
+    } else if (action == "overlay-copy-practice" && screen_ == Screen::match_overlay) {
+        const auto code = menus_.match_controls().practice_code;
+        if (!code.empty()) Rml::GetSystemInterface()->SetClipboardText(code);
     } else if (action == "overlay-pause") {
         menus_.request_match_overlay(menus_.match_controls().paused
             ? MatchOverlayAction::unpause : MatchOverlayAction::pause);
@@ -2673,6 +4062,18 @@ void PlayerScreens::handle_click(Rml::Element* element, Rml::Event* event)
         if (switch_btn && switch_btn->HasAttribute("disabled")) return;
         auto* maps = static_cast<Rml::ElementFormControl*>(document_->GetElementById("overlay-map"));
         menus_.request_match_overlay(MatchOverlayAction::change_map, maps->GetValue());
+    } else if (action == "host-map-open") {
+        const auto controls = menus_.match_controls();
+        menus_.host_map_picker_open_ = controls.host && !controls.available_maps.empty();
+    } else if (action == "host-map-cancel") {
+        menus_.host_map_picker_open_ = false;
+    } else if (action == "host-map-select") {
+        const auto controls = menus_.match_controls();
+        const auto map = element->GetAttribute<Rml::String>("map", {});
+        if (controls.host && std::ranges::find(controls.available_maps, map) != controls.available_maps.end()
+            && menus_.host_map_picker_open_.exchange(false)) {
+            menus_.request_match_overlay(MatchOverlayAction::change_map, map);
+        }
     } else if (action == "overlay-lobby") {
         menus_.request_match_overlay(MatchOverlayAction::back_to_lobby);
     } else if (action == "overlay-end") {
@@ -2687,7 +4088,8 @@ void PlayerScreens::handle_click(Rml::Element* element, Rml::Event* event)
             value == "angle" ? MatchOverlayAction::flag_angle : MatchOverlayAction::flag_other;
         menus_.request_match_overlay(command);
     } else if (action == "buy-weapon" || action == "buy-armor") {
-        menus_.request_buy(element->GetAttribute<Rml::String>("item", {}));
+        buy_clicked_ = element->GetAttribute<Rml::String>("item", {});
+        menus_.request_buy(buy_clicked_);
     } else if (action == "buy-close") {
         menus_.request_buy_close();
     } else if (action == "resume") {
@@ -2740,7 +4142,86 @@ bool PlayerScreens::message(unsigned msg, std::uintptr_t wp, std::intptr_t lp)
         add_import_files(files);
         return true;
     }
-    return ui_.process_message(menus_.window_, msg, wp, lp);
+    // Asked of the context after each move: leaving a tile for the background raises no event,
+    // and a redraw under a resting pointer must not count.
+    const bool buy_move = msg == WM_MOUSEMOVE && screen_ == Screen::buy_menu;
+    if (buy_move) buy_sound_.pointer(GET_X_LPARAM(lp), GET_Y_LPARAM(lp));
+    const bool handled = ui_.process_message(menus_.window_, msg, wp, lp);
+    menu_select_.update(ui_.context().GetFocusElement());
+    if (buy_move && buy_sound_.over(ui_.context().GetHoverElement())) menus_.request_buy_hover();
+    return handled;
+}
+
+bool PlayerScreens::dismiss_menu_select()
+{
+    return menu_select_.dismiss(ui_.context().GetFocusElement());
+}
+
+bool PlayerScreens::capture_open_control(std::string_view selector)
+{
+    if (!document_) return false;
+    const double now = av::monotonic_ns() / 1e9;
+    if (capture_control_opened_at_ > 0) return now - capture_control_opened_at_ >= 0.20;
+    for (int i = 0; i < capture_control_stage_; ++i) {
+        const auto separator = selector.find('|');
+        if (separator == std::string_view::npos) return false;
+        selector.remove_prefix(separator + 1);
+    }
+    const auto separator = selector.find('|');
+    const auto current = selector.substr(0, separator);
+    const auto modifier = current.find("::");
+    const auto query = current.substr(0, modifier);
+    const auto command = modifier == current.npos ? std::string_view{} : current.substr(modifier + 2);
+    auto* target = query == "#vi-profile" ? import_.document : document_;
+    auto* control = target ? target->QuerySelector(std::string(query)) : nullptr;
+    if (!control || !control->IsVisible(true)) return false;
+    const auto action = control->GetAttribute<Rml::String>("action", {});
+    if (action == "host-room" && control->HasAttribute("disabled")) return false;
+    const std::wstring_view lobby = menus_.account_.endpoint;
+    const bool loopback = lobby.starts_with(L"http://127.0.0.1:") && lobby.find_first_of(L"?#@\\") == lobby.npos;
+    if (control->GetTagName() == "select" || control->GetTagName() == "input" || command == "scroll") {
+        control->ScrollIntoView({Rml::ScrollAlignment::Nearest, Rml::ScrollAlignment::Nearest,
+                                 Rml::ScrollBehavior::Instant, Rml::ScrollParentage::Closest});
+        if (control->GetTagName() == "select" && command.empty()) {
+            control->Focus();
+            if (!menu_select_.keydown(control, Rml::Input::KI_RETURN)) return false;
+        } else if (control->GetTagName() == "select" && command.starts_with("value=") &&
+                   screen_ == Screen::online) {
+            auto& select = *static_cast<Rml::ElementFormControlSelect*>(control);
+            select.SetValue(std::string(command.substr(6)));
+            if (select.GetValue() != command.substr(6)) return false;
+        } else if (control->GetTagName() == "input" && command != "scroll") {
+            control->Focus(true);
+            if (command.starts_with("text=")) {
+                static_cast<Rml::ElementFormControlInput*>(control)->Select();
+                const auto value = command.substr(5);
+                if (value.empty()) {
+                    ui_.context().ProcessKeyDown(Rml::Input::KI_DELETE, 0);
+                    ui_.context().ProcessKeyUp(Rml::Input::KI_DELETE, 0);
+                } else {
+                    ui_.context().ProcessTextInput(std::string(value));
+                }
+            } else if (command == "enter") {
+                ui_.context().ProcessKeyDown(Rml::Input::KI_RETURN, 0);
+                ui_.context().ProcessKeyUp(Rml::Input::KI_RETURN, 0);
+            }
+        }
+    } else if (action == "vid-cap" || action == "ml-toggle-sort" || action == "col-weapon-toggle" ||
+               action == "col-inspect-open" || action == "ov-open" ||
+               action == "home-chat-toggle" || action == "tracer-expand" || action == "tracer-mode" || action == "cal-history" ||
+               (Menus::lobby_capture_view() == "home" &&
+                (action == "home-chat-people" || action == "home-chat-name")) ||
+               (screen_ == Screen::online && (action == "room-location" || action == "online-home")) ||
+               (loopback && (action == "host-room" || action == "join-server" || action == "panel-quick-cancel")) ||
+               (Menus::lobby_capture_view() == "practice" &&
+                (action == "practice-map" || action == "practice-load" || action == "practice-position"))) {
+        control->Click();
+    } else {
+        return false;
+    }
+    if (separator == std::string_view::npos) capture_control_opened_at_ = now;
+    else ++capture_control_stage_;
+    return false;
 }
 
 std::string PlayerScreens::buy_icon(std::string_view id) const
@@ -2751,96 +4232,6 @@ std::string PlayerScreens::buy_icon(std::string_view id) const
     return icon.empty() ? std::string{} : "/" + icon;
 }
 
-namespace {
-
-std::string buy_number(double value)
-{
-    auto text = std::format("{:.2f}", value);
-    while (text.back() == '0') text.pop_back();
-    if (text.back() == '.') text.pop_back();
-    return text;
-}
-
-std::string buy_bar(std::string_view label, const std::string& value, double fill)
-{
-    return std::format(
-        "<div class='buy-bar'><span class='es-muted'>{}</span><span>{}</span></div>"
-        "<div class='buy-track'><div style='width: {:.1f}%;'></div></div>",
-        label, value, std::clamp(fill, 0.0, 1.0) * 100);
-}
-
-}
-
-std::string PlayerScreens::buy_detail(const std::string& id, const BuyState& state) const
-{
-    const bool armor = av::sim::buy_is_armor(id);
-    auto html = std::format("<div class='buy-dname'>{}</div><div class='buy-dcat es-muted'>{}</div>",
-                            markup(av::sim::buy_name(id)), av::sim::buy_category(id));
-    if (const auto icon = buy_icon(id); !icon.empty()) {
-        html += std::format("<div class='buy-dicon'><img src='{}' style='max-width: {}px; "
-                            "max-height: 56px;'/></div>", markup(icon), armor ? 56 : 116);
-    }
-    const auto& data = menus_.buy_data();
-    if (armor) {
-        const auto& values = data.at("armor").at(id);
-        const double points = values.at(0), absorb = values.at(1), pool = values.at(2);
-        html += buy_bar("Armor value", std::format("{} points", buy_number(points)), points / 50);
-        html += buy_bar("Damage absorbed", std::format("{}%", std::lround(absorb * 100)), absorb);
-        html += std::format("<div class='buy-note es-muted'>{}</div>", pool > 0
-            ? std::format("Armor takes damage first; 3 s after leaving combat it refills from a "
-                          "{}-point regeneration pool.", buy_number(pool))
-            : std::format("Armor absorbs {}% of each hit and breaks after absorbing {} points.",
-                          std::lround(absorb * 100), buy_number(points)));
-    } else if (data.at("weapons").contains(id)) {
-        const auto& stats = data.at("weapons").at(id);
-        const double rate = stats.at("fireRatePerSecond"), magazine = stats.at("magazineSize");
-        const double run = stats.at("baseRunSpeedMetersPerSecond");
-        const int pellets = stats.at("pelletsPerShot");
-        const auto& ranges = stats.at("damageByDistance");
-        const double body = ranges.at(0).at("body");
-        html += buy_bar("Fire rate", std::format("{} /s", buy_number(rate)), rate / 16);
-        html += buy_bar("Body damage",
-            pellets > 1 ? std::format("{}x{}", std::lround(body), pellets)
-                        : std::format("{}", std::lround(body)), body * pellets / 150);
-        html += buy_bar("Magazine", std::format("{} rounds", buy_number(magazine)), magazine / 50);
-        html += buy_bar("Run speed", std::format("{:.2f} m/s", run), run / 5.74);
-        html += std::format("<div class='buy-bar'><span class='es-muted'>Reload</span>"
-                            "<span>{} s</span></div>",
-                            buy_number(stats.at("reloadSeconds")));
-        html += "<div class='buy-table'><div class='buy-row es-muted'>"
-                "<span class='buy-range'>Range</span><span>Head</span><span>Body</span>"
-                "<span>Legs</span></div>";
-        for (const auto& band : ranges) {
-            html += std::format(
-                "<div class='buy-row'><span class='buy-range'>{}-{}</span>"
-                "<span class='es-red'>{}</span><span>{}</span><span class='es-muted'>{}</span></div>",
-                buy_number(band.at("startMeters")), buy_number(band.at("endMeters")),
-                std::lround(band.at("head").get<double>()),
-                std::lround(band.at("body").get<double>()),
-                std::lround(band.at("legs").get<double>()));
-        }
-        html += "</div>";
-        if (pellets > 1) {
-            html += std::format("<div class='buy-note es-muted'>Damage per pellet; {} pellets "
-                                "per shot</div>", pellets);
-        }
-    }
-    const bool owned = id == (armor ? state.armor : state.gun);
-    html += std::format("<div class='buy-dfoot {}'>{}</div>", owned ? "es-owned" : "es-muted",
-        owned ? (armor ? "Already equipped" : "Using this one")
-              : (armor ? "Click a slot to equip" : "Click a slot to switch"));
-    return html;
-}
-
-void PlayerScreens::fit_buy_stage(unsigned width, unsigned height)
-{
-    auto* stage = document_->GetElementById("buy-stage");
-    if (!stage) return;
-    const double fit = std::min(width / 1116.0, height / 677.0);
-    const double scale = fit > 0 ? std::min(fit, std::max(fit * .75, .85)) : 1;
-    stage->SetProperty("transform", std::format("scale({:.4f})", scale));
-}
-
 void PlayerScreens::hover_buy(Rml::Element* element)
 {
     while (element && !element->HasAttribute("item")) element = element->GetParentNode();
@@ -2848,83 +4239,26 @@ void PlayerScreens::hover_buy(Rml::Element* element)
     const auto id = element->GetAttribute<Rml::String>("item", {});
     if (id == buy_hover_) return;
     buy_hover_ = id;
-    set_text(document_, "buy-detail", buy_detail(id, menus_.buy_state()));
+    set_text(document_, "buy-detail", buy_detail_html(id, menus_.buy_state(), menus_.buy_data(),
+        [this](const std::string& item) { return buy_icon(item); }));
 }
 
 void PlayerScreens::update_buy_menu()
 {
+    ui_.context().SetDensityIndependentPixelRatio(buy_menu_ratio(buy_size_[0], buy_size_[1]));
     const auto state = menus_.buy_state();
-    fit_buy_stage(buy_size_[0], buy_size_[1]);
     if (buy_menu_drawn_ && *buy_menu_drawn_ == state) return;
-    buy_menu_drawn_ = state;
-    constexpr std::array<std::array<int, 2>, 5> columns{
-        {{20, 136}, {174, 200}, {379, 225}, {609, 205}, {832, 122}}};
-    std::string html;
-    const auto head = [&](std::string_view title, int x, int y, int width) {
-        html += std::format("<div class='buy-head es-muted' style='left: {}px; top: {}px; "
-                            "width: {}px;'>{}</div>", x, y, width, title);
-    };
-    int previous = -1;
-    for (const auto& group : av::sim::buy_groups()) {
-        const auto [x, width] = columns[static_cast<std::size_t>(group.column)];
-        const bool split = group.column == 1 || group.column == 3;
-        const bool lower = group.column == previous;
-        previous = group.column;
-        head(group.title, x, lower ? 345 : 8, width);
-        const double top = lower ? 373 : 37;
-        const double bottom = split && !lower ? 335 : 630;
-        const auto count = static_cast<double>(group.items.size());
-        const double height = (bottom - top - 6 * (count - 1)) / count;
-        double y = top;
-        for (const auto item : group.items) {
-            const std::string id(item);
-            const bool armor = group.column == 4;
-            const bool owned = id == (armor ? state.armor : state.gun);
-            const bool original =
-                id == (armor ? state.original.armor : state.original.gun);
-            html += std::format(
-                "<button action='{}' item='{}' class='buy-tile{}' style='left: {}px; "
-                "top: {:.1f}px; width: {}px; height: {:.1f}px;'>",
-                armor ? "buy-armor" : "buy-weapon", id, owned ? " es-owned-wash" : "",
-                x, y, width, height);
-            if (const auto icon = buy_icon(id); !icon.empty()) {
-                html += std::format(
-                    "<div class='buy-icon-box{}'><img src='{}' style='max-width: {:.0f}px; "
-                    "max-height: {:.0f}px;'/></div>", armor ? " gear" : "", markup(icon),
-                    width * (armor ? .46 : .76), height * (armor ? .46 : .44));
-            }
-            if (owned || original) {
-                html += "<div class='buy-chips'>";
-                if (owned) {
-                    html += std::format("<div class='es-owned-chip'>{}</div>",
-                                        armor ? "Equipped" : "In use");
-                }
-                if (original) html += "<div class='buy-orig'>Default</div>";
-                html += "</div>";
-            }
-            html += std::format("<div class='buy-name'>{}</div></button>",
-                                markup(av::sim::buy_name(id)));
-            y += height + 6;
-        }
-    }
-    head("Details", 966, 8, 144);
-    const auto shown = buy_hover_.empty()
-        ? (av::sim::buy_is_gun(state.gun) ? state.gun : std::string("vandal")) : buy_hover_;
-    html += std::format("<div id='buy-detail'>{}</div><div class='buy-line'></div>",
-                        buy_detail(shown, state));
-    if (!state.notice.empty()) {
-        html += std::format("<div class='buy-foot single es-red'><span>{}</span></div>", markup(state.notice));
-    } else if (state.carry.empty()) {
-        html += std::format(
-            "<div class='buy-foot single es-muted'><span>Buying a gun resumes play. "
-            "Armor keeps the menu open. [{}] or Esc closes.</span></div>", markup(state.key));
+    std::string bought, refused;
+    if (!buy_menu_drawn_) {
+        document_->AddEventListener("focus", this, true);
     } else {
-        html += std::format(
-            "<div class='buy-foot es-muted'><span class='es-text'>{}</span><span>Buying a gun "
-            "resumes play. Armor keeps the menu open. [{}] or Esc closes.</span>"
-            "</div>", markup(state.carry), markup(state.key));
+        // Gun picks close the menu at once, so only an armor pick is left open long enough to animate.
+        if (state.armor != buy_menu_drawn_->armor) bought = state.armor;
+        if (!state.notice.empty() && buy_menu_drawn_->notice.empty()) refused = buy_clicked_;
     }
-    set_text(document_, "buy-stage", html);
+    buy_menu_drawn_ = state;
+    set_text(document_, "buy-scale", buy_menu_html(state, menus_.buy_data(), buy_hover_,
+        [this](const std::string& id) { return buy_icon(id); }, bought, refused));
 }
 
 }

@@ -3,8 +3,13 @@
 #include <av/sim/scene_doc.hpp>
 
 #include <cstdint>
+#include <string_view>
 
 namespace av::sim {
+
+// Picture only: the agent drawn for a drill actor with no authored look. Never write it into the
+// scene, because body.look also picks the hitboxes.
+[[nodiscard]] std::string_view random_drill_agent(std::uint32_t seed, std::uint32_t actor);
 namespace drill_detail {
 
 struct Random;

@@ -25,8 +25,9 @@ std::vector<Triangle> collect_blocks(const SceneDoc& doc, BlockUse use, bool inc
                 continue;
             }
         }
-        const bool include = use == BlockUse::projectile ? block.stops_bullets()
-            : block.collidable && (use == BlockUse::pawn || !block.transparent.value_or(false));
+        const bool include = use == BlockUse::render
+            ? !block.transparent.value_or(false) && (block.collidable || !block.color.empty())
+            : use == BlockUse::pawn ? block.collidable : block.stops_bullets();
         if (!include) {
             continue;
         }

@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <cmath>
 #include <numeric>
+#include <unordered_map>
 
 namespace av::sim {
 namespace {
@@ -13,7 +14,8 @@ using collision_math::dot;
 constexpr double infinity = std::numeric_limits<double>::infinity();
 
 // port: app/site/next/js/BiMsX6Xn.js (beautified 7086-7097) @f74986c
-std::optional<double> ray_sphere(Vec3 origin, Vec3 direction, Vec3 center, double radius)
+std::optional<double> ray_sphere(Vec3 origin, Vec3 direction, Vec3 center, double radius,
+                                 int cap = 0)
 {
     const Vec3 relative = center - origin;
     const double along = dot(relative, direction);
@@ -22,8 +24,11 @@ std::optional<double> ray_sphere(Vec3 origin, Vec3 direction, Vec3 center, doubl
         const double offset = std::sqrt(squared);
         const double first = along - offset;
         const double last = along + offset;
-        if (last >= 0) {
-            return first >= 0 ? first : last;
+        // From inside the cylinder the near root can be on the cap's hidden half.
+        for (const double t : {first, last}) {
+            if (t >= 0 && (!cap || cap * (origin.y + t * direction.y - center.y) >= 0)) {
+                return t;
+            }
         }
     }
     return {};
@@ -49,8 +54,8 @@ std::optional<double> ray_capsule(Vec3 origin, Vec3 direction, double radius, do
         }
     }
     for (const int sign : {-1, 1}) {
-        const auto hit = ray_sphere(origin, direction, {0, sign * halfLength, 0}, radius);
-        if (hit && sign * (origin.y + *hit * direction.y) >= halfLength) {
+        const auto hit = ray_sphere(origin, direction, {0, sign * halfLength, 0}, radius, sign);
+        if (hit) {
             nearest = std::min(nearest, *hit);
         }
     }
@@ -143,23 +148,93 @@ struct WallResult {
     std::vector<SurfaceCrossing> holes;
 };
 
-// port: app/site/next/js/BiMsX6Xn.js (beautified 7309-7371) @f74986c
-WallResult check_walls(const WeaponRules& rules, Penetration profile,
-                       std::span<const SurfaceCrossing> all, double limit,
-                       std::span<const double> priorTargets)
+constexpr auto noCrossing = std::numeric_limits<std::size_t>::max();
+constexpr double crossingTolerance = 1e-7;
+
+struct WallCrossing {
+    SurfaceCrossing hit;
+    std::size_t partner = noCrossing;
+    bool covered = false; // A second face of a wall that is already open.
+};
+
+std::vector<WallCrossing> pair_wall_crossings(std::vector<SurfaceCrossing> hits)
 {
-    std::vector<SurfaceCrossing> crossings;
-    for (const auto& hit : all) {
-        if (hit.distance >= limit) {
-            break;
+    for (auto first = hits.begin(); first != hits.end();) {
+        const auto end = std::find_if(first + 1, hits.end(), [&](const SurfaceCrossing& hit) {
+            return hit.distance - first->distance >= crossingTolerance;
+        });
+        if (end != first + 1) {
+            // A two-sided sheet can report its exit first when both faces occupy the same plane.
+            const double distance = first->distance;
+            for (auto it = first; it != end; ++it) it->distance = distance;
+            std::stable_partition(first, end, [](const SurfaceCrossing& hit) {
+                return hit.entering || hit.surface == ShotSurface::impenetrable;
+            });
         }
-        if (!crossings.empty() && hit.distance - crossings.back().distance
-                < rules.surface_merge_meters() && hit.entering == crossings.back().entering) {
-            crossings.back().surface = std::max(crossings.back().surface, hit.surface);
-        } else {
-            crossings.push_back(hit);
+        first = end;
+    }
+    struct Instance {
+        std::size_t last = noCrossing;
+        std::size_t entry = noCrossing;
+    };
+    std::unordered_map<std::uint64_t, Instance> instances;
+    std::vector<WallCrossing> walls;
+    std::vector<std::size_t> previousEntries;
+    walls.reserve(hits.size());
+    previousEntries.reserve(hits.size());
+    for (const auto& hit : hits) {
+        auto& instance = instances[hit.object];
+        if (instance.last != noCrossing) {
+            auto& last = walls[instance.last].hit;
+            // Two triangles from one instance can describe the same contact on a shared edge.
+            if (last.entering == hit.entering && std::abs(hit.distance - last.distance) < crossingTolerance) {
+                last.surface = std::max(last.surface, hit.surface);
+                continue;
+            }
+        }
+        const auto index = walls.size();
+        instance.last = index;
+        walls.push_back({hit});
+        previousEntries.push_back(instance.entry);
+        if (hit.entering) {
+            instance.entry = index;
+        } else if (instance.entry != noCrossing) {
+            walls[instance.entry].partner = index;
+            walls[index].partner = instance.entry;
+            instance.entry = previousEntries[instance.entry];
         }
     }
+    // Modular walls put their two faces on separate open meshes, and window frames or door panels
+    // have no back at all. A solid entry its own mesh never closes leaves through the next solid
+    // exit that no entry of that mesh claims. With no such exit it still stops the bullet.
+    std::size_t open = noCrossing;
+    for (std::size_t i = 0; i < walls.size(); ++i) {
+        auto& wall = walls[i];
+        if (wall.partner != noCrossing || wall.hit.surface < ShotSurface::glass
+            || wall.hit.surface == ShotSurface::impenetrable) {
+            continue;
+        }
+        if (wall.hit.entering) {
+            if (open == noCrossing) {
+                open = i;
+            } else {
+                wall.covered = true;
+                walls[open].hit.surface = std::max(walls[open].hit.surface, wall.hit.surface);
+            }
+        } else if (open != noCrossing) {
+            walls[open].partner = i;
+            wall.partner = open;
+            open = noCrossing;
+        }
+    }
+    return walls;
+}
+
+// port: app/site/next/js/BiMsX6Xn.js (beautified 7309-7371) @f74986c
+WallResult check_walls(const WeaponRules& rules, Penetration profile,
+                       std::span<const WallCrossing> crossings, double limit,
+                       std::span<const double> priorTargets)
+{
     WallResult result;
     const double budget = rules.penetration_budget(profile);
     double lastSolid = -1;
@@ -190,8 +265,9 @@ WallResult check_walls(const WeaponRules& rules, Penetration profile,
         }
         return true;
     };
-    for (std::size_t i = 0; i < crossings.size(); ++i) {
-        const auto& hit = crossings[i];
+    for (const auto& [hit, partner, covered] : crossings) {
+        if (covered) continue;
+        if (hit.distance >= limit) break;
         while (prior < priorTargets.size() && priorTargets[prior] < hit.distance) {
             result.pierced |= depth == 0;
             ++prior;
@@ -199,6 +275,27 @@ WallResult check_walls(const WeaponRules& rules, Penetration profile,
         if (hit.surface == ShotSurface::impenetrable) {
             result.stop = depth > 0 ? entered : hit;
             return result;
+        }
+        const bool free = hit.surface < ShotSurface::glass &&
+            (partner == noCrossing || crossings[partner].hit.surface < ShotSurface::glass);
+        if (free) {
+            if (depth == 0 && (hit.entering || partner != noCrossing)) {
+                if (!(result.used < budget)) {
+                    result.stop = hit;
+                    return result;
+                }
+                result.holes.push_back(hit);
+                result.pierced = true;
+            }
+            continue;
+        }
+        if (partner == noCrossing) {
+            // Without an exit, a solid entry has no verified path through the wall.
+            if (hit.entering) {
+                result.stop = depth > 0 ? entered : hit;
+                return result;
+            }
+            continue;
         }
         if (hit.entering) {
             if (depth++ == 0) {
@@ -209,12 +306,8 @@ WallResult check_walls(const WeaponRules& rules, Penetration profile,
             }
         } else if (depth > 0) {
             material = std::max(material, hit.surface);
-            --depth;
-            if (depth > 0 && (i + 1 < crossings.size() ? crossings[i + 1].entering
-                                                       : limit < infinity)) {
-                depth = 0;
-            }
-            if (depth == 0) {
+            // An interior exit leaves the ray inside the remaining overlapping geometry.
+            if (--depth == 0) {
                 if (!spend(hit.distance)) {
                     return result;
                 }
@@ -242,19 +335,22 @@ PelletResult cast(const ProjectileWorld& world, const WeaponRules& rules,
     result.direction = direction;
     result.range = range;
     const auto actors = target_crossings(origin, direction, range, targets, ignore);
-    const auto geometry = world.crossings(origin, direction, range);
+    const auto geometry = pair_wall_crossings(world.crossings(origin, direction, range));
     std::vector<double> previous;
     const auto set_holes = [&](const WallResult& wall) {
         result.holes.clear();
         result.firstWallSurface = !wall.holes.empty() ? wall.holes.front().surface
             : wall.stop ? wall.stop->surface : ShotSurface::ignored;
         for (const auto& hit : wall.holes) {
-            result.holes.push_back({origin + direction * hit.distance, hit.normal, hit.surface});
+            result.holes.push_back({origin + direction * hit.distance, hit.normal, hit.surface,
+                                    !hit.entering, hit.door,
+                                    weapon_damage(weapon, HitZone::body, hit.distance)});
         }
         if (wall.stop) {
             const auto& hit = *wall.stop;
             result.holes.push_back({origin + direction * hit.distance,
-                                    hit.entering ? hit.normal : -hit.normal, hit.surface});
+                                    hit.entering ? hit.normal : -hit.normal, hit.surface, false, hit.door,
+                                    weapon_damage(weapon, HitZone::body, hit.distance)});
         }
     };
     for (const auto& actor : actors) {
@@ -353,6 +449,14 @@ PelletResult melee_sweep(const ProjectileWorld& world, const WeaponShot& shot,
             nearest = contact;
         }
     }
+    if (!result.first) {
+        if (const auto wall = world.raycast_solid(result.origin, result.direction, result.range)) {
+            const auto point = result.origin + result.direction * wall->distance;
+            const auto normal = dot(wall->normal, result.direction) > 0 ? -wall->normal : wall->normal;
+            result.holes.push_back({point, normal, ShotSurface::ignored, false, wall->door,
+                                    heavy ? 75.0 : 50.0});
+        }
+    }
     return result;
 }
 
@@ -401,6 +505,9 @@ ResolvedShot resolve_weapon_shot(const ProjectileWorld& world, const WeaponRules
         auto pellet = cast(world, rules, weapon, profile, origin, direction, targets,
                            range, ignore, !lead);
         if (lead) {
+            for (auto& wall : pellet.holes) {
+                wall.damage = weapon.model->altDamage[static_cast<std::size_t>(HitZone::body)];
+            }
             double offset = range;
             if (auto& impact = pellet.first) {
                 ignore = impact->actor;

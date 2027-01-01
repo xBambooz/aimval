@@ -57,6 +57,12 @@ bool buy_is_gun(std::string_view id)
     });
 }
 
+bool buy_is_deathmatch_gun(std::string_view id)
+{
+    // DeathmatchGameStore offers the standard guns without character abilities.
+    return id != "headhunter" && id != "tourdeforce" && buy_is_gun(id);
+}
+
 bool buy_is_sidearm(std::string_view id)
 {
     return std::ranges::find(sidearms, id) != sidearms.end();

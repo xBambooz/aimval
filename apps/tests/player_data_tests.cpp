@@ -1025,24 +1025,22 @@ TEST_CASE("Migration imports supported video preferences without resetting nativ
                   {storage_key("aim-map-lamps-v1"), value("few")},
                   {storage_key("aim-map-textures-v1"), value("flat")},
                   {storage_key("aim-map-culling-v1"), value("off")},
-                  {storage_key("aim-smooth-aim-v1"), value("on")},
                   {storage_key("aim-bot-ragdoll-v1"), value("off")},
                   {storage_key("aim-sky-background-v1"), value("original")}});
     write_text(profile / "Local Storage" / "leveldb" / "000001.log", log);
     const auto file = root / "settings.json";
-    write_text(file, R"({"dpi":800,"video":{"smooth_aim":false,"map_culling":false,
+    write_text(file, R"({"dpi":800,"video":{"bot_ragdoll":true,"map_culling":false,
         "ssao":false,"future_option":42}})");
     const auto preview = aimval::preview_upstream_profile(profile, root);
-    CHECK(preview.recognized == 7);
+    CHECK(preview.recognized == 6);
     REQUIRE(preview.conflicts.size() == 1);
-    CHECK(preview.conflicts.at(0).at("field") == "video.smooth_aim");
-    CHECK(aimval::apply_migration(root, preview).settings_written == 7);
+    CHECK(preview.conflicts.at(0).at("field") == "video.bot_ragdoll");
+    CHECK(aimval::apply_migration(root, preview).settings_written == 6);
     const auto settings = aimval::load_player_settings(file, {});
     CHECK(settings.interface_mode == aimval::InterfaceMode::performance);
     CHECK(settings.few_map_lamps);
     CHECK(settings.flat_map_textures);
     CHECK(!settings.map_culling);
-    CHECK(settings.smooth_aim);
     CHECK(!settings.bot_ragdoll);
     CHECK(!settings.skybox);
     CHECK(!settings.ssao);
@@ -1055,18 +1053,18 @@ TEST_CASE("Migration skips unsupported video values without changing the local c
     const auto root = scratch("migration-video-invalid-root");
     std::string log;
     append_batch(log, 1, {{storage_key("aim-map-textures-v1"), value("future")},
-                          {storage_key("aim-smooth-aim-v1"), value("maybe")},
+                          {storage_key("aim-bot-ragdoll-v1"), value("maybe")},
                           {storage_key("aim-map-lamps-v1"), value("all")}});
     write_text(profile / "Local Storage" / "leveldb" / "000001.log", log);
     const auto file = root / "settings.json";
-    write_text(file, R"({"video":{"map_textures":"flat","smooth_aim":true}})");
+    write_text(file, R"({"video":{"map_textures":"flat","bot_ragdoll":false}})");
     const auto preview = aimval::preview_upstream_profile(profile, root);
     CHECK(preview.skipped == 2);
     CHECK(preview.recognized == 1);
     CHECK(aimval::apply_migration(root, preview).settings_written == 1);
     const auto settings = aimval::load_player_settings(file, {});
     CHECK(settings.flat_map_textures);
-    CHECK(settings.smooth_aim);
+    CHECK(!settings.bot_ragdoll);
     CHECK(!settings.few_map_lamps);
 }
 

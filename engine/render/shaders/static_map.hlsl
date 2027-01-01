@@ -26,6 +26,9 @@ struct Mapping {
 cbuffer Door : register(b4) {
     row_major float4x4 doorWorld;
     float4 doorParams;
+    float4 bendCenter;
+    float4 bendDisplacement;
+    float4 doorGlow;
 };
 
 cbuffer Material : register(b1) {
@@ -73,6 +76,12 @@ float4 clip_position(float3 world) {
     return position;
 }
 
+float3 bend_rope(float3 world) {
+    if (bendCenter.w <= 0) return world;
+    const float amount = 1 - smoothstep(0, bendCenter.w, distance(world, bendCenter.xyz));
+    return world + bendDisplacement.xyz * amount;
+}
+
 Pixel map_vs(Vertex input) {
     Pixel output;
     float3 world = input.world;
@@ -83,6 +92,7 @@ Pixel map_vs(Vertex input) {
         normal = mul(float4(input.normal, 0), doorWorld).xyz;
         tangent = float4(mul(float4(input.tangent.xyz, 0), doorWorld).xyz, input.tangent.w);
     }
+    world = bend_rope(world);
     output.position = clip_position(world);
     output.world = world;
     output.normal = normal;
@@ -100,7 +110,7 @@ Pixel map_vs(Vertex input) {
 struct DepthVertex { float3 world : POSITION; };
 float4 depth_vs(DepthVertex v) : SV_Position {
     float3 world = doorParams.x != 0 ? mul(float4(v.world, 1), doorWorld).xyz : v.world;
-    return clip_position(world);
+    return clip_position(bend_rope(world));
 }
 
 float3 encode_color(float3 rgb) {

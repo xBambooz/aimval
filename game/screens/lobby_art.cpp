@@ -1,4 +1,9 @@
 #include "lobby_art.hpp"
+#include "map_turns.hpp"
+#include "menu_theme.hpp"
+#include "ui_map_palette.hpp"
+#include "ui_map_cache.hpp"
+#include "../../apps/client/minimap_site_label.hpp"
 
 #include "av/assets/image.hpp"
 #include "av/core/file_layers.hpp"
@@ -224,7 +229,7 @@ bool write_rgba_png(const fs::path& path, int width, int height, const std::vect
     std::error_code ec;
     fs::create_directories(path.parent_path(), ec);
     auto temp = path;
-    temp += L".tmp";
+    temp += std::format(L".{}.{}.tmp", GetCurrentProcessId(), GetCurrentThreadId());
 
     std::vector<std::uint8_t> bgra(rgba.size());
     for (std::size_t i = 0; i + 3 < rgba.size(); i += 4) {
@@ -369,6 +374,22 @@ std::string ensure_account_avatar_png(const fs::path& cache_dir, const fs::path&
 
 namespace {
 
+// Match LayerFiles::resolve_path for loading-preview loose files. Do not open
+// or duplicate a full map pack while its real load is in progress.
+av::FileLayers loading_preview_layers(const fs::path& data)
+{
+    std::vector<fs::path> roots{data};
+    if (const auto* content = _wgetenv(L"AIMVAL_CONTENT"); content && *content)
+        roots.emplace_back(content);
+    for (auto dir = data.parent_path(); !dir.empty(); dir = dir.parent_path()) {
+        const auto content = av::FileLayers::from_content(dir);
+        roots.insert(roots.end(), content.roots().begin(), content.roots().end());
+        roots.push_back(av::pack_root(dir));
+        if (dir == dir.root_path()) break;
+    }
+    return av::FileLayers(std::move(roots));
+}
+
 std::optional<av::assets::Texture> load_image_from_layers(
     const av::FileLayers& layers, std::string_view rel_path)
 {
@@ -505,13 +526,63 @@ std::string picker_scene_cache_name(std::string_view map_id, std::uint64_t input
 
 fs::path lobby_cache_dir()
 {
-    if (const auto* override_dir = _wgetenv(L"AIMVAL_LOBBY_CACHE"); override_dir && *override_dir) {
-        return fs::path(override_dir);
+    return ui_map_cache_dir();
+}
+
+std::string ensure_loading_minimap_png(std::string_view png, const Theme& theme, int turns)
+{
+    const auto& surface_theme = theme.name == "Light" ? themes.front() : theme;
+    const UiMapPalette palette{ui_map_rgb(surface_theme.raised), ui_map_rgb(surface_theme.text),
+        ui_map_rgb(theme.accent)};
+    const auto hash = fnv1a_bytes(png, fnv1a_bytes(theme.accent,
+        fnv1a_bytes(surface_theme.text, fnv1a_bytes(surface_theme.raised))));
+    const auto name = std::format("loading-minimap-v3-{}-{:016x}.png", turns, hash);
+    const auto path = lobby_cache_dir() / name;
+    if (png_signature_ok(path)) return "lobby-cache/" + name;
+
+    av::assets::Texture texture;
+    try {
+        texture = av::assets::decode_image(std::as_bytes(std::span(png)), "loading-minimap.png",
+                                           av::assets::ImageUsage::color);
+    } catch (const std::exception&) {
+        return {};
     }
-    if (const auto* appdata = _wgetenv(L"APPDATA"); appdata && *appdata) {
-        return fs::path(appdata) / "AimVal" / "lobby-cache";
+    if (texture.format != av::assets::TextureFormat::rgba8 || texture.mips.empty()) return {};
+    auto& mip = texture.mips.front();
+    if (mip.width == 0 || mip.height == 0 ||
+        mip.bytes.size() != std::size_t{mip.width} * mip.height * 4) return {};
+    turn_map_picture(mip, turns);
+    for (std::size_t i = 0; i < mip.bytes.size(); i += 4) {
+        const auto pixel = ui_map_pixel(
+            {mip.bytes[i], mip.bytes[i + 1], mip.bytes[i + 2], mip.bytes[i + 3]}, palette);
+        std::copy(pixel.begin(), pixel.end(), mip.bytes.begin() + i);
     }
-    return fs::temp_directory_path() / "AimVal" / "lobby-cache";
+    if (!write_rgba_png(path, int(mip.width), int(mip.height), mip.bytes) && !png_signature_ok(path)) return {};
+    return "lobby-cache/" + name;
+}
+
+std::string ensure_loading_map_fallback_png(const fs::path& data, std::string_view map, const Theme& theme)
+{
+    if (map.empty() || map.size() > 64 ||
+        map.find_first_not_of("abcdefghijklmnopqrstuvwxyz0123456789_-") != map.npos) return {};
+    const auto layers = loading_preview_layers(data);
+    // Plain themed images need no world transform. Try installed source then Lab.
+    for (const auto& rel : {"aim-maps/" + std::string(map) + ".minimap.png",
+                            "ui/menu/maps/" + std::string(map) + "-minimap.png"}) {
+        const auto source = layers.resolve(rel);
+        if (!source) continue;
+        std::ifstream in(*source, std::ios::binary | std::ios::ate);
+        if (!in) continue;
+        const auto size = in.tellg();
+        if (size <= 0 || size > 32 * 1024 * 1024) continue;
+        std::string png(static_cast<std::size_t>(size), '\0');
+        in.seekg(0);
+        if (!in.read(png.data(), static_cast<std::streamsize>(png.size()))) continue;
+        const auto result = ensure_loading_minimap_png(png, theme,
+            rel.starts_with("aim-maps/") ? menu_map_quarter_turns(map) : 0);
+        if (!result.empty()) return result;
+    }
+    return {};
 }
 
 std::string ensure_drill_plan_png(
@@ -519,10 +590,42 @@ std::string ensure_drill_plan_png(
     const fs::path& data_root,
     const av::sim::DrillPlan& plan,
     std::string_view code,
-    bool whole_map)
+    bool whole_map, const Theme& theme, bool loading_preview)
 {
     std::uint64_t h = fnv1a_bytes(code);
+    h = fnv1a_bytes(theme.name, h);
     h = fnv1a_val(whole_map, h);
+    h = fnv1a_bytes(loading_preview ? "loading-marks-sites-v4" : "marks-themed-v3", h);
+    const auto layers = loading_preview ? loading_preview_layers(data_root) : av::FileLayers::upward(data_root);
+    h = fnv1a_bytes(theme.ink, h);
+    h = fnv1a_bytes(theme.text, h);
+    h = fnv1a_bytes(theme.raised, h);
+    h = fnv1a_bytes(theme.accent, h);
+    if (plan.map && !plan.map->empty()) {
+        const auto layout = layers.resolve("aim-maps/" + *plan.map + ".minimap.json");
+        const auto pixels = layers.resolve("aim-maps/" + *plan.map + ".minimap.png");
+        // A loading preview must have a coherent image/layout pair; other menu
+        // previews retain their existing arena fallback, keyed by available inputs.
+        if (loading_preview && (!layout || !pixels || layout->parent_path() != pixels->parent_path())) return {};
+        for (const auto& source : {layout, pixels}) {
+            if (!source) { h = fnv1a_bytes("missing-map-input", h); continue; }
+            const auto identity = source->u8string();
+            h = fnv1a_bytes({reinterpret_cast<const char*>(identity.data()), identity.size()}, h);
+            std::error_code ec;
+            const auto time = fs::last_write_time(*source, ec);
+            if (ec) {
+                if (loading_preview) return {};
+                continue;
+            }
+            h = fnv1a_val(time.time_since_epoch().count(), h);
+            const auto bytes = fs::file_size(*source, ec);
+            if (ec) {
+                if (loading_preview) return {};
+                continue;
+            }
+            h = fnv1a_val(bytes, h);
+        }
+    }
     if (plan.map) h = fnv1a_bytes(*plan.map, h);
     // Group boundaries matter. One patrol and two stationary points with
     // identical coordinates draw different previews.
@@ -543,32 +646,70 @@ std::string ensure_drill_plan_png(
         return "lobby-cache/" + fname;
     }
 
-    constexpr int W = 1530;
-    constexpr int H = 890;
-    constexpr float asp = static_cast<float>(W) / H;
-    Canvas cv(W, H, {11, 13, 17, 255});
+    const int W = loading_preview ? 768 : whole_map ? 1024 : 512;
+    const int H = W;
+    Canvas cv(W, H, {0, 0, 0, 0});
+    const auto theme_color = [](std::string_view hex, std::uint8_t alpha = 255) {
+        const auto value = std::strtoul(std::string(hex.substr(1)).c_str(), nullptr, 16);
+        return Rgba{std::uint8_t(value >> 16), std::uint8_t(value >> 8), std::uint8_t(value), alpha};
+    };
+    // Light theme text is dark, but loading art always sits on a dark card.
+    const bool light_loading = loading_preview && theme.name == "Light";
+    const auto ink = theme_color(light_loading ? "#0e0d11" : theme.ink);
+    const auto text = theme_color(light_loading ? "#f5f0f2" : theme.text);
+    const auto surface = theme_color(light_loading ? "#201c23" : theme.raised);
+    const auto accent = theme_color(theme.accent);
+    const auto blend = [](Rgba from, Rgba to, float amount, std::uint8_t alpha) {
+        const auto channel = [amount](int low, int high) { return std::uint8_t(std::lround(low + (high - low) * amount)); };
+        return Rgba{channel(from.r, to.r), channel(from.g, to.g), channel(from.b, to.b), alpha};
+    };
+    const UiMapPalette map_palette{{surface.r, surface.g, surface.b},
+        {text.r, text.g, text.b}, {accent.r, accent.g, accent.b}};
 
     struct MinimapMeta {
         bool valid = false;
         double scaleU = 0.007, scaleV = 0.007, offsetU = 0.5, offsetV = 0.5;
         float mmW = 1000.f, mmH = 1000.f;
         std::optional<av::assets::Texture> tex;
+        struct Site { char letter; double x, z; };
+        std::vector<Site> sites;
     } mm;
 
     if (plan.map && !plan.map->empty()) {
-        const auto layers = av::FileLayers::upward(data_root);
         if (const auto jpath = layers.resolve(std::format("aim-maps/{}.minimap.json", *plan.map))) {
             try {
                 const auto j = av::read_json(*jpath);
                 if (j.contains("transform")) {
                     const auto& t = j.at("transform");
+                    if (loading_preview && (!t.contains("scaleU") || !t["scaleU"].is_number() ||
+                        !t.contains("scaleV") || !t["scaleV"].is_number() ||
+                        !t.contains("offsetU") || !t["offsetU"].is_number() ||
+                        !t.contains("offsetV") || !t["offsetV"].is_number())) return {};
                     mm.scaleU = t.value("scaleU", 0.007);
                     mm.scaleV = t.value("scaleV", 0.007);
                     mm.offsetU = t.value("offsetU", 0.5);
                     mm.offsetV = t.value("offsetV", 0.5);
+                    if (loading_preview && (!std::isfinite(mm.scaleU) || !std::isfinite(mm.scaleV) ||
+                        !std::isfinite(mm.offsetU) || !std::isfinite(mm.offsetV) ||
+                        mm.scaleU == 0 || mm.scaleV == 0)) return {};
+                    if (loading_preview) {
+                        if (const auto calls = j.find("callouts"); calls != j.end() && calls->is_array()) {
+                            for (const auto& call : *calls) {
+                                if (!call.is_object() || !call.contains("id") || !call["id"].is_string() ||
+                                    !call.contains("name") || !call["name"].is_string() || call["name"].get_ref<const std::string&>().empty() ||
+                                    !call.contains("x") || !call["x"].is_number() ||
+                                    !call.contains("z") || !call["z"].is_number()) continue;
+                                const char letter = minimap_site_letter(call["id"].get_ref<const std::string&>());
+                                const double x = call["x"].get<double>(), z = call["z"].get<double>();
+                                if (letter && std::isfinite(x) && std::isfinite(z)) mm.sites.push_back({letter, x, z});
+                            }
+                        }
+                    }
                     mm.tex = load_image_from_layers(layers, std::format("aim-maps/{}.minimap.png", *plan.map));
-                    if (mm.tex && !mm.tex->mips.empty() && mm.tex->mips.front().width > 0) {
+                    if (mm.tex && mm.tex->format == av::assets::TextureFormat::rgba8 &&
+                        !mm.tex->mips.empty() && mm.tex->mips.front().width > 0 && mm.tex->mips.front().height > 0) {
                         const auto& mip = mm.tex->mips.front();
+                        if (mip.bytes.size() != std::size_t{mip.width} * mip.height * 4) return {};
                         mm.mmH = 1000.f * static_cast<float>(mip.height) / static_cast<float>(mip.width);
                         mm.valid = true;
                     }
@@ -579,34 +720,42 @@ std::string ensure_drill_plan_png(
         }
     }
 
+    // A real map preview without verified world-to-image projection cannot
+    // truthfully draw bot positions or site letters. Keep the plain fallback.
+    if (loading_preview && plan.map && !plan.map->empty() && !mm.valid) return {};
     const float per = mm.valid ? static_cast<float>(std::abs(mm.scaleU) * mm.mmW) : 10.f;
-    auto X = [&](double wx) -> float {
-        return mm.valid ? static_cast<float>((wx * mm.scaleU + mm.offsetU) * mm.mmW)
-                        : static_cast<float>(wx * 10.0);
+    const int turns = mm.valid ? menu_map_quarter_turns(*plan.map) : 0;
+    if (mm.valid) {
+        turn_map_picture(mm.tex->mips.front(), turns);
+        if (turns % 2) std::swap(mm.mmW, mm.mmH);
+    }
+    // World to picture pixels, turned so the attacker spawn is at the bottom.
+    const auto at = [&](double wx, double wz) -> std::array<float, 2> {
+        if (!mm.valid) return {static_cast<float>(wx * 10.0), static_cast<float>(wz * 10.0)};
+        const auto [u, v] = turn_map_point(wx * mm.scaleU + mm.offsetU, wz * mm.scaleV + mm.offsetV, turns);
+        return {static_cast<float>(u * mm.mmW), static_cast<float>(v * mm.mmH)};
     };
-    auto Y = [&](double wz) -> float {
-        return mm.valid ? static_cast<float>((wz * mm.scaleV + mm.offsetV) * mm.mmH)
-                        : static_cast<float>(wz * 10.0);
-    };
+    const float turn_angle = static_cast<float>(turns) * std::numbers::pi_v<float> * .5f;
 
     float x0 = std::numeric_limits<float>::infinity();
     float x1 = -std::numeric_limits<float>::infinity();
     float y0 = std::numeric_limits<float>::infinity();
     float y1 = -std::numeric_limits<float>::infinity();
-    auto expand = [&](float px, float py) {
+    auto expand = [&](std::array<float, 2> point) {
+        const auto [px, py] = point;
         x0 = std::min(x0, px);
         x1 = std::max(x1, px);
         y0 = std::min(y0, py);
         y1 = std::max(y1, py);
     };
     for (const auto& bot : plan.bots) {
-        for (const auto& pt : bot) expand(X(pt[0]), Y(pt[1]));
+        for (const auto& pt : bot) expand(at(pt[0], pt[1]));
     }
-    for (const auto& s : plan.starts) expand(X(s.x), Y(s.z));
-    for (const auto& f : plan.floor) expand(X(f[0]), Y(f[1]));
-    for (const auto& b : plan.boxes) {
-        expand(X(b.x - b.w * 0.5), Y(b.z - b.d * 0.5));
-        expand(X(b.x + b.w * 0.5), Y(b.z + b.d * 0.5));
+    for (const auto& s : plan.starts) expand(at(s.x, s.z));
+    if (!mm.valid) for (const auto& f : plan.floor) expand(at(f[0], f[1]));
+    if (!mm.valid) for (const auto& b : plan.boxes) {
+        expand(at(b.x - b.w * 0.5, b.z - b.d * 0.5));
+        expand(at(b.x + b.w * 0.5, b.z + b.d * 0.5));
     }
 
     const bool whole = mm.valid && (whole_map || plan.bots.empty());
@@ -617,21 +766,24 @@ std::string ensure_drill_plan_png(
         y1 = mm.mmH;
     }
     if (x1 >= x0) {
-        const float pad = (mm.valid ? 8.f : 3.f) * (whole ? 0.f : per);
-        x0 -= pad;
-        x1 += pad;
-        y0 -= pad;
-        y1 += pad;
-        const float w = std::max({x1 - x0, (y1 - y0) * asp, (mm.valid ? 44.f : 20.f) * per});
-        const float h_world = w / asp;
-        const float L = (x0 + x1) * 0.5f - w * 0.5f;
-        const float T = (y0 + y1) * 0.5f - h_world * 0.5f;
+        const float pad = mm.valid ? 0.f : 3.f * per;
+        const float extent = std::max(x1 - x0, y1 - y0) + pad * 2.f;
+        const float w = !mm.valid ? std::max(extent, 20.f * per)
+            : whole ? extent : std::min(1000.f, std::max(300.f, extent) * 1.25f);
+        float L = (x0 + x1) * 0.5f - w * 0.5f;
+        float T = (y0 + y1) * 0.5f - w * 0.5f;
+        if (mm.valid && !whole) {
+            L = std::clamp(L, 0.f, std::max(0.f, mm.mmW - w));
+            T = std::clamp(T, 0.f, std::max(0.f, mm.mmH - w));
+        }
         const float scale = static_cast<float>(W) / w;
-        const float u_stroke = w / static_cast<float>(W); // inverse pixel ratio
-        (void)u_stroke;
 
         auto to_sx = [&](float vx) -> float { return (vx - L) * scale; };
         auto to_sy = [&](float vy) -> float { return (vy - T) * scale; };
+        const auto on_canvas = [&](double wx, double wz) -> std::array<float, 2> {
+            const auto [px, py] = at(wx, wz);
+            return {to_sx(px), to_sy(py)};
+        };
 
         if (mm.valid && mm.tex) {
             const auto& mip = mm.tex->mips.front();
@@ -645,55 +797,46 @@ std::string ensure_drill_plan_png(
                     if (u_uv < 0.f || u_uv > 1.f) continue;
                     const Rgba s = sample_bilinear(mip, u_uv, v_uv);
                     if (s.a == 0) continue;
-                    // Port: app/match-lobby.css filter: grayscale(1) contrast(1.4) brightness(.72)
-                    const float lum = (0.299f * s.r + 0.587f * s.g + 0.114f * s.b) / 255.f;
-                    const float contrasted = std::clamp((lum - 0.5f) * 1.4f + 0.5f, 0.f, 1.f);
-                    const float bright = std::clamp(contrasted * 0.72f, 0.f, 1.f);
-                    const std::uint8_t shade = static_cast<std::uint8_t>(bright * 255.f);
-                    cv.blend_px(px, py, {shade, shade, shade, s.a}, 1.f);
+                    const auto pixel = ui_map_pixel({s.r, s.g, s.b, s.a}, map_palette);
+                    cv.blend_px(px, py, {pixel[0], pixel[1], pixel[2], pixel[3]});
                 }
             }
         }
 
         // Port: arena-plan-v1 colors from app/match-lobby.js:660
-        constexpr Rgba kFloor{0x1f, 0x22, 0x2a, 255};
-        constexpr Rgba kWall{0x54, 0x59, 0x63, 255};
-        constexpr Rgba kThin{0x4e, 0x53, 0x5f, 255};
-        constexpr Rgba kVoid{0x0b, 0x0d, 0x11, 255};
+        const Rgba kFloor = blend(surface, text, .09f, 255);
+        const Rgba kWall = blend(surface, text, .27f, 255);
+        const Rgba kThin = blend(surface, text, .17f, 255);
+        const Rgba kVoid = ink;
         const float thick_px = 4.5f;
         const float thin_px = 1.8f;
 
-        if (plan.floor.size() > 2) {
+        if (plan.floor.size() > 2 && (!mm.valid || whole_map)) {
             std::vector<std::array<float, 2>> poly;
             poly.reserve(plan.floor.size());
             for (const auto& pt : plan.floor) {
-                poly.push_back({to_sx(X(pt[0])), to_sy(Y(pt[1]))});
+                poly.push_back(on_canvas(pt[0], pt[1]));
             }
             cv.fill_polygon(poly, kFloor);
             cv.stroke_polygon(poly, thick_px, kWall, true);
         }
 
-        for (std::size_t i = 0; i < plan.holes.size(); ++i) {
+        if (!mm.valid || whole_map) for (std::size_t i = 0; i < plan.holes.size(); ++i) {
             const auto& r = plan.holes[i];
-            const float rx0 = to_sx(X(r[0]));
-            const float ry0 = to_sy(Y(r[1]));
-            const float rx1 = rx0 + static_cast<float>((r[2] - r[0]) * per * scale);
-            const float ry1 = ry0 + static_cast<float>((r[3] - r[1]) * per * scale);
             const std::array<std::array<float, 2>, 4> rect{{
-                {rx0, ry0}, {rx1, ry0}, {rx1, ry1}, {rx0, ry1}
+                on_canvas(r[0], r[1]), on_canvas(r[2], r[1]), on_canvas(r[2], r[3]), on_canvas(r[0], r[3])
             }};
             cv.fill_polygon(rect, (i % 2) ? kFloor : kVoid);
             cv.stroke_polygon(rect, thick_px, kWall, true);
         }
 
-        for (const auto& b : plan.boxes) {
+        if (!mm.valid || whole_map) for (const auto& b : plan.boxes) {
             const bool line = std::min(b.w, b.d) < 0.7;
             const bool solid = !line && std::max(b.w, b.d) >= 8.0;
-            const float cx = to_sx(X(b.x));
-            const float cy = to_sy(Y(b.z));
+            const auto [cx, cy] = on_canvas(b.x, b.z);
             const float hw = static_cast<float>(b.w * per * scale * 0.5);
             const float hh = static_cast<float>(b.d * per * scale * 0.5);
-            const float ang = static_cast<float>(-b.yaw);
+            const float ang = static_cast<float>(-b.yaw) + turn_angle;
             const float c = std::cos(ang), s = std::sin(ang);
             auto rot = [&](float lx, float ly) -> std::array<float, 2> {
                 return {cx + lx * c - ly * s, cy + lx * s + ly * c};
@@ -705,44 +848,75 @@ std::string ensure_drill_plan_png(
             cv.stroke_polygon(rect, solid ? thick_px : thin_px, (line || solid) ? kWall : kThin, true);
         }
 
-        const bool many = plan.spots > plan.count;
-        const Rgba path_col{0xff, 0x46, 0x55, static_cast<std::uint8_t>(many ? 82 : 140)};
-        for (const auto& bot : plan.bots) {
-            if (bot.size() < 2) continue;
-            for (std::size_t i = 0; i + 1 < bot.size(); ++i) {
-                cv.draw_line(to_sx(X(bot[i][0])), to_sy(Y(bot[i][1])),
-                             to_sx(X(bot[i + 1][0])), to_sy(Y(bot[i + 1][1])),
-                             2.2f, path_col);
+        // Site labels use the identical callout-ID convention and world/UV
+        // transform as HUD. Draw in composited plan pixels to stay aligned at
+        // every responsive UI aspect ratio. Never derive labels from a guessed site.
+        if (loading_preview && mm.valid) for (const auto& site : mm.sites) {
+            const auto [cx, cy] = on_canvas(site.x, site.z);
+            if (!std::isfinite(cx) || !std::isfinite(cy) || cx < 0 || cy < 0 || cx >= W || cy >= H) continue;
+            const float gh = W * .046f, gw = gh * .65f;
+            const auto line = [&](float ax, float ay, float bx, float by) {
+                const float x0 = cx + ax * gw, y0 = cy + ay * gh;
+                const float x1 = cx + bx * gw, y1 = cy + by * gh;
+                cv.draw_line(x0, y0, x1, y1, gh * .18f, ink);
+                cv.draw_line(x0, y0, x1, y1, gh * .10f, text);
+            };
+            if (site.letter == 'A') {
+                line(-.5f,.5f,0,-.5f); line(0,-.5f,.5f,.5f); line(-.31f,.12f,.31f,.12f);
+            } else if (site.letter == 'B') {
+                line(-.46f,-.5f,-.46f,.5f); line(-.46f,-.5f,.19f,-.5f);
+                line(.19f,-.5f,.46f,-.34f); line(.46f,-.34f,.46f,-.15f);
+                line(.46f,-.15f,.19f,0); line(.19f,0,-.46f,0);
+                line(.19f,0,.46f,.15f); line(.46f,.15f,.46f,.34f);
+                line(.46f,.34f,.19f,.5f); line(.19f,.5f,-.46f,.5f);
+            } else if (site.letter == 'C') {
+                line(.46f,-.34f,.17f,-.5f); line(.17f,-.5f,-.22f,-.5f);
+                line(-.22f,-.5f,-.46f,-.29f); line(-.46f,-.29f,-.46f,.29f);
+                line(-.46f,.29f,-.22f,.5f); line(-.22f,.5f,.17f,.5f);
+                line(.17f,.5f,.46f,.34f);
             }
         }
-        const float bot_r = whole ? 5.5f : 7.5f;
+
+        // Marks follow the UI Lab's drillMap: hundredths of the picture, smaller on the stage map.
+        const float unit = W / 100.f * (whole_map ? .42f : 1.f);
+        const Rgba path_col{accent.r, accent.g, accent.b, 153};
+        for (const auto& bot : plan.bots) {
+            for (std::size_t i = 0; i + 1 < bot.size(); ++i) {
+                const auto from = on_canvas(bot[i][0], bot[i][1]);
+                const auto to = on_canvas(bot[i + 1][0], bot[i + 1][1]);
+                cv.draw_line(from[0], from[1], to[0], to[1], unit, path_col);
+            }
+        }
         for (const auto& bot : plan.bots) {
             if (bot.empty()) continue;
-            const float bx = to_sx(X(bot[0][0]));
-            const float by = to_sy(Y(bot[0][1]));
-            cv.fill_circle(bx, by, bot_r * 1.85f, {0xff, 0x46, 0x55, 65});
-            cv.fill_circle(bx, by, bot_r, {0xff, 0x46, 0x55, 255});
+            const auto [bx, by] = on_canvas(bot[0][0], bot[0][1]);
+            cv.fill_circle(bx, by, 2.65f * unit, ink);
+            cv.fill_circle(bx, by, 1.95f * unit, accent);
         }
-
-        const float ch_s = whole ? 1.0f : 1.25f;
         for (const auto& st : plan.starts) {
-            const float sx = to_sx(X(st.x));
-            const float sy = to_sy(Y(st.z));
-            const float ang = static_cast<float>(-st.yaw);
+            const auto [sx, sy] = on_canvas(st.x, st.z);
+            const float ang = static_cast<float>(-st.yaw) + turn_angle;
             const float c = std::cos(ang), s = std::sin(ang);
-            auto rot = [&](float lx, float ly) -> std::array<float, 2> {
-                const float x = lx * ch_s;
-                const float y = ly * ch_s;
-                return {sx + x * c - y * s, sy + x * s + y * c};
+            const auto rot = [&](float lx, float ly) -> std::array<float, 2> {
+                return {sx + (lx * c - ly * s) * unit, sy + (lx * s + ly * c) * unit};
             };
             const std::array<std::array<float, 2>, 4> chevron{{
-                rot(0.f, -11.f), rot(8.5f, 8.5f), rot(0.f, 4.2f), rot(-8.5f, 8.5f)
+                rot(0.f, -5.f), rot(3.6f, 3.5f), rot(0.f, 1.6f), rot(-3.6f, 3.5f)
             }};
-            cv.fill_polygon(chevron, {255, 255, 255, 255});
+            cv.fill_polygon(chevron, text);
+            cv.stroke_polygon(chevron, .7f * unit, ink);
         }
     }
 
-    (void)write_rgba_png(out, W, H, cv.rgba);
+    if (!whole_map) {
+        for (int y = 0; y < H; ++y) for (int x = 0; x < W; ++x) {
+            const float edge = std::min(1.f, (W - x - .5f) / (W * .10f)) * std::min(1.f, (H - y - .5f) / (H * .08f));
+            auto& alpha = cv.rgba[(static_cast<std::size_t>(y) * W + x) * 4 + 3];
+            alpha = static_cast<std::uint8_t>(std::lround(alpha * edge));
+        }
+    }
+
+    if (!write_rgba_png(out, W, H, cv.rgba) && !png_signature_ok(out)) return {};
     return "lobby-cache/" + fname;
 }
 
@@ -880,7 +1054,7 @@ std::string ensure_map_icon_png(
     bool red_tint)
 {
     const std::string key = safe_key(map_id.empty() ? "all" : map_id);
-    const std::string fname = std::format("icon_{}{}_v1.png", key, red_tint ? "_red" : "");
+    const std::string fname = std::format("icon_{}{}_v2.png", key, red_tint ? "_red" : "");
     const fs::path out = cache_dir / fname;
     if (png_signature_ok(out)) {
         return "lobby-cache/" + fname;
@@ -929,9 +1103,10 @@ std::string ensure_map_icon_png(
 
     if (!drawn) {
         const auto layers = av::FileLayers::upward(data_root);
-        if (const auto tex = load_image_from_layers(layers, std::format("aim-maps/{}.minimap.png", key))) {
+        if (auto tex = load_image_from_layers(layers, std::format("aim-maps/{}.minimap.png", key))) {
             if (!tex->mips.empty()) {
-                const auto& mip = tex->mips.front();
+                auto& mip = tex->mips.front();
+                turn_map_picture(mip, menu_map_quarter_turns(key));
                 for (int y = 0; y < S; ++y) {
                     const float v = (y + 0.5f) / S;
                     for (int x = 0; x < S; ++x) {
@@ -1149,13 +1324,33 @@ std::string ensure_picker_head_png(const fs::path& cache_dir)
     return "lobby-cache/" + fname;
 }
 
+namespace {
+std::string tool_accent = "ff4655";
+std::string tool_ink = "c6cbd4";
+
+Rgba hex_rgba(std::string_view hex)
+{
+    const auto value = std::strtoul(std::string(hex).c_str(), nullptr, 16);
+    return {std::uint8_t(value >> 16), std::uint8_t(value >> 8), std::uint8_t(value), 255};
+}
+}
+
+void set_tool_icon_theme(std::string_view accent, std::string_view text)
+{
+    tool_accent = accent.substr(1);
+    tool_ink = text.substr(1);
+}
+
 std::string ensure_tool_icon_png(
     const fs::path& cache_dir,
     std::string_view name,
     bool active)
 {
     const std::string key = safe_key(name);
-    const std::string fname = std::format("tool_{}{}_v2.png", key, active ? "_on" : "");
+    // These lie on dark photos in every theme.
+    const std::string color = key == "star" || key == "star-on" || key == "player" ? "f5f0f2"
+        : active ? tool_accent : tool_ink;
+    const std::string fname = std::format("tool_{}_{}_v3.png", key, color);
     const fs::path out = cache_dir / fname;
     if (png_signature_ok(out)) {
         return "lobby-cache/" + fname;
@@ -1163,12 +1358,29 @@ std::string ensure_tool_icon_png(
 
     constexpr int S = 32;
     Canvas cv(S, S, {0, 0, 0, 0});
-    const Rgba ink = active ? Rgba{0xff, 0x46, 0x55, 255} : Rgba{0xc6, 0xcb, 0xd4, 255};
+    const Rgba ink = hex_rgba(color);
     const float sc = S / 24.f;
     const auto line = [&](float x0, float y0, float x1, float y1) {
         cv.draw_line(x0, y0, x1, y1, 2.4f, ink);
     };
-    if (key == "set-general") {
+    if (key == "star" || key == "star-on") {
+        std::array<std::array<float, 2>, 10> star{{
+            {12.f, 3.f}, {14.8f, 8.7f}, {21.1f, 9.6f}, {16.5f, 14.1f}, {17.6f, 20.4f},
+            {12.f, 17.4f}, {6.4f, 20.4f}, {7.5f, 14.1f}, {2.9f, 9.6f}, {9.2f, 8.7f}}};
+        for (auto& point : star) for (auto& axis : point) axis *= sc;
+        if (key == "star-on") cv.fill_polygon(star, ink);
+        cv.stroke_polygon(star, 1.8f * sc, ink);
+    } else if (key == "player") {
+        cv.stroke_circle(12 * sc, 8 * sc, 5 * sc, 2.2f * sc, ink);
+        for (int i = 0; i < 16; ++i) {
+            const auto at = [&](int step) {
+                const float angle = std::numbers::pi_v<float> * (1.f + step / 16.f);
+                return std::array{(12.f + 8.f * std::cos(angle)) * sc, (21.f + 8.f * std::sin(angle)) * sc};
+            };
+            const auto from = at(i), to = at(i + 1);
+            cv.draw_line(from[0], from[1], to[0], to[1], 2.2f * sc, ink);
+        }
+    } else if (key == "set-general") {
         for (int row = 0; row < 3; ++row) {
             const float y = 7.f + row * 9.f;
             line(4, y, 28, y);
@@ -1194,6 +1406,14 @@ std::string ensure_tool_icon_png(
         line(29, 6, 29, 22);
         line(10, 28, 22, 28);
         line(16, 22, 16, 28);
+    } else if (key == "set-chat") {
+        line(5, 6, 27, 6);
+        line(27, 6, 27, 22);
+        line(27, 22, 14, 22);
+        line(14, 22, 5, 28);
+        line(5, 28, 5, 6);
+        line(10, 12, 22, 12);
+        line(10, 17, 18, 17);
     } else if (key == "set-audio") {
         line(4, 12, 10, 12);
         line(4, 20, 10, 20);
@@ -1209,6 +1429,11 @@ std::string ensure_tool_icon_png(
         cv.stroke_circle(16, 16, 12.f, 2.4f, ink);
         line(4, 16, 28, 16);
         line(16, 4, 16, 28);
+    } else if (key == "set-appearance") {
+        cv.stroke_circle(16, 16, 11.f, 2.4f, ink);
+        const std::array<std::array<float, 2>, 7> half{{
+            {16.f, 5.f}, {21.5f, 6.5f}, {25.5f, 10.5f}, {27.f, 16.f}, {25.5f, 21.5f}, {21.5f, 25.5f}, {16.f, 27.f}}};
+        cv.fill_polygon(half, ink);
     } else if (key == "full") {
         // 4 corners expand icon
         cv.draw_line(15 * sc, 3 * sc, 21 * sc, 3 * sc, 2.f, ink);

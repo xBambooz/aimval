@@ -19,6 +19,7 @@ struct BuyGroup {
 [[nodiscard]] std::span<const BuyGroup> buy_groups();
 [[nodiscard]] bool buy_is_armor(std::string_view id);
 [[nodiscard]] bool buy_is_gun(std::string_view id);
+[[nodiscard]] bool buy_is_deathmatch_gun(std::string_view id);
 [[nodiscard]] bool buy_is_sidearm(std::string_view id);
 [[nodiscard]] std::string buy_name(std::string_view id);
 [[nodiscard]] std::string_view buy_category(std::string_view id);

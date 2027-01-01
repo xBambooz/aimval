@@ -1,11 +1,14 @@
 #include <doctest/doctest.h>
 
+#include "av/net/client_types.hpp"
 #include "av/sim/movement.hpp"
+#include "av/sim/weapons.hpp"
 
 #include <nlohmann/json.hpp>
 
 #include <algorithm>
 #include <cmath>
+#include <cstdlib>
 #include <cstring>
 #include <fstream>
 #include <iterator>
@@ -20,12 +23,12 @@ namespace fs = std::filesystem;
 
 const auto upstreamRules = fs::path(AV_TEST_SOURCE) / "data/rulesets/upstream.json";
 
-CollisionWorld flat_world()
+CollisionWorld flat_world(float extent = 10)
 {
-    const glm::vec3 a{-10, 0, -10};
-    const glm::vec3 b{-10, 0, 10};
-    const glm::vec3 c{10, 0, 10};
-    const glm::vec3 d{10, 0, -10};
+    const glm::vec3 a{-extent, 0, -extent};
+    const glm::vec3 b{-extent, 0, extent};
+    const glm::vec3 c{extent, 0, extent};
+    const glm::vec3 d{extent, 0, -extent};
     const std::array<Triangle, 2> floor{{{a, b, c}, {a, c, d}}};
     return CollisionWorld(floor);
 }
@@ -63,6 +66,49 @@ MovementRules provisional_calibration()
     return MovementRules::from_json(doc);
 }
 
+}
+
+TEST_CASE("Movement profiles replay at 128 Hz and leave the base rules unchanged")
+{
+    const auto rules = MovementRules::load(upstreamRules);
+    const auto world = flat_world();
+    MovementInput input{};
+    input.forward = 1;
+    MovementModifiers base{rules.weapon_run_speed("vandal")};
+    MovementModifiers profile = base;
+    auto hull = rules.capsule();
+    hull.radius *= .6;
+    hull.halfHeight *= .75;
+    profile.shape = &hull;
+    profile.gravityScale = .4;
+    profile.airAccel = 0;
+    profile.airSpeedLimit = 0;
+    PlayerState server;
+    server.position.y = 20;
+    server.grounded = false;
+    auto vanilla = server;
+    auto predicted = server;
+    static_assert(tick_rate == 128);
+    for (int tick = 1; tick <= tick_rate; ++tick) {
+        rules.step(server, input, world, profile);
+        rules.step(vanilla, input, world, base);
+        if (tick == 63) predicted = server;
+    }
+    for (int tick = 64; tick <= tick_rate; ++tick) rules.step(predicted, input, world, profile);
+    CHECK(predicted.position == server.position);
+    CHECK(predicted.velocity == server.velocity);
+    CHECK(ground_speed(server) == 0);
+    CHECK(ground_speed(vanilla) > 0);
+    CHECK(server.position.y > vanilla.position.y);
+    CHECK(rules.capsule().radius > hull.radius);
+
+    PlayerState jumping;
+    jumping.grounded = true;
+    profile.gravityScale = 0;
+    profile.jumpVelocity = 8.0;
+    input.jump = true;
+    rules.step(jumping, input, world, profile);
+    CHECK(jumping.velocity.y == doctest::Approx(8.0));
 }
 
 TEST_CASE("Fixed ticks carry fractional time and cap backlogs")
@@ -125,7 +171,7 @@ TEST_CASE("Packed player input uses the movement step and camera interpolation")
     CHECK(player.view.yaw == std::numbers::pi / 2);
     const auto pose = rules.interpolate(previous, player, 0.5);
     CHECK(pose.feet.y == doctest::Approx((previous.position.y + player.position.y) / 2));
-    CHECK(pose.eye.y - pose.feet.y == doctest::Approx(1.75));
+    CHECK(pose.eye.y - pose.feet.y == doctest::Approx(1.74));
 }
 
 TEST_CASE("Movement render pose interpolates position and crouch")
@@ -142,6 +188,53 @@ TEST_CASE("Movement render pose interpolates position and crouch")
     CHECK(pose.feet.y == doctest::Approx(5));
     CHECK(pose.feet.z == doctest::Approx(7));
     CHECK(pose.crouch == doctest::Approx(0.25));
+}
+
+TEST_CASE("ADS ground speed uses equipped and zoom movement ratios")
+{
+    const auto rules = MovementRules::load(upstreamRules);
+    const auto weapons = WeaponRules::load(upstreamRules.parent_path() / "upstream-weapons.json",
+                                           upstreamRules);
+    const auto world = flat_world(100);
+    struct Row {
+        const char* weapon;
+        double run;
+        double zoom;
+    };
+    // VALORANT 13.09 equippable defaults: AlwaysMovementRatio and ZoomedMovementRatio.
+    constexpr Row rows[] = {
+        {"vandal", 5.4, .76}, {"phantom", 5.4, .76}, {"bulldog", 5.4, .76},
+        {"guardian", 5.4, .76}, {"warden", 5.4, .76}, {"headhunter", 5.4, .76},
+        {"spectre", 5.7375, .76}, {"stinger", 5.7375, .76},
+        {"ares", 5.13, .76}, {"odin", 5.13, .76},
+        {"marshal", 5.4, .9}, {"outlaw", 5.4, .8},
+        {"operator", 5.13, .72}, {"tourdeforce", 5.13, .72},
+    };
+    for (const auto& row : rows) {
+        CAPTURE(row.weapon);
+        const auto& weapon = weapons.weapon(row.weapon);
+        REQUIRE_FALSE(weapon.levels.empty());
+        CHECK(weapon.runSpeed == doctest::Approx(row.run));
+        CHECK(rules.weapon_run_speed(row.weapon) == weapon.runSpeed);
+        for (int level = 1; level <= static_cast<int>(weapon.levels.size()); ++level) {
+            auto gun = equip_weapon(weapon);
+            update_weapon_zoom(gun, weapon, level);
+            const auto zoom = weapon_movement_ratio(gun, weapon);
+            REQUIRE(zoom == doctest::Approx(row.zoom));
+            for (const double gait : {1.0, .6, .35}) {
+                CAPTURE(level);
+                CAPTURE(gait);
+                PlayerState player;
+                const MovementInput input{.forward = 1, .crouch = gait == .35, .walk = gait == .6};
+                for (int i = 0; i < 256; ++i)
+                    rules.step(player, input, world, {weapon.runSpeed, zoom});
+                CHECK(ground_speed(player) == doctest::Approx(row.run * row.zoom * gait));
+            }
+            CHECK(weapon_movement_ratio(gun, weapon) == doctest::Approx(row.zoom));
+            update_weapon_zoom(gun, weapon, 0);
+            CHECK(weapon_movement_ratio(gun, weapon) == 1.0);
+        }
+    }
 }
 
 TEST_CASE("Releasing WASD follows the pinned run stopping curve")
@@ -434,7 +527,7 @@ TEST_CASE("Movement overrides inherit omitted nested keys and weapon speeds")
     PlayerState player;
     CHECK(rules.interpolate(player, player, 1).eye.y == 1.9);
     player.crouchAmount = 1;
-    CHECK(rules.interpolate(player, player, 1).eye.y == doctest::Approx(1.35));
+    CHECK(rules.interpolate(player, player, 1).eye.y == doctest::Approx(1.36));
 }
 
 TEST_CASE("Player grabs a rope, climbs and jumps off")
@@ -474,6 +567,41 @@ TEST_CASE("Player grabs a rope, climbs and jumps off")
     CHECK(player.ropeIndex == -1);
     CHECK_FALSE(player.grounded);
     CHECK(player.velocity.y > 0);
+}
+
+TEST_CASE("Rope jump uses view heading and an immediate detach cannot steal the grab tick")
+{
+    const auto rules = MovementRules::load(upstreamRules);
+    auto world = flat_world();
+    MapRope rope;
+    rope.points = {{0, 0, -2}, {0, 3, -2}};
+    rope.minAttachSeconds = 0;
+    world.add_rope(rope);
+
+    PlayerState player;
+    player.crouchAmount = .5;
+    MovementInput input{.use = true};
+    const auto eye = rules.interpolate(player, player, 1).eye;
+    rules.step(player, input, world, {});
+    REQUIRE(player.ropeIndex == 0);
+    CHECK(rules.interpolate(player, player, 1).eye.y == doctest::Approx(eye.y));
+    rules.step(player, MovementInput{.use = true}, world, {});
+    CHECK(player.ropeIndex == -1);
+
+    player = {};
+    rules.step(player, input, world, {});
+    REQUIRE(player.ropeIndex == 0);
+    rules.step(player, MovementInput{.jump = true}, world, {});
+    CHECK(player.ropeIndex == -1);
+    CHECK(player.velocity.y > 0);
+    CHECK(player.velocity.z < 0);
+    CHECK(player.velocity.x == doctest::Approx(0));
+
+    player.ropeIndex = 0;
+    const double vertical = player.velocity.y;
+    rules.step(player, MovementInput{}, flat_world(), {});
+    CHECK(player.ropeIndex == -1);
+    CHECK(player.velocity.y == doctest::Approx(vertical - rules.gravity() * tick_seconds));
 }
 
 TEST_CASE("PlayerInput use button grabs a rope")
@@ -531,6 +659,35 @@ TEST_CASE("Rope attach volume and minimum times gate grabbing and dropping")
     // 0.6 s of attached ticks (77 at 128 Hz) gates the drop, counted from the grab tick.
     CHECK(ticksOnRope >= 75);
     CHECK(ticksOnRope <= 90);
+    input.use = false;
+    for (int i = 0; i < 77; ++i) rules.step(player, input, world, modifiers);
+    CHECK(player.ropeTicks == 77);
+}
+
+TEST_CASE("Automatic rope carries riders forward and blocks midair exits")
+{
+    const auto rules = MovementRules::load(upstreamRules);
+    auto world = flat_world();
+    MapRope rope;
+    rope.points = {{0, 1, -2}, {0, 1, -20}};
+    rope.automatic = true;
+    rope.detachAnywhere = false;
+    world.add_rope(rope);
+    PlayerState player;
+    MovementInput input;
+    input.use = true;
+    rules.step(player, input, world, MovementModifiers{});
+    REQUIRE(player.ropeIndex == 0);
+    input.jump = true;
+    input.forward = -1;
+    for (int i = 0; i < 90; ++i) rules.step(player, input, world, MovementModifiers{});
+    CHECK(player.ropeIndex == 0);
+    CHECK(player.ropeT > 0);
+    input = {};
+    for (int i = 0; i < 400 && player.ropeIndex >= 0; ++i)
+        rules.step(player, input, world, MovementModifiers{});
+    CHECK(player.ropeIndex == -1);
+    CHECK(player.position.z == doctest::Approx(-20));
 }
 
 TEST_CASE("Named movement rulesets match upstream movement")
@@ -563,6 +720,135 @@ TEST_CASE("Named movement rulesets match upstream movement")
     }
     CHECK_THROWS_AS(static_cast<void>(MovementRules::load_ruleset(rulesets, "bogus")),
                     std::invalid_argument);
+}
+
+TEST_CASE("Air crouch lifts feet without changing the jump arc or dropping the camera")
+{
+    const auto rules = MovementRules::load(upstreamRules);
+    const auto world = flat_world();
+    PlayerState standing, tucked;
+    double peak = 0;
+    for (int tick = 0; tick < 48; ++tick) {
+        rules.step(standing, MovementInput{.jump = tick == 0}, world, {});
+        rules.step(tucked, MovementInput{.jump = tick == 0, .crouch = tick > 0}, world, {});
+        peak = std::max(peak, tucked.position.y);
+        CHECK(tucked.position.y - standing.position.y == doctest::Approx(.4 * tucked.crouchAmount));
+        CHECK(rules.interpolate(tucked, tucked, 1).eye.y ==
+              doctest::Approx(standing.position.y + 1.74 + .02 * tucked.crouchAmount));
+    }
+    CHECK(standing.jumpHighY == doctest::Approx(1.15).epsilon(.001));
+    CHECK(peak == doctest::Approx(1.55).epsilon(.001));
+    CHECK(tucked.jumpHighY - tucked.jumpStartY == doctest::Approx(standing.jumpHighY));
+    for (int tick = 0; tick < 36; ++tick) {
+        rules.step(standing, MovementInput{}, world, {});
+        rules.step(tucked, MovementInput{}, world, {});
+    }
+    CHECK(tucked.crouchAmount == 0);
+    CHECK(tucked.position.y == doctest::Approx(standing.position.y));
+    CHECK(tucked.jumpHighY == doctest::Approx(standing.jumpHighY));
+}
+
+TEST_CASE("Releasing crouch above a floor waits for landing and then checks headroom")
+{
+    const auto rules = MovementRules::load(upstreamRules);
+    std::vector<Triangle> triangles;
+    quad(triangles, {-2, 0, -2}, {-2, 0, 2}, {2, 0, 2}, {2, 0, -2});
+    quad(triangles, {-2, 1.7f, -2}, {2, 1.7f, -2}, {2, 1.7f, 2}, {-2, 1.7f, 2});
+    const CollisionWorld world(triangles);
+    PlayerState player;
+    player.position.y = .005;
+    player.velocity.y = -1;
+    player.grounded = false;
+    player.crouchAmount = 1;
+    rules.step(player, MovementInput{}, world, {});
+    REQUIRE(player.grounded);
+    CHECK(player.crouchAmount == 1);
+    rules.step(player, MovementInput{}, world, {});
+    CHECK(player.crouchAmount == 1);
+    const auto landed = player;
+    rules.step(player, MovementInput{}, flat_world(), {});
+    CHECK(player.position.y == doctest::Approx(landed.position.y));
+    CHECK(player.crouchAmount < 1);
+    CHECK(rules.interpolate(landed, player, 1).eye.y - rules.interpolate(landed, player, 0).eye.y
+          == doctest::Approx(.38 * tick_seconds / .275));
+}
+
+TEST_CASE("Ascent Mid Top ramp wall to green crate requires an airborne tuck")
+{
+    const auto path = fs::path(AV_TEST_SOURCE) / ".upstream/open-aim/app/site/aim-maps/ascent.collision.json";
+    if (!fs::exists(path)) return;
+    const auto world = CollisionWorld::load_map(path, {}, true);
+    const auto rules = MovementRules::load(upstreamRules);
+    const MovementModifiers modifiers{rules.weapon_run_speed("melee")};
+    for (const bool tuck : {false, true}) {
+        PlayerState player;
+        // Leave from the wall tread, before the outermost edge can catch the crate lip.
+        player.position = {-25.1, 4.5001, -21.78};
+        player.velocity = {.8, 0, -6.7};
+        rules.step(player, MovementInput{.forward = 1}, world, modifiers);
+        REQUIRE(player.grounded);
+        REQUIRE(player.position.y == doctest::Approx(4.5001));
+        for (int tick = 0; tick < tick_rate; ++tick) {
+            rules.step(player, MovementInput{.forward = 1, .jump = tick == 0,
+                                            .crouch = tuck && tick > 0}, world, modifiers);
+            if (player.grounded) break;
+        }
+        REQUIRE(player.grounded);
+        if (tuck) CHECK(player.position.y == doctest::Approx(6.0001));
+        else CHECK(player.position.y == doctest::Approx(4.0001).epsilon(.0001));
+    }
+}
+
+TEST_CASE("Player jump keeps its height against a triangulated ledge or wall")
+{
+    const auto rules = MovementRules::load(upstreamRules);
+    const auto& capsule = rules.capsule();
+    const MovementModifiers modifiers{rules.weapon_run_speed("vandal")};
+    const auto jump = [&](const CollisionWorld& world, double forward, double strafe) {
+        PlayerState player;
+        player.position = {.13, 0, -1 + capsule.radius};
+        MovementInput input;
+        input.forward = forward;
+        input.strafe = strafe;
+        double peak = 0;
+        for (int tick = 0; tick < 128; ++tick) {
+            input.jump = tick == 0;
+            rules.step(player, input, world, modifiers);
+            peak = std::max(peak, player.position.y);
+            if (tick > 0 && player.grounded) break;
+        }
+        return std::pair{peak, player};
+    };
+
+    const auto clear = jump(flat_world(), 0, 0);
+    REQUIRE(clear.second.grounded);
+    for (const float height : {.5f, 2.f, 3.f}) {
+        CAPTURE(height);
+        std::vector<Triangle> triangles;
+        quad(triangles, {-10, 0, -10}, {-10, 0, 10}, {10, 0, 10}, {10, 0, -10});
+        quad(triangles, {-5, 0, -1}, {5, 0, -1}, {5, height, -1}, {-5, height, -1});
+        quad(triangles, {-5, height, -5}, {-5, height, -1}, {5, height, -1}, {5, height, -5});
+        const CollisionWorld world(triangles);
+        for (const double strafe : {0., .5}) {
+            CAPTURE(strafe);
+            auto [peak, landed] = jump(world, 1, strafe);
+            CHECK(peak == doctest::Approx(clear.first).epsilon(.001));
+            CHECK(landed.grounded);
+            if (height < clear.first) {
+                CHECK(landed.position.y == doctest::Approx(height + .0001));
+                const MovementInput forward{1, 0, landed.view, false, false, false};
+                for (int tick = 0; tick < 24; ++tick) {
+                    rules.step(landed, forward, world, modifiers);
+                }
+                CHECK(landed.grounded);
+                CHECK(landed.position.y == doctest::Approx(height + .0001));
+            } else {
+                CHECK(landed.position.y < .001);
+                CHECK(landed.position.z >= -1 + capsule.radius);
+            }
+            if (strafe > 0) CHECK(landed.position.x > .2);
+        }
+    }
 }
 
 TEST_CASE("Player head bump under a ceiling ends upward movement and lands sooner")
@@ -619,4 +905,314 @@ TEST_CASE("Player head bump under a ceiling ends upward movement and lands soone
     CHECK(bumped.fallingTick - bumped.contactTick <= 2);
     REQUIRE(bumped.landTick > 0);
     CHECK(bumped.landTick < free.landTick);
+}
+
+TEST_CASE("FModel 13.09 movement, crouch capsule, eye heights, and land-slow decay match")
+{
+    const auto rules = MovementRules::load(upstreamRules);
+    CHECK(rules.weapon_run_speed("bladestorm") == doctest::Approx(6.75));
+    const auto weapons = WeaponRules::load(upstreamRules.parent_path() / "upstream-weapons.json",
+                                           upstreamRules);
+    CHECK(weapons.weapon("bladestorm").runSpeed == rules.weapon_run_speed("bladestorm"));
+    CHECK(rules.capsule().halfHeight == doctest::Approx(0.98));
+    CHECK(rules.capsule().crouchedHalfHeight == doctest::Approx(0.78));
+    CHECK(rules.capsule().half_height(0.0) == doctest::Approx(0.98));
+    CHECK(rules.capsule().half_height(1.0) == doctest::Approx(0.78));
+
+    // Standing and crouched eye heights derive from BasePawn offsets and CrouchTimeSeconds.
+    PlayerState stand;
+    CHECK(rules.interpolate(stand, stand, 1).eye.y == doctest::Approx(1.74));
+    const auto world = flat_world();
+    PlayerState crouch = stand;
+    MovementInput crouchInput;
+    crouchInput.crouch = true;
+    for (int tick = 0; tick < 36; ++tick) {
+        rules.step(crouch, crouchInput, world, {});
+    }
+    CHECK(crouch.crouchAmount == doctest::Approx(1.0));
+    CHECK(rules.interpolate(crouch, crouch, 1).eye.y - crouch.position.y == doctest::Approx(1.36));
+
+    // Player capsule shrinks during crouch (1.56 m) so the player passes under a 1.70 m ceiling
+    // and stays crouched when releasing crouch until clearing the low ceiling.
+    std::vector<Triangle> ventTris;
+    quad(ventTris, {-10, 0, -10}, {-10, 0, 10}, {10, 0, 10}, {10, 0, -10});
+    quad(ventTris, {-2, 1.70f, -4}, {-2, 1.70f, -1}, {2, 1.70f, -1}, {2, 1.70f, -4});
+    quad(ventTris, {-2, 1.70f, -1}, {2, 1.70f, -1}, {2, 2.5f, -1}, {-2, 2.5f, -1});
+    const CollisionWorld ventWorld(ventTris);
+
+    PlayerState standingUnder;
+    MovementInput walkForward;
+    walkForward.forward = 1;
+    for (int tick = 0; tick < 64; ++tick) {
+        rules.step(standingUnder, walkForward, ventWorld, {rules.weapon_run_speed("vandal")});
+    }
+    // Standing capsule (height 1.96 m, top sphere center y = 1.54 m) hits the 1.70 m lip at
+    // horizontal offset sqrt(0.42^2 - 0.16^2) ~= 0.388 m in front of z = -1.0.
+    CHECK(standingUnder.position.z >= -1.0 + 0.38);
+
+    PlayerState crouchedUnder;
+    MovementInput crouchForward;
+    crouchForward.forward = 1;
+    crouchForward.crouch = true;
+    for (int tick = 0; tick < 40; ++tick) {
+        rules.step(crouchedUnder, {0, 0, {}, false, true, false, false}, ventWorld,
+                   {rules.weapon_run_speed("vandal")});
+    }
+    REQUIRE(crouchedUnder.crouchAmount == doctest::Approx(1.0));
+    for (int tick = 0; tick < 220; ++tick) {
+        rules.step(crouchedUnder, crouchForward, ventWorld, {rules.weapon_run_speed("vandal")});
+    }
+    CHECK(crouchedUnder.position.z < -2.0);
+    rules.step(crouchedUnder, walkForward, ventWorld, {rules.weapon_run_speed("vandal")});
+    CHECK(crouchedUnder.crouchAmount == doctest::Approx(1.0));
+
+    // JumpLandSlowMaxSpeedDecayRate (100 m/s^2) snaps speed down on landing slow vs 13 m/s^2.
+    auto docNoLandDecay = rules.document();
+    docNoLandDecay["jump"]["landSlowAboveMaxDecay"] = 13.0;
+    const auto slowDecayRules = MovementRules::from_json(docNoLandDecay);
+
+    auto run_land_slow = [&](const MovementRules& activeRules) {
+        PlayerState p;
+        p.position = {0, 0.0001, 0};
+        p.grounded = false;
+        p.jumpStartY = 0.0;
+        p.jumpHighY = 1.15;
+        p.velocity = {0, -1.0, -5.4};
+        const MovementModifiers mods{activeRules.weapon_run_speed("vandal")};
+        MovementInput input;
+        input.forward = 1;
+        for (int tick = 0; tick < 12; ++tick) {
+            activeRules.step(p, input, world, mods);
+        }
+        return ground_speed(p);
+    };
+    CHECK(run_land_slow(rules) < run_land_slow(slowDecayRules));
+    CHECK(run_land_slow(rules.openvaim_rules2()) == doctest::Approx(run_land_slow(slowDecayRules)));
+}
+
+TEST_CASE("Landing slow scales the fall distance curve by the share of the rise fallen")
+{
+    const auto rules = MovementRules::load(upstreamRules);
+    const auto world = flat_world(100);
+    const MovementModifiers modifiers{rules.weapon_run_speed("vandal")};
+    const auto land = [&](double startY, double highY) {
+        PlayerState player;
+        player.position = {0, 0.001, 0};
+        player.velocity = {0, -1, 0};
+        player.grounded = false;
+        player.jumpStartY = startY;
+        player.jumpHighY = highY;
+        rules.step(player, MovementInput{}, world, modifiers);
+        REQUIRE(player.grounded);
+        return player.landSlowIntensity;
+    };
+    // CalculateJumpIntensity pops to the curve at 582 even after assigning the ratio at 554.
+    CHECK(land(0, 1.15) == doctest::Approx(1).epsilon(0.001));
+    CHECK(land(0, 0.5) == doctest::Approx(0.5).epsilon(0.001));
+    CHECK(land(-0.65, 0.5) == doctest::Approx(0.5 * 0.5 / 1.15).epsilon(0.001));
+    CHECK(land(0.5, 0.5) == doctest::Approx(0.5).epsilon(0.001));
+    CHECK(land(0.04, 0.04) == 0);
+}
+
+TEST_CASE("Movement momentum trace covers crouch, jumps, hops and drops")
+{
+    const auto rules = MovementRules::load(upstreamRules);
+    const auto world = flat_world(100);
+    const MovementModifiers modifiers{rules.weapon_run_speed("vandal")};
+    std::ofstream trace;
+    if (const char* path = std::getenv("AIMVAL_MOVEMENT_TRACE")) {
+        trace.open(path);
+        REQUIRE(trace.is_open());
+        trace.precision(12);
+        trace << "case,tick,jump,crouch,grounded,speed_mps,vertical_mps,feet_m,crouch_amount,"
+                 "land_slow_intensity,land_slow_elapsed_s\n";
+    }
+
+    const auto step = [&](std::string_view label, int tick, PlayerState& player,
+                          const MovementInput& input) {
+        CAPTURE(label);
+        CAPTURE(tick);
+        PlayerInput packed;
+        packed.moveAxes = {static_cast<std::int8_t>(input.forward * 127),
+                           static_cast<std::int8_t>(input.strafe * 127)};
+        if (input.jump) packed.buttons |= static_cast<std::uint32_t>(MoveButton::jump);
+        if (input.crouch) packed.buttons |= static_cast<std::uint32_t>(MoveButton::crouch);
+        av::net::PlayerState netPlayer;
+        netPlayer.movement = player;
+        const auto predicted = av::net::predict_movement(netPlayer, packed, rules, world, "vandal");
+        rules.step(player, input, world, modifiers);
+        CHECK(predicted.movement.velocity == player.velocity);
+        CHECK(predicted.movement.position == player.position);
+        CHECK(predicted.movement.grounded == player.grounded);
+        CHECK(predicted.movement.crouchAmount == player.crouchAmount);
+        CHECK(predicted.movement.landSlowIntensity == player.landSlowIntensity);
+        if (trace.is_open()) {
+            trace << label << ',' << tick << ',' << input.jump << ',' << input.crouch << ','
+                  << player.grounded << ',' << ground_speed(player) << ',' << player.velocity.y
+                  << ',' << player.position.y << ',' << player.crouchAmount << ','
+                  << player.landSlowIntensity << ',' << player.landSlowElapsed << '\n';
+        }
+    };
+
+    const MovementInput forward{1};
+    auto crouchForward = forward;
+    crouchForward.crouch = true;
+    const auto running = run_from_rest(rules, 180, world);
+    REQUIRE(ground_speed(running) == doctest::Approx(5.4));
+    auto transition = running;
+    step("run_to_crouch", 0, transition, crouchForward);
+    CHECK(ground_speed(transition) < 5.4);
+    CHECK(ground_speed(transition) > 5.4 * 0.35);
+    CHECK(transition.crouchAmount == doctest::Approx(tick_seconds / 0.275));
+    for (int tick = 1; tick < 150; ++tick) {
+        step("run_to_crouch", tick, transition, crouchForward);
+    }
+    CHECK(transition.crouchAmount == 1);
+    CHECK(ground_speed(transition) == doctest::Approx(5.4 * 0.35));
+    const auto crouched = transition;
+    for (int tick = 0; tick < 150; ++tick) {
+        step("crouch_to_run", tick, transition, forward);
+    }
+    CHECK(transition.crouchAmount == 0);
+    CHECK(ground_speed(transition) == doctest::Approx(5.4));
+
+    const auto flight = [&](std::string_view label, PlayerState& player, MovementInput input,
+                            int& tick) {
+        const double takeoffY = player.position.y;
+        input.jump = true;
+        step(label, tick++, player, input);
+        REQUIRE_FALSE(player.grounded);
+        input.jump = false;
+        for (int airTick = 0; airTick < tick_rate && !player.grounded; ++airTick) {
+            step(label, tick++, player, input);
+        }
+        REQUIRE(player.grounded);
+        return player.jumpHighY - takeoffY;
+    };
+    int tick = 0;
+    PlayerState standing;
+    CHECK(flight("standing_jump", standing, {}, tick) == doctest::Approx(1.15).epsilon(0.002));
+    CHECK(ground_speed(standing) == 0);
+    tick = 0;
+    auto runningJump = running;
+    CHECK(flight("running_jump", runningJump, forward, tick) == doctest::Approx(1.15).epsilon(0.002));
+    CHECK(ground_speed(runningJump) == doctest::Approx(5.4));
+    tick = 0;
+    auto crouchJump = crouched;
+    CHECK(flight("crouch_jump", crouchJump, crouchForward, tick)
+          == doctest::Approx(1.15 * 0.975 * 0.975).epsilon(0.002));
+    CHECK(ground_speed(crouchJump) == doctest::Approx(5.4 * 0.35));
+
+    auto jump = forward;
+    jump.jump = true;
+    auto airborneCrouch = running;
+    step("airborne_crouch", 0, airborneCrouch, jump);
+    step("airborne_crouch", 1, airborneCrouch, crouchForward);
+    CHECK_FALSE(airborneCrouch.grounded);
+    CHECK(airborneCrouch.crouchAmount > 0);
+    CHECK(ground_speed(airborneCrouch) == doctest::Approx(5.4));
+    auto turn = forward;
+    turn.forward = -1;
+    step("airborne_counter_strafe", 2, airborneCrouch, turn);
+    CHECK(ground_speed(airborneCrouch) < 5.4);
+
+    for (const bool late : {false, true}) {
+        const auto label = late ? "hops_one_tick_late" : "hops_first_grounded_tick";
+        auto hopping = running;
+        tick = 0;
+        for (int hop = 0; hop < 5; ++hop) {
+            if (late && hop > 0) step(label, tick++, hopping, forward);
+            flight(label, hopping, forward, tick);
+        }
+        CHECK(ground_speed(hopping) == doctest::Approx(5.4));
+    }
+
+    PlayerState drop = running;
+    drop.position.y += 0.4;
+    drop.jumpStartY = drop.jumpHighY = drop.position.y;
+    drop.grounded = false;
+    tick = 0;
+    while (!drop.grounded && tick < tick_rate) step("drop", tick++, drop, forward);
+    REQUIRE(drop.grounded);
+    CHECK(drop.landSlowIntensity == doctest::Approx(0.4).epsilon(0.001));
+    CHECK(ground_speed(drop) == doctest::Approx(5.4));
+    for (int recovery = 0; recovery < 75; ++recovery) step("drop", tick++, drop, forward);
+    CHECK(drop.landSlowIntensity == 0);
+
+    auto edge = running;
+    edge.position.y += 0.001;
+    edge.velocity.y = -1;
+    edge.grounded = false;
+    step("jump_edge_on_contact_tick", 0, edge, jump);
+    REQUIRE(edge.grounded);
+    step("jump_edge_on_contact_tick", 1, edge, forward);
+    CHECK(edge.grounded);
+}
+
+TEST_CASE("High Gear airborne profile uses melee control on takeoff and restores ground sprint")
+{
+    const auto rules = MovementRules::load(upstreamRules);
+    const auto world = flat_world(100);
+    const auto melee = rules.weapon_run_speed("melee");
+    const auto airCap = melee * rules.document().at("modes").at("air").at("maxSpeed").get<double>();
+    MovementModifiers sprint{melee * 1.35};
+    sprint.airborneRunSpeedOverride = melee;
+    const MovementModifiers base{melee};
+    const MovementModifiers legacy{melee * 1.35};
+    MovementInput run{};
+    run.forward = 1;
+    PlayerState highGear;
+    highGear.grounded = true;
+    highGear.velocity.z = -sprint.weaponRunSpeed;
+    auto ordinary = highGear;
+    ordinary.velocity.z = -airCap;
+    auto oldSprint = highGear;
+    auto grounded = highGear;
+    auto groundReference = highGear;
+    rules.step(grounded, run, world, sprint);
+    rules.step(groundReference, run, world, legacy);
+    CHECK(grounded.velocity == groundReference.velocity);
+    CHECK(grounded.position == groundReference.position);
+    auto jump = run;
+    jump.jump = true;
+    rules.step(highGear, jump, world, sprint);
+    rules.step(ordinary, jump, world, base);
+    rules.step(oldSprint, jump, world, legacy);
+    REQUIRE_FALSE(highGear.grounded);
+    CHECK(ground_speed(highGear) == doctest::Approx(ground_speed(ordinary)));
+    CHECK(ground_speed(highGear) < ground_speed(oldSprint));
+    CHECK(highGear.velocity.y == ordinary.velocity.y);
+    // Continue using ordinary air steering until the contact tick.
+    unsigned simulated = 0;
+    while (!highGear.grounded && simulated++ < 2 * tick_rate) {
+        rules.step(highGear, run, world, sprint);
+        rules.step(ordinary, run, world, base);
+        CHECK(ground_speed(highGear) == doctest::Approx(ground_speed(ordinary)));
+        CHECK(highGear.grounded == ordinary.grounded);
+    }
+    REQUIRE(highGear.grounded);
+    auto reference = highGear;
+    rules.step(highGear, run, world, sprint);
+    rules.step(reference, run, world, legacy);
+    CHECK(highGear.position == reference.position);
+    CHECK(highGear.velocity == reference.velocity);
+}
+
+TEST_CASE("High Gear removes sprint bonus when grounded movement walks off a ledge")
+{
+    const auto rules = MovementRules::load(upstreamRules);
+    const auto world = flat_world(1);
+    const auto melee = rules.weapon_run_speed("melee");
+    const auto airCap = melee * rules.document().at("modes").at("air").at("maxSpeed").get<double>();
+    MovementModifiers sprint{melee * 1.35};
+    sprint.airborneRunSpeedOverride = melee;
+    PlayerState player;
+    player.grounded = true;
+    player.velocity.z = -sprint.weaponRunSpeed;
+    MovementInput run{};
+    run.forward = 1;
+    for (unsigned tick = 0; tick < tick_rate && player.grounded; ++tick)
+        rules.step(player, run, world, sprint);
+    REQUIRE_FALSE(player.grounded);
+    CHECK(ground_speed(player) <= airCap + 1e-9);
 }

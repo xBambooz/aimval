@@ -72,22 +72,18 @@ std::vector<ValorantAccountFiles> discover_valorant_accounts(const fs::path& con
 }
 
 ImportPreview preview_valorant_import(const std::vector<fs::path>& files,
-                                      const PlayerSettings& current, bool check_running,
+                                      bool check_running,
                                       std::optional<std::size_t> profile)
 {
     if (check_running && valorant_running()) {
         throw std::runtime_error("Close VALORANT before importing.");
     }
-    const auto parsed = read_valorant(files);
     ImportPreview preview;
     preview.files = files;
-    preview.profiles = parsed.profiles;
-    preview.profile = profile.value_or(parsed.active_profile());
-    preview.warnings = parsed.warnings;
-    preview.unhandled = parsed.unhandled;
-    preview.next = parsed.apply(current, preview.profile);
-    preview.changed = !parsed.changes.empty() || !parsed.profiles.empty();
-    for (const auto& change : parsed.changes) {
+    preview.imported = read_valorant(files);
+    preview.profile = profile.value_or(preview.imported.active_profile());
+    preview.changed = !preview.imported.changes.empty() || !preview.imported.profiles.empty();
+    for (const auto& change : preview.imported.changes) {
         preview.diffs.push_back({change.label, {}, change.value});
     }
     return preview;

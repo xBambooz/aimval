@@ -21,6 +21,12 @@ void DuelAnnouncer::emit(Event event, DrillAudio& audio)
     }
 }
 
+void DuelAnnouncer::kill(std::string_view mode, unsigned streak, bool enabled, DrillAudio& audio)
+{
+    if (enabled && streak == 3 && (mode == "duels" || mode == "duelpool" || mode == "deathmatch"))
+        emit(Event::streak, audio);
+}
+
 void DuelAnnouncer::update(const av::net::Snapshot& snapshot, DrillAudio& audio)
 {
     if (!snapshot.duel || !snapshot.duel->round) return;
@@ -47,6 +53,12 @@ void DuelAnnouncer::update(const av::net::Snapshot& snapshot, DrillAudio& audio)
         paused_ = paused;
         emit(paused ? Event::pause : Event::resume, audio);
     }
+    // A new arena opponent starts a new match on the same connection.
+    if (duel.result.round < last_result_round_) {
+        last_result_round_ = duel.result.round;
+        previous_score_ = {static_cast<std::int32_t>(duel.score[duel.slot]),
+                           static_cast<std::int32_t>(duel.score[1 - duel.slot])};
+    }
     if (duel.result.round > last_result_round_) {
         last_result_round_ = duel.result.round;
         const auto own = static_cast<std::int32_t>(duel.score[duel.slot]);
@@ -62,9 +74,6 @@ void DuelAnnouncer::update(const av::net::Snapshot& snapshot, DrillAudio& audio)
                 emit(Event::tied, audio);
             }
         }
-        // Three scene wins in a row, like the Deathmatch killing spree line.
-        win_streak_ = own > previous_score_[0] ? win_streak_ + 1 : 0;
-        if (win_streak_ == 3) emit(Event::streak, audio);
         previous_score_ = {own, enemy};
         have_score_ = true;
     }

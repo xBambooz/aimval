@@ -3,18 +3,19 @@
 #include <nlohmann/json.hpp>
 
 #include <algorithm>
-#include <av/input/raw_input.hpp>
+
+#include "scroll_input.hpp"
 
 namespace aimval {
 
-inline bool agent_picker_down(const nlohmann::json& binds, auto down)
+inline bool agent_picker_down(const nlohmann::json& binds, auto down, bool server = false)
 {
-    const auto it = binds.find("agentPicker");
-    if (it == binds.end()) return down('N');
+    const auto it = binds.find(server ? "serverAgentPicker" : "agentPicker");
+    if (it == binds.end()) return down(server ? VK_F2 : 'N');
     return it->is_array() && std::ranges::any_of(*it, [&](const auto& code) {
         if (!code.is_number_integer()) return false;
         const auto key = code.template get<int>();
-        return key > 0 && key < 256 && down(static_cast<unsigned>(key));
+        return key > 0 && key <= wheel_right_key && down(static_cast<unsigned>(key));
     });
 }
 
@@ -27,7 +28,7 @@ inline bool matches_buy_bind(const nlohmann::json& binds, unsigned key)
 }
 
 // The buy menu owns the cursor. Sample only movement binds while raw capture is off.
-inline av::InputSample overlay_movement(const nlohmann::json& binds, auto down)
+inline av::InputSample overlay_movement(const nlohmann::json& binds, auto down, bool mouse = false)
 {
     av::InputSample sample;
     for (auto action : {"moveForward", "moveBack", "moveLeft", "moveRight", "walk", "crouch", "jump"}) {
@@ -35,7 +36,8 @@ inline av::InputSample overlay_movement(const nlohmann::json& binds, auto down)
         if (it == binds.end()) continue;
         for (const auto& slot : *it) {
             const auto key = slot.get<unsigned>();
-            if (key > 6 && key < 255) sample.edges.push_back({key, down(key), 0});
+            if (key && key < wheel_up_key && (mouse || key > VK_XBUTTON2))
+                sample.edges.push_back({key, down(key), 0});
         }
     }
     return sample;

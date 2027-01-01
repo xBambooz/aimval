@@ -12,6 +12,8 @@ enum Stance : unsigned { walk, run, air, crouch, rope, special };
 
 // port: BasePistol FiringStateBurst ErrorRetries, VALORANT 13.09 export
 constexpr int classic_burst_retries = 5;
+// BasePistol's 225 ms input window, rounded down to whole ticks inside the window.
+constexpr int classic_equip_queue_ticks = 225 * tick_rate / 1000;
 
 std::int64_t interval(double rate)
 {
@@ -21,6 +23,17 @@ std::int64_t interval(double rate)
 std::int64_t duration_ticks(double seconds)
 {
     return static_cast<std::int64_t>(std::ceil(seconds * tick_rate));
+}
+
+// openVaim rules 2: zero means a held trigger cannot refire.
+std::optional<double> replay_held_refire(std::string_view weapon)
+{
+    if (weapon == "guardian") return 0.33;
+    if (weapon == "classic" || weapon == "ghost" || weapon == "bandit") return 0.24;
+    if (weapon == "sheriff" || weapon == "headhunter") return 0.46;
+    if (weapon == "shorty" || weapon == "bucky" || weapon == "marshal" ||
+        weapon == "outlaw" || weapon == "operator" || weapon == "tourdeforce") return 0.0;
+    return std::nullopt;
 }
 
 // port: app/site/next/js/BiMsX6Xn.js (beautified 6355-6369) @f74986c
@@ -90,6 +103,8 @@ void update_movement_error(WeaponState& state, const WeaponDefinition::Model& mo
     if (model.burst && model.burstMove) {
         state.movementBurstError = error_for(state.movementBurst, *model.burstMove, state.burst);
     }
+    if (input.suppressMovementError)
+        state.movementError = state.movementBurstError = 0;
 }
 
 // port: app/site/next/js/BiMsX6Xn.js (beautified 8288-8299) @f74986c
@@ -191,6 +206,19 @@ WeaponShot make_shot(WeaponState& state, const WeaponDefinition::Model& model,
 
 }
 
+// Derive insertion from the replicated deadline and magazine, including after reconciliation.
+std::int64_t WeaponState::reloadLoadTick(const WeaponDefinition& weapon) const
+{
+    if (!reloadEndTick || magazine >= weapon.magazineSize) return 0;
+    if (weapon.shellCycleSeconds > 0) {
+        return reloadEndTick - (weapon.magazineSize - magazine) * duration_ticks(weapon.shellCycleSeconds)
+            + duration_ticks(weapon.reloadLoadSeconds);
+    }
+    return magazine > 0
+        ? reloadEndTick - duration_ticks(weapon.tacticalReloadSeconds) + duration_ticks(weapon.tacticalLoadSeconds)
+        : reloadEndTick - duration_ticks(weapon.reloadSeconds) + duration_ticks(weapon.reloadLoadSeconds);
+}
+
 WeaponState equip_weapon(const WeaponDefinition& weapon)
 {
     WeaponState state;
@@ -208,8 +236,91 @@ WeaponState equip_weapon(const WeaponDefinition& weapon)
     return state;
 }
 
+namespace {
+
+// VALORANT 13.09 ZoomInCurve_* / ZoomOutCurve_* two-key cubic Hermite segments.
+struct ZoomCurveSpec {
+    double duration;
+    bool cubic;
+    double leave;
+    double arrive;
+};
+
+double eval_zoom_curve(const ZoomCurveSpec& spec, double linear_fraction)
+{
+    const double u = std::clamp(linear_fraction, 0.0, 1.0);
+    if (u <= 0.0 || u >= 1.0 || !spec.cubic || !(spec.duration > 0.0)) {
+        return u;
+    }
+    const double h = 1.0 - u;
+    const double p1 = spec.leave * spec.duration / 3.0;
+    const double p2 = 1.0 - spec.arrive * spec.duration / 3.0;
+    const double v = 3.0 * h * h * u * p1 + 3.0 * h * u * u * p2 + u * u * u;
+    return std::clamp(v, 0.0, 1.0);
+}
+
+ZoomCurveSpec zoom_in_curve_for(std::string_view id)
+{
+    if (id == "vandal" || id == "phantom") return {0.15, true, 10.563, 0.676};
+    if (id == "bulldog") return {0.15, true, 3.581, 0.676};
+    if (id == "guardian") return {0.15, true, 3.351, 0.004};
+    if (id == "spectre") return {0.125, true, 10.633, 3.767};
+    if (id == "stinger") return {0.125, true, 8.905, 1.381};
+    if (id == "odin") return {0.25, true, 0.98, 0.004};
+    if (id == "ares") return {0.25, true, -0.238, 8.308};
+    if (id == "operator" || id == "tourdeforce") return {0.2, true, 1.825, 1.641};
+    if (id == "marshal" || id == "outlaw" || id == "warden") return {0.099, false, 0.0, 0.0};
+    return {0.25, true, 0.0, 0.004};
+}
+
+ZoomCurveSpec zoom_out_curve_for(std::string_view id)
+{
+    if (id == "bulldog") return {0.1, true, 0.206, 2.002};
+    if (id == "guardian") return {0.1, true, -0.335, 2.002};
+    if (id == "operator" || id == "tourdeforce" || id == "marshal" || id == "outlaw") return {0.0, false, 0.0, 0.0};
+    return {0.1, true, 17.133, 2.002};
+}
+
+// Gun_Zoomable::FoVInitialZoomInCurve start fraction per weapon in VALORANT 13.09.
+double fov_initial_zoom_in_start(std::string_view id)
+{
+    if (id == "odin") return 0.1;
+    if (id == "operator" || id == "tourdeforce") return 0.85;
+    if (id == "marshal" || id == "outlaw") return 0.5;
+    if (id == "vandal" || id == "phantom" || id == "bulldog" || id == "guardian" ||
+        id == "ares" || id == "spectre" || id == "stinger") {
+        return 0.6;
+    }
+    return 0.0;
+}
+
+double initial_zoom_camera_amount(double progress, double start)
+{
+    return std::max(0.0, (progress - start) / (1.0 - start));
+}
+
+bool before_initial_zoom_knee(const WeaponState& state, double start)
+{
+    return state.zoomTarget > 1.0 && state.zoomFrom <= 1.0 && state.zoomAmount <= start;
+}
+
+void apply_zoom_camera(WeaponState& state, const WeaponDefinition& weapon)
+{
+    const double start = state.zoomLevel > 0 &&
+        (state.zoomFrom <= 1.0 || weapon.levels.size() <= 1)
+        ? fov_initial_zoom_in_start(weapon.id) : 0.0;
+    const double amount = initial_zoom_camera_amount(state.zoomAmount, start);
+    state.zoomMagnification = amount == 1 ? state.zoomTarget
+        : state.zoomFrom + (state.zoomTarget - state.zoomFrom) * amount;
+    const double target = 1 / state.zoomTarget;
+    state.zoomFovScale = amount == 1 ? target
+        : state.zoomFovFrom + (target - state.zoomFovFrom) * amount;
+}
+
+}
+
 // port: app/site/next/js/CnrSARj_.js (beautified 2851-2854),
-// OkAdunfX.js (beautified 13079-13105) @f74986c
+// OkAdunfX.js (beautified 13079-13105) @f74986c, updated to VALORANT 13.09 ZoomIn/Out curves.
 void update_weapon_zoom(WeaponState& state, const WeaponDefinition& weapon, std::optional<int> level)
 {
     if (level && (*level <= 0 || state.tick + 1 > state.zoomUnlockTick)) {
@@ -218,19 +329,86 @@ void update_weapon_zoom(WeaponState& state, const WeaponDefinition& weapon, std:
     const bool ads = state.zoomLevel > 0;
     const double seconds = ads ? weapon.zoomInSeconds : weapon.zoomOutSeconds;
     const double amount = seconds > 0 ? tick_seconds / seconds : 1;
-    state.adsAmount = std::clamp(state.adsAmount + (ads ? amount : -amount), 0.0, 1.0);
+    state.adsLinear = std::clamp(state.adsLinear + (ads ? amount : -amount), 0.0, 1.0);
+    state.adsAmount = ads
+        ? eval_zoom_curve(zoom_in_curve_for(weapon.id), state.adsLinear)
+        : 1.0 - eval_zoom_curve(zoom_out_curve_for(weapon.id), 1.0 - state.adsLinear);
     const double target = ads ? weapon.levels[state.zoomLevel - 1].magnification : 1;
+    const double fovStart = ads ? fov_initial_zoom_in_start(weapon.id) : 0.0;
+    const bool singleLevelZoomIn = ads && weapon.levels.size() <= 1 && fovStart > 0.0;
     if (target != state.zoomTarget) {
-        state.zoomFrom = state.zoomMagnification;
+        // Retargeting before the camera moves keeps its initial clock in sync with the scope reveal.
+        if (!(target > 1.0 && before_initial_zoom_knee(state, fovStart))) {
+            state.zoomFrom = state.zoomMagnification;
+            state.zoomFovFrom = state.zoomFovScale;
+            state.zoomAmount = 0;
+            state.zoomDuration = target <= 1 ? weapon.zoomOutSeconds
+                : (state.zoomFrom <= 1 || singleLevelZoomIn) ? weapon.zoomInSeconds : weapon.successiveZoomSeconds;
+        }
         state.zoomTarget = target;
-        state.zoomAmount = 0;
-        state.zoomDuration = target <= 1 ? weapon.zoomOutSeconds
-            : state.zoomFrom <= 1 ? weapon.zoomInSeconds : weapon.successiveZoomSeconds;
     }
     const double step = state.zoomDuration > 0 ? tick_seconds / state.zoomDuration : 1;
     state.zoomAmount = std::min(1.0, state.zoomAmount + step);
-    state.zoomMagnification = state.zoomFrom
-        + (state.zoomTarget - state.zoomFrom) * state.zoomAmount;
+    apply_zoom_camera(state, weapon);
+}
+
+void restore_weapon_zoom(WeaponState& state, const WeaponDefinition& weapon,
+                         int level, double adsAmount, bool resample)
+{
+    level = std::clamp(level, 0, static_cast<int>(weapon.levels.size()));
+    const bool ads = level > 0;
+    const double target = ads ? weapon.levels[level - 1].magnification : 1;
+    const bool targetChanged = target != state.zoomTarget;
+    state.zoomLevel = level;
+    state.adsAmount = adsAmount;
+    // A snapshot that says hip fire also ends the local raise. While aiming, zero can be a real
+    // point on the curve (the Ares starts below zero), so the raise keeps its own clock there.
+    if (!ads && adsAmount <= 0.0) state.adsLinear = 0.0;
+    if (resample || targetChanged) {
+        const bool keepInitialRaise = targetChanged &&
+            before_initial_zoom_knee(state, fov_initial_zoom_in_start(weapon.id));
+        const double from = (targetChanged && !keepInitialRaise) ? state.zoomTarget : state.zoomFrom;
+        const double progress = ads ? adsAmount : 1 - adsAmount;
+        const auto curve = ads ? zoom_in_curve_for(weapon.id) : zoom_out_curve_for(weapon.id);
+        double phase = progress;
+        // Snapshots carry the eased ADS amount. Recover its phase before advancing a tick.
+        if (progress > 0 && progress < 1 && curve.cubic) {
+            double low = 0;
+            double high = 1;
+            for (int i = 0; i < 17; ++i) {
+                phase = (low + high) * 0.5;
+                if (eval_zoom_curve(curve, phase) < progress) low = phase;
+                else high = phase;
+            }
+            phase = (low + high) * 0.5;
+        }
+        state.adsLinear = ads ? phase : 1 - phase;
+        if (targetChanged && !keepInitialRaise) state.zoomFovFrom = 1 / from;
+        state.zoomTarget = target;
+        state.zoomFrom = from;
+        state.zoomAmount = phase;
+        state.zoomDuration = !ads ? weapon.zoomOutSeconds
+            : from > 1 && weapon.levels.size() > 1 ? weapon.successiveZoomSeconds : weapon.zoomInSeconds;
+        apply_zoom_camera(state, weapon);
+    }
+}
+
+double weapon_zoom_fov_scale(const WeaponState& previous, const WeaponState& current,
+                             const WeaponDefinition& weapon, double alpha)
+{
+    if (current.zoomLevel == 0 && weapon.zoomOutSeconds == 0) return current.zoomFovScale;
+    const double start = fov_initial_zoom_in_start(weapon.id);
+    if (start > 0 && current.zoomLevel > 0 && current.zoomFrom <= 1 &&
+        static_cast<std::size_t>(current.zoomLevel) <= weapon.levels.size() &&
+        weapon.levels[current.zoomLevel - 1].scoped) {
+        // Interpolate the clock before sampling the curve's knee.
+        const bool continuesRaise = previous.zoomTarget == current.zoomTarget ||
+            before_initial_zoom_knee(previous, start);
+        const double from = continuesRaise ? previous.zoomAmount : 0.0;
+        const double progress = from + (current.zoomAmount - from) * alpha;
+        return 1.0 + (1.0 / current.zoomTarget - 1.0) * initial_zoom_camera_amount(progress, start);
+    }
+    return previous.zoomFovScale + (current.zoomFovScale - previous.zoomFovScale) * alpha;
 }
 
 // port: app/site/next/js/BiMsX6Xn.js (beautified 257-262, 1477-1481) @f74986c
@@ -271,11 +449,12 @@ double weapon_movement_ratio(const WeaponState& state, const WeaponDefinition& w
 // port: app/site/next/js/CnrSARj_.js (beautified 1904-1911, 2680-2709, 2861-2869,
 // 3050-3054, 3595-3645), OkAdunfX.js (beautified 13245-13259) @f74986c
 std::optional<WeaponShot> step_weapon(WeaponState& state, const WeaponDefinition& weapon,
-                                     const WeaponInput& input, const PlayerState& player,
+                                     WeaponInput input, const PlayerState& player,
                                      Vec3 eye, ShotRandom& random)
 {
     ++state.tick;
     if (!weapon.canFire) {
+        state.nominalCadence.reset();
         if (weapon.id == "melee") {
             const bool pressed = input.fire && !state.firedThisPress;
             state.firedThisPress = input.fire && !input.blocked;
@@ -373,12 +552,40 @@ std::optional<WeaponShot> step_weapon(WeaponState& state, const WeaponDefinition
     // port: app/site/next/js/CnrSARj_.js (equipTick) and aim-viewmodel equip readySeconds @f74986c
     // The draw clip drives the pose only; firing waits for readySeconds after a switch.
     const bool equipping = state.tick < state.equipReadyTick;
+    if (input.blocked || !equipping) {
+        if (!input.blocked && state.equip_fire_due(state.tick) && !input.fire && !input.alternate) {
+            input.fire = state.queuedEquipFire == EquipFire::primary;
+            input.alternate = state.queuedEquipFire == EquipFire::alternate;
+        }
+        state.queuedEquipFire = EquipFire::none;
+    } else if (weapon.id == "classic" && !input.openVaimReplay &&
+               state.equipReadyTick - state.tick <= classic_equip_queue_ticks) {
+        if (input.alternate) state.queuedEquipFire = EquipFire::alternate;
+        else if (input.fire) state.queuedEquipFire = EquipFire::primary;
+    }
     const bool finiteAmmo = input.limitedAmmo || model.knifeBurst;
+    const bool shells = weapon.shellCycleSeconds > 0;
+    const auto unzoom = [&] {
+        if (state.zoomLevel > 0 && weapon.zoomOutSeconds == 0) {
+            update_weapon_zoom(state, weapon, 0);
+        } else {
+            state.zoomLevel = 0;
+        }
+    };
     const auto reload = [&] {
         state.reloadEndTick = state.tick + std::max<std::int64_t>(1,
             duration_ticks(weapon.reloadSeconds));
         state.zoomUnlockTick = state.reloadEndTick - 1;
-        state.zoomLevel = 0;
+        unzoom();
+        if (shells || (state.magazine > 0 && weapon.tacticalReloadSeconds != weapon.reloadSeconds)) {
+            const auto duration = shells
+                ? duration_ticks(weapon.shellIntroSeconds) +
+                    std::max(1, weapon.magazineSize - state.magazine) * duration_ticks(weapon.shellCycleSeconds)
+                : duration_ticks(weapon.tacticalReloadSeconds);
+            state.reloadEndTick = state.tick + duration;
+            state.zoomUnlockTick = state.reloadEndTick - 1;
+        }
+        state.burstRemaining = 0;
     };
     if (input.reload && state.reloadEndTick == 0 && !input.blocked && !equipping
         && weapon.reloadSeconds > 0
@@ -388,9 +595,13 @@ std::optional<WeaponShot> step_weapon(WeaponState& state, const WeaponDefinition
         --state.reloadEndTick;
         --state.zoomUnlockTick;
     }
-    if (state.reloadEndTick != 0 && state.tick >= state.reloadEndTick) {
-        state.reloadEndTick = 0;
-        state.magazine = weapon.magazineSize;
+    if (state.reloadEndTick) {
+        const auto load = state.reloadLoadTick(weapon);
+        if (load && state.tick >= load) state.magazine = shells ? state.magazine + 1 : weapon.magazineSize;
+        if (state.tick >= state.reloadEndTick) {
+            state.reloadEndTick = 0;
+            state.magazine = weapon.magazineSize;
+        }
     }
     const bool ads = state.zoomLevel > 0;
     update_movement_error(state, model, input, player);
@@ -402,7 +613,10 @@ std::optional<WeaponShot> step_weapon(WeaponState& state, const WeaponDefinition
         advance_spray(state.burst, *model.burst, state.stance, ads);
     }
     const bool firing = input.fire || (input.alternate && (model.altPellets > 0 || model.knifeBurst));
-    if (!firing || input.blocked) {
+    const bool separateFireStates = model.altFireRate > 0 && !input.openVaimReplay;
+    const bool semiAuto = !input.openVaimReplay && !input.legacyPrimaryRefire && !weapon.automaticPrimary;
+    if (semiAuto ? ((!input.fire && !input.primaryHeld) || input.primaryPressed)
+                 : (!firing || input.blocked || (separateFireStates && !input.fire))) {
         state.firedThisPress = false;
     }
     if (finiteAmmo && state.magazine <= 0 && state.reloadEndTick == 0 && !input.blocked
@@ -410,25 +624,74 @@ std::optional<WeaponShot> step_weapon(WeaponState& state, const WeaponDefinition
         reload();
     }
     const bool burst = ads && model.burstShots > 0;
+    if (!burst) state.burstRemaining = 0;
     const bool continueBurst = burst && state.burstRemaining > 0;
     const bool classicAlt = model.classicBurst && model.altFireRate > 0 && input.alternate;
     const auto cadence = interval(classicAlt ? model.altFireRate
         : burst ? model.burstRate : ads ? weapon.zoomFireRate : weapon.fireRate);
     const bool needsCadence = burst || input.holdFire || classicAlt;
-    const bool ready = !needsCadence || state.tick - state.lastFireTick >= cadence;
-    const bool newPress = input.holdFire || !state.firedThisPress;
+    const auto heldRefire = input.openVaimReplay ? replay_held_refire(weapon.id) : std::nullopt;
+    const bool fractional = input.openVaimReplay && !burst && !classicAlt &&
+        (weapon.id == "vandal" || weapon.id == "phantom");
+    const double shotInterval = fractional ? tick_rate / (ads ? weapon.zoomFireRate : weapon.fireRate) : cadence;
+    constexpr double tickTolerance = 1e-6;
+    const double due = state.lastScheduledFireTick.value_or(static_cast<double>(state.lastFireTick)) + shotInterval;
+    // Nominal-rate experiment is limited to continuous automatic primary fire.
+    // Burst, alternate, semi-auto and legacy/openVaim replay timing stay unchanged.
+    const bool experiment = input.nominalCadenceExperiment && !input.openVaimReplay &&
+        !burst && !input.alternate && input.fire && input.holdFire &&
+        !input.blocked && !equipping && !state.reloadEndTick;
+    const double nominalRate = experiment && weapon.automaticPrimary && !model.knifeBurst
+        ? (ads ? weapon.zoomFireRate : weapon.fireRate) : 0;
+    const bool nominal = std::isfinite(nominalRate) && nominalRate > 0 && nominalRate <= tick_rate;
+    if (nominal) state.nominalCadence.configure(tick_rate / nominalRate);
+    else if (state.nominalCadence.period != 0) state.nominalCadence.reset();
+    const auto previousFireTick = state.lastFireTick;
+    // Both trigger edges are handled from IdleState; the shot that left idle owns recovery.
+    const auto recovery = separateFireStates
+        ? duration_ticks(1.0 / (state.alternateShot ? model.altFireRate : weapon.fireRate))
+        : cadence;
+    const bool liveClickCadence = !input.openVaimReplay && !input.legacyClickCadence;
+    const bool ready = nominal ? state.nominalCadence.ready(state.tick, state.lastFireTick)
+        : fractional ? state.tick + tickTolerance >= due
+        : (!liveClickCadence && !separateFireStates && !needsCadence && !heldRefire) ||
+            state.tick - state.lastFireTick >= recovery;
+    const bool canRefire = heldRefire ? *heldRefire > 0 && input.fire && !input.alternate &&
+        state.tick - state.lastFireTick >= duration_ticks(*heldRefire) : input.holdFire && !semiAuto;
+    const bool newPress = input.primaryPressed || !state.firedThisPress || canRefire ||
+        (separateFireStates && input.alternate);
     std::optional<WeaponShot> result;
-    if (!input.blocked && !equipping && ready && (continueBurst || (firing && newPress))) {
-        state.firedThisPress = true;
+    const bool interrupt = shells && state.magazine > 0 && state.reloadEndTick;
+    if (!input.blocked && !equipping && ready && (!burst || state.adsAmount >= 1.0)
+        && (!state.reloadEndTick || interrupt) && (continueBurst || (firing && newPress))) {
+        if (interrupt) {
+            state.reloadEndTick = 0;
+            state.zoomUnlockTick = 0;
+        }
+        if (!(semiAuto && separateFireStates && input.alternate)) {
+            state.firedThisPress = !separateFireStates || input.fire;
+        }
         state.burstRemaining = continueBurst ? state.burstRemaining - 1
             : burst ? model.burstShots - 1 : 0;
         state.lastFireTick = state.tick;
+        auto recoilTicks = cadence;
+        if (fractional) {
+            const double late = state.tick - due;
+            state.lastScheduledFireTick = late >= -tickTolerance && late < 1 - tickTolerance
+                ? due : static_cast<double>(state.tick);
+            const auto next = static_cast<std::int64_t>(std::ceil(*state.lastScheduledFireTick + shotInterval - tickTolerance));
+            recoilTicks = std::max<std::int64_t>(1, next - state.tick);
+        } else if (nominal) {
+            state.nominalCadence.commit(state.tick, previousFireTick);
+            recoilTicks = static_cast<std::int64_t>(state.nominalCadence.next_ticks());
+        }
         if (burst && state.burstRemaining == 0) {
             state.lastFireTick +=
                 std::llround(tick_rate * (1 / model.burstRate + model.burstRecovery)) - cadence;
         }
-        if (state.reloadEndTick == 0 && (!finiteAmmo || state.magazine > 0)) {
-            result = make_shot(state, model, input, player.view, eye, cadence * tick_seconds, random);
+        if (!finiteAmmo || state.magazine > 0) {
+            result = make_shot(state, model, input, player.view, eye, recoilTicks * tick_seconds, random);
+            state.alternateShot = input.alternate && model.altPellets > 0;
             // DXHU7cEs.js:114 and OkAdunfX.js:948 @91eb5be group the last 25 shot events.
             auto& shots = state.viewmodel_burst;
             const auto gap = state.tick - shots.last_tick;
@@ -445,7 +708,7 @@ std::optional<WeaponShot> step_weapon(WeaponState& state, const WeaponDefinition
             {
                 const auto& shotSpray = ads && model.zoom ? state.zoom : state.hip;
                 const auto& shotFire = ads && model.zoom ? *model.zoom : model.hip;
-                shots.cycle_seconds = static_cast<float>(cadence * tick_seconds + sample_weapon_curve(
+                shots.cycle_seconds = static_cast<float>(recoilTicks * tick_seconds + sample_weapon_curve(
                     shotFire.recovery, shotSpray.progress.target));
             }
             if (finiteAmmo) {
@@ -456,17 +719,29 @@ std::optional<WeaponShot> step_weapon(WeaponState& state, const WeaponDefinition
                 }
             }
         }
+    } else if (input.fire && !input.holdFire && !ready && !input.blocked &&
+               (liveClickCadence ? !equipping && !state.reloadEndTick : separateFireStates)) {
+        state.firedThisPress = true;
     }
     const bool zoomed = state.zoomLevel > 0 && model.zoom.has_value();
+    // Headhunter's explicit CameraFollowTuning applies in both firing states.
+    state.hip.adsCameraFollow = state.zoom.adsCameraFollow =
+        weapon.id != "headhunter" || input.openVaimReplay || input.captureLegacyCameraFollow;
     const auto& spray = zoomed ? state.zoom : state.hip;
     const auto& fire = zoomed ? *model.zoom : model.hip;
     state.shotRecoil = input.perfectAccuracy ? ViewAngles{} : spray_recoil(spray);
     state.cameraRecoil = input.perfectAccuracy ? ViewAngles{} : camera_recoil(spray, fire, ads);
     if (result && ads && weapon.unscopeAfterShot) {
-        state.zoomLevel = 0;
+        unzoom();
         state.zoomUnlockTick = state.tick + duration_ticks(weapon.zoomLockSeconds);
     }
     return result;
+}
+
+double stability_index(const WeaponState& state, const WeaponDefinition& weapon)
+{
+    const bool zoomed = state.zoomLevel > 0 && weapon.model && weapon.model->zoom;
+    return weapon_interpolation((zoomed ? state.zoom : state.hip).progress);
 }
 
 // port: app/site/next/js/CnrSARj_.js (beautified 2680-2692) @f74986c

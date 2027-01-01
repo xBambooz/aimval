@@ -1,15 +1,19 @@
 #include "av/assets/image.hpp"
 
+#include <basisu/encoder/basisu_gpu_texture.h>
+#include <basisu/encoder/basisu_uastc_enc.h>
 #include <basisu/transcoder/basisu_transcoder.h>
 #include <basisu/transcoder/basisu_transcoder_uastc.h>
 #include <zstd.h>
 
 #include <algorithm>
+#include <array>
 #include <bit>
+#include <cstdlib>
 #include <cstring>
 #include <limits>
-#include <mutex>
 #include <stdexcept>
+#include <utility>
 
 namespace av::assets {
 namespace {
@@ -43,8 +47,10 @@ Texture unpack_native(Bytes bytes, const basist::ktx2_header& header, ImageUsage
         throw std::runtime_error(std::string("unsupported native ") + label + " KTX2 layout");
     }
 
-    Texture texture{format, usage == ImageUsage::color, {}};
+    Texture texture{format, usage == ImageUsage::color || usage == ImageUsage::color_bc3, {}};
+    texture.mips.reserve(levels);
     const auto index_end = sizeof(header) + sizeof(basist::ktx2_level_index) * levels;
+    std::array<std::pair<std::uint64_t, std::uint64_t>, std::bit_width(16384u)> ranges{};
     for (std::uint32_t level = 0; level < levels; ++level) {
         const auto index = ktx_read<basist::ktx2_level_index>(
             bytes, sizeof(header) + level * sizeof(basist::ktx2_level_index));
@@ -57,8 +63,15 @@ Texture unpack_native(Bytes bytes, const basist::ktx2_header& header, ImageUsage
             throw std::runtime_error(
                 std::string("invalid native ") + label + " KTX2 mip range or size");
         }
-        mip.bytes.resize(size);
+        for (std::uint32_t previous = 0; previous < level; ++previous) {
+            const auto [begin, end] = ranges[previous];
+            if (offset < end && begin < offset + length) {
+                throw std::runtime_error("overlapping native KTX2 mips");
+            }
+        }
+        ranges[level] = {offset, offset + length};
         if (compression == basist::KTX2_SS_ZSTANDARD) {
+            mip.bytes.resize(size);
             if (ZSTD_decompress(mip.bytes.data(), size, bytes.data() + offset, length) != size) {
                 throw std::runtime_error(
                     std::string("native ") + label + " KTX2 mip Zstandard decode failed");
@@ -68,7 +81,8 @@ Texture unpack_native(Bytes bytes, const basist::ktx2_header& header, ImageUsage
                 throw std::runtime_error(
                     std::string("invalid native ") + label + " KTX2 mip length");
             }
-            std::memcpy(mip.bytes.data(), bytes.data() + offset, size);
+            const auto* first = reinterpret_cast<const std::uint8_t*>(bytes.data() + offset);
+            mip.bytes.assign(first, first + size);
         }
         texture.mips.push_back(std::move(mip));
     }
@@ -102,6 +116,149 @@ void encode_rgb_normal(basist::ktx2_transcoder& basis, TextureMip& mip, std::uin
 
 }
 
+namespace {
+
+unsigned encode_opaque_block(const std::array<std::uint8_t, 64>& pixels, std::uint8_t* dst,
+                             unsigned width, unsigned height, unsigned effort)
+{
+    constexpr unsigned rejected = UINT_MAX;
+    basist::uastc_block block;
+    basisu::encode_uastc(pixels.data(), block, effort | basisu::cPackUASTCFavorBC7Error);
+    basist::bc7_optimization_results result{};
+    if (!basist::transcode_uastc_to_bc7(block, result)) return rejected;
+    if (result.m_mode == 6) {
+        // Mode 6 shares the low bit between all endpoint channels.
+        result.m_low[0].m_c[3] = result.m_high[0].m_c[3] = 127;
+        result.m_pbits[0][0] = result.m_pbits[0][1] = 1;
+    }
+    basist::encode_bc7_block(dst, &result);
+    basisu::color_rgba decoded[16];
+    if (!basisu::unpack_bc7(dst, decoded)) return rejected;
+
+    unsigned squared_error = 0;
+    for (unsigned y = 0; y < height; ++y) {
+        for (unsigned x = 0; x < width; ++x) {
+            const auto i = y * 4 + x;
+            if (decoded[i][3] != 255) return rejected;
+            for (unsigned c = 0; c < 3; ++c) {
+                const int difference = int(decoded[i][c]) - pixels[i * 4 + c];
+                if (std::abs(difference) > 64) return rejected;
+                squared_error += difference * difference;
+            }
+        }
+    }
+    return squared_error;
+}
+
+}
+
+bool initialize_basis()
+{
+    // The encoder initializes the transcoder and shared codec tables. A single
+    // thread-safe local static makes both codec paths wait for all of that work.
+    // Keep this lazy: native BC KTX2 passthrough does not use Basis at all.
+    static const bool initialized = basisu::basisu_encoder_init();
+    return initialized;
+}
+
+void compress_opaque_color(Texture& texture)
+{
+    if (texture.format != TextureFormat::rgba8 || !texture.srgb || texture.mips.size() != 1) {
+        return;
+    }
+    const auto& base = texture.mips.front();
+    // shortcut: limit synchronous install work to one megapixel per texture, revisit with an encoder cache.
+    if (base.width < 64 || base.height < 64 || std::uint64_t{base.width} * base.height > 1024 * 1024 ||
+        !std::has_single_bit(base.width) || !std::has_single_bit(base.height)) {
+        return;
+    }
+    for (std::size_t i = 3; i < base.bytes.size(); i += 4) {
+        if (base.bytes[i] != 255) return;
+    }
+
+    if (!initialize_basis()) return;
+
+    // The input has exactly one mip. Generate lower mips in place instead of
+    // duplicating its largest RGBA payload; restore that original mip if any
+    // encoder/quality check rejects the candidate (or an exception unwinds).
+    struct RestoreBase {
+        Texture& texture;
+        bool active{true};
+        ~RestoreBase() { if (active) texture.mips.resize(1); }
+    } restore{texture};
+    complete_rgba8_mips(texture);
+    Texture compressed{TextureFormat::bc7, true, {}};
+    compressed.mips.reserve(texture.mips.size());
+    for (const auto& mip : texture.mips) {
+        auto& output = compressed.mips.emplace_back(TextureMip{mip.width, mip.height, {}});
+        output.bytes.resize(std::size_t{(mip.width + 3) / 4} * ((mip.height + 3) / 4) * 16);
+        auto* dst = output.bytes.data();
+        std::uint64_t squared_error = 0;
+        for (unsigned y = 0; y < mip.height; y += 4) {
+            for (unsigned x = 0; x < mip.width; x += 4, dst += 16) {
+                std::array<std::uint8_t, 64> pixels;
+                for (unsigned i = 0; i < 16; ++i) {
+                    const auto sx = std::min(x + i % 4, mip.width - 1);
+                    const auto sy = std::min(y + i / 4, mip.height - 1);
+                    const auto offset = (std::size_t{sy} * mip.width + sx) * 4;
+                    std::copy_n(mip.bytes.data() + offset, 4, pixels.data() + i * 4);
+                }
+                const auto width = std::min(4u, mip.width - x);
+                const auto height = std::min(4u, mip.height - y);
+                auto error = encode_opaque_block(pixels, dst, width, height, basisu::cPackUASTCLevelFastest);
+                if (error > width * height * 3 * 9) {
+                    error = encode_opaque_block(pixels, dst, width, height, basisu::cPackUASTCLevelDefault);
+                }
+                if (error == UINT_MAX) return;
+                squared_error += error;
+            }
+        }
+        // Tiny mips resolve across only a few screen pixels and carry mixed UV islands.
+        const unsigned rms_limit = std::min(mip.width, mip.height) >= 64 ? 3 : 8;
+        if (squared_error > std::uint64_t{mip.width} * mip.height * 3 * rms_limit * rms_limit) return;
+    }
+    restore.active = false;
+    texture = std::move(compressed);
+}
+
+std::uint32_t bc7_row_pitch(const TextureMip& mip)
+{
+    if (!mip.width || !mip.height || mip.width > 16384 || mip.height > 16384) {
+        throw std::runtime_error("Invalid BC7 texture dimensions");
+    }
+    const auto pitch = ((mip.width + 3) / 4) * 16;
+    if (mip.bytes.size() != std::size_t{pitch} * ((mip.height + 3) / 4)) {
+        throw std::runtime_error("Invalid BC7 texture size");
+    }
+    return pitch;
+}
+
+Texture decode_bc7(const Texture& texture)
+{
+    if (!initialize_basis()) throw std::runtime_error("Basis initialization failed");
+    Texture decoded{TextureFormat::rgba8, texture.srgb, {}};
+    for (const auto& mip : texture.mips) {
+        (void)bc7_row_pitch(mip);
+        auto& output = decoded.mips.emplace_back(TextureMip{mip.width, mip.height, {}});
+        output.bytes.resize(std::size_t{mip.width} * mip.height * 4);
+        const auto* block = mip.bytes.data();
+        for (unsigned y = 0; y < mip.height; y += 4) {
+            for (unsigned x = 0; x < mip.width; x += 4, block += 16) {
+                basisu::color_rgba pixels[16];
+                if (!basisu::unpack_bc7(block, pixels)) {
+                    throw std::runtime_error("Invalid BC7 texture block");
+                }
+                for (unsigned row = 0; row < std::min(4u, mip.height - y); ++row) {
+                    const auto offset = (std::size_t{y + row} * mip.width + x) * 4;
+                    std::memcpy(output.bytes.data() + offset, pixels + row * 4,
+                                std::min(4u, mip.width - x) * 4);
+                }
+            }
+        }
+    }
+    return decoded;
+}
+
 Texture decode_ktx2(Bytes bytes, ImageUsage usage)
 {
     if (usage == ImageUsage::packed_lightmap || bytes.size() > UINT32_MAX) {
@@ -128,8 +285,7 @@ Texture decode_ktx2(Bytes bytes, ImageUsage usage)
         return unpack_native(bytes, header, usage, TextureFormat::bc7, 16, "BC7");
     }
 
-    static std::once_flag initialized;
-    std::call_once(initialized, basist::basisu_transcoder_init);
+    if (!initialize_basis()) throw std::runtime_error("Basis initialization failed");
 
     basist::ktx2_transcoder basis;
     if (!basis.init(bytes.data(), static_cast<std::uint32_t>(bytes.size())) ||
@@ -140,7 +296,7 @@ Texture decode_ktx2(Bytes bytes, ImageUsage usage)
     }
 
     Texture texture;
-    texture.srgb = usage == ImageUsage::color;
+    texture.srgb = usage == ImageUsage::color || usage == ImageUsage::color_bc3;
     auto format = Format::cTFBC7_RGBA;
     texture.format = TextureFormat::bc7;
     if (usage == ImageUsage::normal) {
@@ -149,6 +305,9 @@ Texture decode_ktx2(Bytes bytes, ImageUsage usage)
     } else if (usage == ImageUsage::red) {
         format = Format::cTFBC4_R;
         texture.format = TextureFormat::bc4;
+    } else if (usage == ImageUsage::color_bc3) {
+        format = Format::cTFBC3_RGBA;
+        texture.format = TextureFormat::bc3;
     }
 
     // Basis 1.60 BC5 always reads R and the alpha plane. For RGB/RG input,

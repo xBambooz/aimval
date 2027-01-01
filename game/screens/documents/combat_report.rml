@@ -15,7 +15,9 @@
             background-color: #00000000;
         }
         #combat-report-panel {
-            width: 360px;
+            width: 390px;
+            max-width: 100%;
+            font-family: Roboto;
             display: flex;
             flex-direction: column;
         }
@@ -271,6 +273,10 @@
             font-size: 9pt;
             color: #ECE8E180;
         }
+        #cr-reaction {
+            font-weight: bold;
+            color: #ECE8E1;
+        }
     </style>
 </head>
 <body class="es-text es-head">
@@ -297,6 +303,7 @@
         <div id="cr-body"></div>
         <div id="cr-footer">
             <span id="cr-killer-hp"></span>
+            <span id="cr-reaction"></span>
             <span id="cr-killer-weapon"></span>
         </div>
     </div>

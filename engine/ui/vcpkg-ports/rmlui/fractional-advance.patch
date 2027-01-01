@@ -1,0 +1,99 @@
+diff --git a/Include/RmlUi/Core/FontGlyph.h b/Include/RmlUi/Core/FontGlyph.h
+index b1dc7d6..8a20872 100644
+--- a/Include/RmlUi/Core/FontGlyph.h
++++ b/Include/RmlUi/Core/FontGlyph.h
+@@ -44,7 +44,7 @@ public:
+ 	/// The distance from the cursor (positioned vertically on the baseline) to the top-left corner of this glyph's bitmap.
+ 	Vector2i bearing;
+ 	/// The glyph's advance; this is how far the cursor will be moved along after rendering this character.
+-	int advance = 0;
++	float advance = 0;
+ 
+ 	/// Bitmap data defining this glyph. The dimensions and format of the data is given below. This will be nullptr if the glyph has no bitmap data.
+ 	const byte* bitmap_data = nullptr;
+diff --git a/Source/Core/FontEngineDefault/FontFaceHandleDefault.cpp b/Source/Core/FontEngineDefault/FontFaceHandleDefault.cpp
+index 4f47463..7792e7f 100644
+--- a/Source/Core/FontEngineDefault/FontFaceHandleDefault.cpp
++++ b/Source/Core/FontEngineDefault/FontFaceHandleDefault.cpp
+@@ -88,7 +88,7 @@ int FontFaceHandleDefault::GetStringWidth(StringView string, float letter_spacin
+ 	RMLUI_ZoneScoped;
+ 
+ 	bool has_set_size = false;
+-	int width = 0;
++	float width = 0;
+ 	for (auto it_string = StringIteratorU8(string); it_string; ++it_string)
+ 	{
+ 		Character character = *it_string;
+@@ -102,12 +102,12 @@ int FontFaceHandleDefault::GetStringWidth(StringView string, float letter_spacin
+ 
+ 		// Adjust the cursor for this character's advance.
+ 		width += glyph->advance;
+-		width += (int)letter_spacing;
++		width += letter_spacing;
+ 
+ 		prior_character = character;
+ 	}
+ 
+-	return Math::Max(width, 0);
++	return Math::Max(Math::RoundUpToInteger(width), 0);
+ }
+ 
+ int FontFaceHandleDefault::GenerateLayerConfiguration(const FontEffectList& font_effects)
+@@ -200,7 +200,7 @@ int FontFaceHandleDefault::GenerateString(RenderManager& render_manager, Texture
+ 	RMLUI_ASSERT(layer_configuration_index < (int)layer_configurations.size());
+ 
+ 	int geometry_index = 0;
+-	int line_width = 0;
++	float line_width = 0;
+ 	bool has_set_size = false;
+ 
+ 	UpdateLayersOnDirty();
+@@ -259,14 +259,14 @@ int FontFaceHandleDefault::GenerateString(RenderManager& render_manager, Texture
+ 			layer->GenerateGeometry(&mesh_list[geometry_index], character, Vector2f(position.x + line_width, position.y), glyph_color);
+ 
+ 			line_width += glyph->advance;
+-			line_width += (int)letter_spacing;
++			line_width += letter_spacing;
+ 			prior_character = character;
+ 		}
+ 
+ 		geometry_index += num_textures;
+ 	}
+ 
+-	return Math::Max(line_width, 0);
++	return Math::Max(Math::RoundUpToInteger(line_width), 0);
+ }
+ 
+ bool FontFaceHandleDefault::UpdateLayersOnDirty()
+diff --git a/Source/Core/FontEngineDefault/FreeTypeInterface.cpp b/Source/Core/FontEngineDefault/FreeTypeInterface.cpp
+index 42ece4d..f4fc9d6 100644
+--- a/Source/Core/FontEngineDefault/FreeTypeInterface.cpp
++++ b/Source/Core/FontEngineDefault/FreeTypeInterface.cpp
+@@ -281,7 +281,7 @@ static void BuildGlyphMap(FT_Face ft_face, int size, FontGlyphMap& glyphs, const
+ 	{
+ 		FontGlyph glyph;
+ 		glyph.bitmap_dimensions = {size / 3, (size * 2) / 3};
+-		glyph.advance = glyph.bitmap_dimensions.x + 2;
++		glyph.advance = float(glyph.bitmap_dimensions.x + 2);
+ 		glyph.bearing = {1, glyph.bitmap_dimensions.y};
+ 
+ 		glyph.bitmap_owned_data.reset(new byte[glyph.bitmap_dimensions.x * glyph.bitmap_dimensions.y]);
+@@ -338,7 +338,8 @@ static bool BuildGlyph(FT_Face ft_face, const Character character, FontGlyphMap&
+ 
+ 	glyph.bearing.x = ft_glyph->bitmap_left;
+ 	glyph.bearing.y = ft_glyph->bitmap_top;
+-	glyph.advance = ft_glyph->metrics.horiAdvance >> 6;
++	// Keep the unhinted fraction, so rounded glyphs do not add up to wide strings.
++	glyph.advance = FT_IS_SCALABLE(ft_face) ? float(ft_glyph->linearHoriAdvance) / 65536.f : float(ft_glyph->metrics.horiAdvance >> 6);
+ 	glyph.bitmap_dimensions.x = ft_glyph->bitmap.width;
+ 	glyph.bitmap_dimensions.y = ft_glyph->bitmap.rows;
+ 
+@@ -347,7 +348,7 @@ static bool BuildGlyph(FT_Face ft_face, const Character character, FontGlyphMap&
+ 	if (scale_bitmap)
+ 	{
+ 		glyph.bearing = Vector2i(Vector2f(glyph.bearing) * bitmap_scaling_factor);
+-		glyph.advance = int(float(glyph.advance) * bitmap_scaling_factor);
++		glyph.advance = glyph.advance * bitmap_scaling_factor;
+ 		glyph.bitmap_dimensions = Vector2i(Vector2f(glyph.bitmap_dimensions) * bitmap_scaling_factor);
+ 	}
+ 

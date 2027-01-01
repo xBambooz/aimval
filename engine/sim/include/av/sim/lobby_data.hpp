@@ -114,7 +114,6 @@ struct RankEligibility {
     bool eligible = false;
     std::string made;
     std::string rank;
-    std::string healFrom;
 };
 
 using EnemyRankMap = std::map<std::string, std::string>;
@@ -152,6 +151,7 @@ struct LobbyDrillEntry {
     std::optional<double> bestTime;
     std::string bestDisplay;
     std::int64_t lastRunId = 0;
+    std::size_t lastRunPosition = 0; // One-based history order, independent of the saved ID.
     int difficultyLevel = 0; // 1 = Easy, 3 = Hard
     std::string difficultyLabel;
 };

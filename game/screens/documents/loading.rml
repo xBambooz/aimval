@@ -5,26 +5,26 @@
     <link type="text/rcss" href="player.rcss"/>
 </head>
 <body class="es-bg es-text es-head">
-    <!-- openVaim app/theme-esports.css:1803-1900 @ f74986c5 -->
     <div class="loading-main">
-        <div class="loading-copy es-loading-bg es-line">
+        <div class="loading-art">
+            <menu-clip id="cover" class="loading-photo" aria-hidden="true"/>
+            <div id="cover-fallback" class="loading-fallback es-muted"></div>
+        </div>
+        <div class="loading-veil"></div>
+        <div class="loading-footer-veil"></div>
+        <div class="loading-copy">
             <div class="loading-top">
-                <h1 id="drill-name"></h1>
+                <div class="loading-brand">AIMVAL <span class="loading-brand-accent">/</span> <span id="loading-mode"></span></div>
+                <div class="loading-accent-rule es-red-bg"></div>
+                <h1 id="loading-map-title"></h1>
+                <div id="drill-name" class="loading-drill-title"></div>
+                <div id="minimap" class="loading-plan" style="display: none;"></div>
                 <div id="error" class="error-banner es-red-2"></div>
-                <img id="minimap" class="loading-plan"/>
             </div>
             <div class="loading-foot">
-                <div id="loading-status" class="loading-status"></div>
-                <div id="loading-track" class="loading-track es-raised-2">
-                    <div id="loading-fill" class="loading-fill es-red-bg"></div>
-                    <div id="loading-sweep" class="loading-sweep es-red-bg"></div>
-                </div>
+                <div class="loading-current"><span id="loading-pulse" class="loading-pulse es-red-bg"></span><span id="loading-status" class="loading-status"></span></div>
                 <div id="loading-steps" class="loading-steps"></div>
             </div>
-        </div>
-        <div class="loading-art es-panel">
-            <img id="cover"/>
-            <div id="cover-fallback" class="loading-fallback es-muted">Arena</div>
         </div>
     </div>
 </body>

@@ -16,8 +16,9 @@ struct LocaleInfo {
     std::string_view html_lang;
 };
 
-inline constexpr std::array<LocaleInfo, 6> supported_locales{{
+inline constexpr std::array<LocaleInfo, 7> supported_locales{{
     {"en", "English", "English", "en"},
+    {"es", "Espa\xc3\xb1ol", "Spanish", "es"},
     {"ko", "\xed\x95\x9c\xea\xb5\xad\xec\x96\xb4", "Korean", "ko"},
     {"ja", "\xe6\x97\xa5\xe6\x9c\xac\xe8\xaa\x9e", "Japanese", "ja"},
     {"zh", "\xe4\xb8\xad\xe6\x96\x87", "Chinese (Simplified)", "zh-CN"},
@@ -39,6 +40,8 @@ public:
     [[nodiscard]] std::size_t entry_count() const noexcept { return exact_.size() + shapes_.size(); }
 
     [[nodiscard]] std::string translate(std::string_view text) const;
+    // Whole strings only, so player names and messages are not rewritten by number or pattern matching.
+    [[nodiscard]] const std::string* exact(std::string_view text) const;
 
 private:
     struct ShapeEntry {

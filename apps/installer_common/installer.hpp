@@ -43,11 +43,20 @@ std::map<std::string, std::string> read_channels(
 
 // Decompresses a zstd frame stream to target and requires exactly expected_size output bytes.
 void unpack_zstd(const std::filesystem::path& packed, const std::filesystem::path& target,
-                 std::uint64_t expected_size);
+                 std::uint64_t expected_size, const std::function<void(std::uint64_t)>& progress = {});
 
 std::string sha256(const std::filesystem::path& path);
 std::string git_blob_sha1(const std::filesystem::path& path);
 void verify_file(const std::filesystem::path& path, const File& file, bool git_blob = false);
+
+struct DownloadVerificationError : std::runtime_error {
+    using std::runtime_error::runtime_error;
+};
+
+// Returns false on a size or digest mismatch. Local verification failures throw.
+bool verify_download(const std::filesystem::path& path, const File& file, bool git_blob = false);
+void promote_download(const std::filesystem::path& staged, const std::filesystem::path& target,
+                      const File& file);
 
 struct HttpAccessDenied : std::runtime_error {
     int status;
@@ -57,6 +66,16 @@ struct HttpAccessDenied : std::runtime_error {
 
 // Reuses one WinHTTP session and per-host connections across sequential requests on a worker.
 using UpdatePause = std::function<bool()>;
+inline constexpr std::wstring_view live_feed_url = L"https://bambooz.dev/aimval/";
+inline constexpr std::wstring_view dev_feed_url = L"https://development.bambooz.dev/aimval/";
+enum class DevAccess { allowed, denied, unavailable };
+constexpr DevAccess dev_access_status(unsigned status) {
+    if (status == 204) return DevAccess::allowed;
+    if (status == 401 || status == 403) return DevAccess::denied;
+    return DevAccess::unavailable;
+}
+inline constexpr auto dev_access_unavailable_message = "HTTP status 503 checking Dev access.";
+std::string verified_dev_session(bool launcher_visibility = false, bool require_available = false);
 
 class DownloadSession {
 public:
@@ -70,11 +89,18 @@ public:
                   const std::filesystem::path& partial,
                   const std::function<void(std::uint64_t, std::uint64_t)>& progress = {},
                   const std::atomic<bool>* cancel = nullptr,
-                  const UpdatePause& pause = {});
+                  const UpdatePause& pause = {}, std::string_view bearer = {});
+
+    // The access request and authenticated downloads use the fixed Dev origin.
+    DevAccess dev_access(std::string_view bearer, bool launcher_visibility);
 
     // Lowers CPU and disk priority. Set only while the player updates with VALORANT running:
     // background I/O priority otherwise starves the writes and stalls the download.
     bool background{};
+    // A short status for the window and request details for the diagnostic log.
+    std::function<void(std::string, std::string)> notice;
+    // Workers downloading from the same rate-limited host share a cooldown.
+    std::atomic<std::uint64_t>* retry_at{};
 
 private:
     struct Impl;

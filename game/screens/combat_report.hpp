@@ -1,5 +1,6 @@
 #pragma once
 
+#include "duel_preview.hpp"
 #include "equipment_icons.hpp"
 
 #include "av/sim/weapons.hpp"
@@ -8,6 +9,7 @@
 #include <array>
 #include <cctype>
 #include <cmath>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -35,6 +37,7 @@ struct CombatParticipantReport {
     std::string weapon_id;
     std::string weapon_name;
     bool is_killer{false};
+    bool eliminated{false};
     double damage_dealt{0};
     double damage_taken{0};
     CombatHitBreakdown hits_dealt;
@@ -65,6 +68,8 @@ struct CombatReport {
     std::string killer_weapon_name;
     int killer_health{0};
     int killer_armor{0};
+    // Duel only: the killer's sight-to-kill time.
+    std::optional<unsigned> killer_reaction_ms;
     std::vector<CombatParticipantReport> opponents;
 
     void set_killer(const CombatParticipantReport& opponent, double health, double armor)
@@ -95,27 +100,11 @@ struct CombatReport {
 
 [[nodiscard]] inline std::string combat_display_name(std::string_view id)
 {
+    if (id == "vulcan") return "Vulcan";
     if (id == "kayo" || id == "grenadier") return "KAY/O";
     std::string name(id);
     if (!name.empty()) name[0] = static_cast<char>(std::toupper(static_cast<unsigned char>(name[0])));
     return name;
-}
-
-[[nodiscard]] inline std::string combat_report_agent_texture(std::string_view agent_id,
-                                                            int agent_color = -1)
-{
-    if (agent_id == "kayo" || agent_id == "grenadier") {
-        if (agent_color >= 0 && agent_color < 8) {
-            return "/ui/kayo_colors/kayo_" + std::to_string(agent_color) + ".png";
-        }
-        return "/ui/hud/combat_report/agent_kayo.png";
-    }
-    constexpr std::array agents{"astra", "bot", "breach", "brimstone", "chamber", "clove",
-        "cypher", "deadlock", "fade", "gekko", "harbor", "iso", "jett", "killjoy", "miks",
-        "neon", "omen", "phoenix", "raze", "reyna", "sage", "skye", "sova", "tejo", "veto",
-        "viper", "vyse", "waylay", "yoru"};
-    if (std::ranges::find(agents, agent_id) == agents.end()) return {};
-    return "/ui/hud/portraits/" + std::string(agent_id) + ".png";
 }
 
 [[nodiscard]] inline std::string combat_report_weapon_texture(std::string_view weapon_id)
@@ -136,18 +125,19 @@ struct CombatReport {
     CombatReport report;
     report.active = true;
     report.killer_player_name = "AcePlayer";
-    report.killer_agent_id = "kayo";
-    report.killer_agent_name = "KAY/O";
+    report.killer_agent_id = "vulcan";
+    report.killer_agent_name = "Vulcan";
     report.killer_agent_color = 0;
     report.killer_weapon_id = "vandal";
     report.killer_weapon_name = "Vandal";
     report.killer_health = 64;
     report.killer_armor = 25;
+    report.killer_reaction_ms = 198;
 
     CombatParticipantReport opponent;
     opponent.player_name = "AcePlayer";
-    opponent.agent_id = "kayo";
-    opponent.agent_name = "KAY/O";
+    opponent.agent_id = "vulcan";
+    opponent.agent_name = "Vulcan";
     opponent.agent_color = 0;
     opponent.weapon_id = "vandal";
     opponent.weapon_name = "Vandal";

@@ -1,3 +1,5 @@
 #pragma once
 
 inline constexpr auto mapDecorCollisionJson = R"AimValJson(@map_decor_collision@)AimValJson";
+inline constexpr auto mapVolumesJson = R"AimValJson(@map_volumes@)AimValJson";
+inline constexpr auto mapWalkJson = R"AimValJson(@map_walk@)AimValJson";

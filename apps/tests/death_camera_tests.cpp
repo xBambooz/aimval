@@ -1,5 +1,7 @@
 #include "../client/death_camera.hpp"
+#include "../client/drill_session.hpp"
 
+#include "av/core/json.hpp"
 #include "av/render/static_map.hpp"
 
 #include <doctest/doctest.h>
@@ -7,6 +9,44 @@
 #include <cmath>
 #include <limits>
 #include <numbers>
+
+TEST_CASE("Death camera skip exposes the result on the lethal tick")
+{
+    using namespace av::sim;
+    const std::filesystem::path root = AV_TEST_SOURCE_ROOT;
+    DrillFile file;
+    file.item.shareCode = "aimval-arena";
+    file.doc = parse_scene_doc(av::read_json(root / "data/drills/arena.json"), "arena.json");
+    file.doc.rules.playerDeath = "endRound";
+    file.doc.spawners = {file.doc.spawners[1]};
+    auto& spawn = file.doc.spawners.front();
+    spawn.position.y = 0;
+    spawn.faceTarget = true;
+    auto& actor = file.doc.actors.front();
+    actor.body.shape = BodyShape::humanoid;
+    actor.body.weapon = "vandal";
+    ShooterBehavior shooter;
+    shooter.difficulty = "hard";
+    shooter.aimErrorDeg = 0;
+    shooter.maxRangeM = 40;
+    actor.behaviors.push_back({BehaviorKind::shooter, shooter});
+
+    aimval::PlayerSettings player{};
+    player.skip_death_cam = true;
+    player.binds = av::read_json(root / "data/input/default-binds.json");
+    aimval::DrillSession session(root, file, 8, CollisionWorld(drill_blocks(file.doc, false)),
+                                 ProjectileWorld{}, ProjectileWorld{}, "jett", "valorant",
+                                 {.own_drill = true});
+    session.apply_input({}, player, {});
+    for (int tick = 0; tick < 10 * tick_rate && !session.result().complete; ++tick)
+        session.advance(tick_seconds, nullptr);
+    REQUIRE(session.result().playerDied);
+    const auto frame = session.presentation();
+    REQUIRE(frame.result);
+    CHECK(frame.result->stats.playerDied);
+    CHECK_FALSE(frame.death_age);
+    CHECK(frame.fade == 0.0);
+}
 
 TEST_CASE("Death camera path starts at the live camera with zero roll")
 {

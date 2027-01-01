@@ -97,6 +97,9 @@ public:
         connection_.reset(WinHttpConnect(session_.get(), host.c_str(), parts.nPort, 0));
         if (!connection_) throw std::runtime_error("Could not connect to the lobby");
         headers_ = L"Content-Type: application/json\r\n";
+#if __has_include("devtools/dev_auth.hpp")
+        headers_ += L"X-AimVal-Channel: dev\r\n";
+#endif
         headers_ += L"X-AimVal-Game-Protocol: ";
         headers_.append(av::net::gameUdpVersion.begin(), av::net::gameUdpVersion.end());
         headers_ += L"\r\n";
@@ -118,6 +121,11 @@ public:
         return exchange(route, &payload);
     }
 
+    nlohmann::json online_count()
+    {
+        return exchange(L"/online", nullptr);
+    }
+
     void check_protocols()
     {
         av::net::require_lobby_protocols(exchange(L"/health", nullptr));
@@ -133,21 +141,33 @@ private:
             secure_ ? WINHTTP_FLAG_SECURE : 0));
         DWORD disable = WINHTTP_DISABLE_REDIRECTS | WINHTTP_DISABLE_COOKIES;
         auto headers = headers_;
-        const auto token = (route == L"/join" || route == L"/quick") ? lobby_identity.get(endpoint_) : account_token;
+        if (route == L"/join") headers += L"X-AimVal-Server-Modes: 1\r\n";
+        const auto operation = payload ? payload->value("op", std::string{}) : std::string{};
+        const bool live_chat = (route == L"/party" || route == L"/quick") &&
+            (operation == "globalChat" || operation == "globalPoll" ||
+             operation == "matchChat" || operation == "matchPoll" || operation == "privateChat" ||
+             operation == "reportChat" || operation == "duelPost" ||
+             (route == L"/party" && (operation == "chat" || operation == "poll")));
+        const bool quick_account = route == L"/quick" &&
+            (operation == "ice" || operation == "host" || operation == "join" || payload->contains("ticket")) &&
+            !payload->contains("guestToken");
+        const bool use_identity = route == L"/join" || route == L"/party" || route == L"/moderation" || quick_account;
+        const auto token = use_identity ? lobby_identity.get(endpoint_) : account_token;
         if (!token.empty()) headers += L"Authorization: Bearer " +
             std::wstring(token.begin(), token.end()) + L"\r\n";
         auto body = payload ? payload->dump() : std::string{};
         const auto size = static_cast<DWORD>(body.size());
         // A cold local Debug server can take longer than 30 seconds to load collision.
         // The lobby waits up to 240 seconds for room creation, including the map load.
-        const auto operation = payload ? payload->value("op", std::string{}) : std::string{};
         const bool local_create = !secure_ && (route == L"/rooms" || operation == "update");
         const bool session_action = operation == "reconnect" || operation == "finish" ||
                                     operation == "results";
         if (!request || !WinHttpSetOption(request.get(), WINHTTP_OPTION_DISABLE_FEATURE,
                                           &disable, sizeof(disable)) ||
             (local_create && !WinHttpSetTimeouts(request.get(), 5000, 5000, 5000, 245000)) ||
-            ((session_action || route == L"/account" || operation == "list") && !WinHttpSetTimeouts(request.get(), 2000, 2000, 2000, 5000)) ||
+            ((session_action || live_chat || route == L"/moderation" || route == L"/account" ||
+              route == L"/online" || operation == "list") &&
+             !WinHttpSetTimeouts(request.get(), 2000, 2000, 2000, 5000)) ||
             !WinHttpSendRequest(request.get(), headers.c_str(), DWORD(-1),
                                 payload ? body.data() : nullptr, size, size, 0)
             || !WinHttpReceiveResponse(request.get(), nullptr)) {
@@ -159,7 +179,8 @@ private:
                                  WINHTTP_NO_HEADER_INDEX)) {
             throw std::runtime_error("Invalid lobby response");
         }
-        std::vector<char> response(route == L"/account" || operation == "list" ? 512 * 1024 + 1 : 16385);
+        std::vector<char> response(route == L"/account" || operation == "list" ? 512 * 1024 + 1 :
+                                  live_chat ? 128 * 1024 + 1 : 16385);
         DWORD used = 0;
         while (used < response.size()) {
             DWORD count = 0;
@@ -173,12 +194,14 @@ private:
         if (used == response.size()) throw std::runtime_error("Lobby response is too large");
         auto json = nlohmann::json::parse(response.data(), response.data() + used, nullptr, false);
         if (status >= 300) {
-            if (status == 401 && !token.empty()) {
+            if (status == 401 && !token.empty() && (route != L"/quick" ||
+                (json.contains("error") && json["error"] == "Sign in again"))) {
                 lobby_identity.expire(endpoint_, token);
                 throw AccountExpired{};
             }
             if (route == L"/account") throw std::runtime_error("Account request failed");
-            if (status == 401 || status == 403) throw std::runtime_error("Lobby access denied");
+            if (route != L"/quick" && !live_chat && (status == 401 || status == 403))
+                throw std::runtime_error("Lobby access denied");
             if (!payload && status == 404) return nullptr;
             if (json.is_object() && json.contains("error") && json["error"].is_string()) {
                 if (status == 404 && route == L"/party" && payload && payload->at("op") == "join" &&
@@ -186,6 +209,9 @@ private:
                     return {{"legacy", true}, {"code", payload->at("code")}};
                 }
                 throw std::runtime_error(json["error"].get<std::string>());
+            }
+            if (route == L"/quick" && (status == 401 || status == 403)) {
+                throw std::runtime_error(std::format("Quick Host access denied ({}, HTTP {})", operation, status));
             }
             throw std::runtime_error(std::format("Lobby request failed ({})", status));
         }

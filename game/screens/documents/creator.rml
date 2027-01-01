@@ -6,7 +6,7 @@
     <link type="text/rcss" href="creator.rcss"/>
 </head>
 <body class="creator-screen es-bg es-text es-head">
-    <div class="bar es-chrome es-red-bottom">
+    <div id="creator-bar" class="bar es-chrome es-red-bottom">
         <div class="brand">
             <h1 id="creator-title">Creator</h1>
         </div>
@@ -18,14 +18,16 @@
             <button action="creator-export" class="es-control">Export</button>
             <button action="creator-detailed" class="es-control">Detailed</button>
             <button action="creator-play" class="es-primary">3D preview</button>
-            <button action="duel-setups" class="es-control">Duel setups</button>
             <button action="creator-back" class="es-control">Drills</button>
         </div>
     </div>
     <div id="creator-shell" class="creator-shell">
         <div class="creator-left es-panel">
             <h2 class="creator-heading">Place</h2>
-            <div id="creator-maps" class="creator-maps"></div>
+            <div id="creator-maps" class="creator-maps">
+                <button id="creator-place-choice" action="creator-place-toggle" class="es-control creator-place-choice" aria-expanded="false"></button>
+                <div id="creator-place-options" class="creator-place-options es-panel is-hidden"></div>
+            </div>
             <h2 class="creator-heading">Add</h2>
             <div id="creator-adds" class="creator-adds"></div>
             <h2 class="creator-heading">Bots and objects</h2>
@@ -53,13 +55,13 @@
     <div id="workshop-panel" class="workshop-panel es-panel is-hidden">
         <div class="workshop-row">
             <h2 id="workshop-title">Workshop</h2>
-            <button id="workshop-sign-in" action="workshop-sign-in" class="es-control">Sign in with Discord</button>
+            <button id="workshop-scores-back" action="workshop-scores-back" class="es-control is-hidden">Back</button>
             <span id="workshop-account-status" class="es-muted"></span>
             <button id="workshop-close" action="workshop-close" class="es-control">Close</button>
         </div>
         <div id="workshop-catalog-controls" class="workshop-row">
-            <div class="creator-field"><label id="workshop-search-label">Search</label><input id="workshop-query" class="text" type="text"/></div>
-            <div class="creator-field"><label id="workshop-map-label">Map</label><input id="workshop-map" class="text" type="text"/></div>
+            <div class="creator-field"><label id="workshop-search-label">Search</label><input id="workshop-query" class="es-input" type="text"/></div>
+            <div class="creator-field"><label id="workshop-map-label">Map</label><input id="workshop-map" class="es-input" type="text"/></div>
             <button id="workshop-search" action="workshop-search" class="es-control">Search</button>
             <button id="workshop-sort" action="workshop-sort" class="es-control">Sort</button>
             <button id="workshop-ranked" action="workshop-ranked" class="es-control">All</button>
@@ -71,9 +73,8 @@
             <span id="workshop-page"></span>
             <button id="workshop-next" action="workshop-next" class="es-control">Next</button>
         </div>
-        <button id="workshop-scores-back" action="workshop-scores-back" class="es-control is-hidden">Back</button>
         <span id="workshop-status" class="es-muted"></span>
-        <div class="workshop-row">
+        <div id="workshop-publish-row" class="workshop-row">
             <button id="workshop-publish" action="workshop-publish" class="es-control">Publish draft</button>
             <span id="workshop-publish-confirmation"></span>
             <span id="workshop-publish-status" class="es-muted"></span>

@@ -53,6 +53,11 @@ struct VisibilityInput {
     // tiny_state[i], so disjoint ranges stay race free. Empty span disables it.
     std::span<std::uint8_t> tiny_state;
     float tiny_scale{};
+    // Optional untransformed batch visibility for this mask, including the out-of-range fallback.
+    std::span<const std::uint8_t> pvs_visible_batches;
+    // Live camera submission consumes only opaque/transparent, not the unused
+    // depth/shadow duplicate lists. Existing full workspace clients are unchanged.
+    bool camera_lists_only{};
 };
 
 struct VisibilityCounts {
@@ -97,8 +102,10 @@ Candidate classify(const VisibilityInput<Key, Box, Camera>& in, unsigned i, cons
     // Shadow selection is independent of camera PVS and frustum.
     c.shadow = in.shadow_requested && material.cast_shadow &&
         (!in.caster_box || ops.caster_intersects(*in.caster_box, in.light_bounds[i]));
-    const bool visible = pvs_visible(in.mask, b.pvs_bits) ||
-        static_cast<int>(i) == in.extra_batch;
+    const bool visible = static_cast<int>(i) == in.extra_batch ||
+        (i < in.pvs_visible_batches.size()
+            ? b.pvs_bits.empty() || in.pvs_visible_batches[i] != 0
+            : pvs_visible(in.mask, b.pvs_bits));
     if (!visible && !ops.near_eye(b.box, in.camera, in.near_radius)) return c;
     if (!ops.frustum_intersects(b.box, in.camera)) {
         c.color = Color::frustum_hidden;
@@ -129,15 +136,32 @@ class VisibilityWorkspace {
     using Clock = std::chrono::steady_clock;
 public:
     // Reserve during map generation publication, not in the hot path.
-    void reserve(std::size_t n) {
+    void reserve(std::size_t n, bool camera_lists_only = false) {
         slots_.reserve(n);
         result_.opaque.reserve(n);
-        result_.solid_depth.reserve(n);
-        result_.cutout_depth.reserve(n);
         result_.transparent.reserve(n);
-        result_.shadow_all.reserve(n);
-        result_.shadow_solid.reserve(n);
-        result_.shadow_cutout.reserve(n);
+        if (!camera_lists_only) {
+            result_.solid_depth.reserve(n);
+            result_.cutout_depth.reserve(n);
+            result_.shadow_all.reserve(n);
+            result_.shadow_solid.reserve(n);
+            result_.shadow_cutout.reserve(n);
+        }
+    }
+
+    // Owner consumes exactly one completed camera-only result. Swap the
+    // reused vectors instead of copying every visible batch after compaction;
+    // workspace receives the caller's old capacity for the next invocation.
+    // Counts and timings remain readable; complete becomes false after take.
+    bool take_camera(Key key, std::vector<unsigned>& opaque,
+                     std::vector<std::pair<float, unsigned>>& transparent) {
+        if (!camera_lists_only_ || !result_.complete || result_.key != key) return false;
+        opaque.swap(result_.opaque);
+        transparent.swap(result_.transparent);
+        result_.opaque.clear();
+        result_.transparent.clear();
+        result_.complete = false;
+        return true;
     }
 
     template<class Box, class Camera, class Ops>
@@ -185,7 +209,8 @@ private:
         const Ops& ops, std::stop_token stop, Dispatch&& dispatch) {
         const auto start = Clock::now();
         clear(in.key);
-        if (stop.stop_requested() ||
+        camera_lists_only_ = in.camera_lists_only;
+        if (stop.stop_requested() || (camera_lists_only_ && in.shadow_requested) ||
             (in.shadow_requested && in.caster_box && in.light_bounds.size() != in.batches.size()))
             return result_;
         slots_.resize(in.batches.size());
@@ -210,7 +235,8 @@ private:
             case Color::tiny_hidden: ++result_.counts.tiny_hidden; break;
             case Color::opaque:
                 result_.opaque.push_back(id);
-                (c.cutout ? result_.cutout_depth : result_.solid_depth).push_back(id);
+                if (!camera_lists_only_)
+                    (c.cutout ? result_.cutout_depth : result_.solid_depth).push_back(id);
                 ++result_.counts.color_candidates;
                 break;
             case Color::transparent:
@@ -230,6 +256,7 @@ private:
         return result_;
     }
 
+    bool camera_lists_only_{};
     std::vector<Candidate> slots_;
     VisibilityResult<Key> result_;
 };

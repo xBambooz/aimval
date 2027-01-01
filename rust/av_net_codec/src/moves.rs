@@ -41,8 +41,18 @@ pub struct MoveBatch {
     pub weapon: Vec<u8>,
 }
 
+fn valid_header(control: u8, count: u8, newest: Tick) -> bool {
+    control <= MAX_DUEL_CONTROL
+        && (1..=MOVE_REDUNDANCY).contains(&(count as usize))
+        && newest >= u64::from(count - 1)
+}
+
+fn valid_move(m: &PlayerInput) -> bool {
+    !m.move_axes.contains(&i8::MIN) && m.shot_count as usize <= MAX_SHOTS_PER_MOVE
+}
+
 pub fn encode_moves(batch: &MoveBatch) -> Option<Vec<u8>> {
-    if batch.count == 0 || (batch.count as usize) > MOVE_REDUNDANCY {
+    if !valid_header(batch.control, batch.count, batch.moves[0].tick) {
         return None;
     }
     let mut buf = BytesMut::with_capacity(256);
@@ -57,7 +67,7 @@ pub fn encode_moves(batch: &MoveBatch) -> Option<Vec<u8>> {
     }
     for i in 0..(batch.count as usize) {
         let m = &batch.moves[i];
-        if (m.shot_count as usize) > MAX_SHOTS_PER_MOVE {
+        if !valid_move(m) {
             return None;
         }
         buf.put_u32_le(m.buttons);
@@ -69,6 +79,7 @@ pub fn encode_moves(batch: &MoveBatch) -> Option<Vec<u8>> {
         for shot in 0..(m.shot_count as usize) {
             buf.put_u16_le(m.shot_fractions[shot]);
             match batch.views[i][shot] {
+                Some(v) if v.tick == NO_VIEW => return None,
                 Some(v) => {
                     buf.put_u64_le(v.tick);
                     buf.put_u16_le(v.fraction);
@@ -108,11 +119,7 @@ pub fn decode_moves(mut rest: &[u8]) -> Option<MoveBatch> {
     let control = rest.get_u8();
     let count = rest.get_u8();
     let newest = rest.get_u64_le();
-    if control > MAX_DUEL_CONTROL
-        || count == 0
-        || (count as usize) > MOVE_REDUNDANCY
-        || newest < (count as u64) - 1
-    {
+    if !valid_header(control, count, newest) {
         return None;
     }
     let has_skins = rest.get_u8();
@@ -146,10 +153,7 @@ pub fn decode_moves(mut rest: &[u8]) -> Option<MoveBatch> {
             shot_count: rest.get_u8(),
             shot_fractions: [0; MAX_SHOTS_PER_MOVE],
         };
-        if m.move_axes[0] < -127
-            || m.move_axes[1] < -127
-            || (m.shot_count as usize) > MAX_SHOTS_PER_MOVE
-        {
+        if !valid_move(&m) {
             return None;
         }
         for shot in 0..(m.shot_count as usize) {

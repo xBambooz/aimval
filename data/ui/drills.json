@@ -1664,5 +1664,19 @@
     "buyMenu": true,
     "duration": 60,
     "trackNoFire": true
+  },
+  {
+    "id": "b07c4a1e8d2f0615",
+    "file": "surge-tracking.json",
+    "name": "Surge tracking",
+    "map": "",
+    "type": "basic",
+    "weapon": "vandal",
+    "playCount": 0,
+    "sort": 100,
+    "description": "Track an airborne bot that pauses for 0.7 s, bursts at 22.5 m/s, and glides until landing. Hold left mouse on the target for 60 s. Score is the round percentage on target with head time doubled, max 100.",
+    "buyMenu": true,
+    "duration": 60,
+    "trackNoFire": true
   }
 ]

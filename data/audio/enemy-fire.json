@@ -1,0 +1,3515 @@
+{
+  "about": "Shots other players fire, as VALORANT layers them for the ThirdPersonEnemy listener. Every weapon skin uses its stock gun here. One random clip of each audible layer plays per shot. This file is written by tools/audio/enemy-fire-manifest.mjs and the clips are staged by tools/audio/enemy-fire.mjs.",
+  "source": "Stock fire events in SB_Weapons and the Chamber and Jett ability banks, game 13.09. source is the Wwise container or attenuation id.",
+  "units": "facing is [degrees between the barrel and the listener, gain], reach is [meters, gain], attenuation points use the spatial-reference.json format, delay is seconds, pitch_cents is a random range to both sides, eq is a peak filter already in the clips, makeup_db_per_m is added over distance, cone is degrees from the barrel to the listener where the drop starts and ends, with its volume in dB and its low pass in percent.",
+  "gain": "Front layers sit on a -3 dB bus and side and rear layers on -5 dB, plus each event's own level. One factor puts a front Vandal shot at 1 m 6.7 dB over the stock first person shot, the difference between the two source mixes, and every gun shares it.",
+  "modes": "A name after the dot is a fire mode. The client reads the mode from the replicated weapon state and falls back to the name before the dot. bucky.burst plays where an alternate shot bursts.",
+  "not_included": "The value of 9 or more occluders that mutes the mechanical layer, which walls cannot reach.",
+  "voices_per_layer": 5,
+  "attenuation": {
+    "close": {
+      "source": 603975304,
+      "range_m": 85,
+      "points": [[0, 1, 9], [1, 1, 0], [85, 0]]
+    },
+    "far": {
+      "source": 446094377,
+      "range_m": 220,
+      "points": [[0, 0.12448984], [40, 0.1258925], [220, 0]],
+      "low_pass": [[0, 0, 9], [73.333335, 0], [120.98413, 33, 9], [220, 33]]
+    },
+    "a264313533": {
+      "source": 264313533,
+      "range_m": 32,
+      "points": [[0, 1, 9], [1, 1, 0], [32, 0]],
+      "cone": {
+        "inner": 45,
+        "outer": 122.5,
+        "db": -4,
+        "low_pass": 25
+      }
+    },
+    "suppressed": {
+      "source": 936900775,
+      "range_m": 45,
+      "points": [[0, 1, 9], [1, 1, 2], [19.981132, 0.29287714, 2], [45, 0]]
+    },
+    "suppressed_front": {
+      "source": 16532654,
+      "range_m": 45,
+      "points": [[0, 1, 9], [1, 1, 2], [30.041724, 0.2818383], [40, 0.15848935, 2], [45, 0]]
+    },
+    "a785405027": {
+      "source": 785405027,
+      "range_m": 45,
+      "points": [[0, 1, 9], [1, 1, 2], [19.981132, 0.29287714, 2], [45, 0]],
+      "cone": {
+        "inner": 45,
+        "outer": 122.5,
+        "db": -4,
+        "low_pass": 22
+      }
+    },
+    "a179720150": {
+      "source": 179720150,
+      "range_m": 55,
+      "points": [[0, 1, 9], [0.64705879, 1, 0], [55, 0]],
+      "cone": {
+        "inner": 45,
+        "outer": 122.5,
+        "db": -4,
+        "low_pass": 20
+      }
+    },
+    "a142922296": {
+      "source": 142922296,
+      "range_m": 32,
+      "points": [[0, 1, 9], [1, 1, 0], [32, 0]],
+      "cone": {
+        "inner": 45,
+        "outer": 122.5,
+        "db": -6,
+        "low_pass": 40
+      }
+    },
+    "a53195895": {
+      "source": 53195895,
+      "range_m": 32,
+      "points": [[0, 1, 9], [1, 1, 0], [32, 0]]
+    },
+    "sniper": {
+      "source": 896149122,
+      "range_m": 180,
+      "points": [[0, 1], [15, 0.99795969, 0], [180, 0]]
+    },
+    "a2557468": {
+      "source": 2557468,
+      "range_m": 50,
+      "points": [[0, 1, 9], [0.0000125, 1, 9], [0.000024999999, 1, 0], [49.999976, 0, 9], [49.999985, 0, 9], [50, 0]]
+    }
+  },
+  "guns": {
+    "vandal": {
+      "event": "Play_Wp_Gun_AK47_Fire",
+      "layers": [
+        {
+          "name": "close_front",
+          "source": 791100215,
+          "attenuation": "close",
+          "gain": 0.272,
+          "facing": [[0, 1], [15, 1], [40, 0]],
+          "reach": [[45, 1], [55, 0]],
+          "clips": [
+            "media/enemy-fire/vandal/1067141511.ogg",
+            "media/enemy-fire/vandal/968970412.ogg",
+            "media/enemy-fire/vandal/584020184.ogg",
+            "media/enemy-fire/vandal/1031155163.ogg"
+          ]
+        },
+        {
+          "name": "close_side",
+          "source": 245452407,
+          "attenuation": "close",
+          "gain": 0.216,
+          "facing": [[15, 0], [40, 1], [120, 1], [150, 0]],
+          "reach": [[45, 1], [55, 0]],
+          "clips": [
+            "media/enemy-fire/vandal/598810260.ogg",
+            "media/enemy-fire/vandal/355106021.ogg",
+            "media/enemy-fire/vandal/632916505.ogg",
+            "media/enemy-fire/vandal/739633805.ogg"
+          ]
+        },
+        {
+          "name": "close_rear",
+          "source": 494817171,
+          "attenuation": "close",
+          "gain": 0.216,
+          "facing": [[120, 0], [150, 1], [180, 1]],
+          "reach": [[45, 1], [55, 0]],
+          "clips": [
+            "media/enemy-fire/vandal/396251375.ogg",
+            "media/enemy-fire/vandal/939165295.ogg",
+            "media/enemy-fire/vandal/562884538.ogg",
+            "media/enemy-fire/vandal/884887133.ogg"
+          ]
+        },
+        {
+          "name": "far_front",
+          "source": 894819329,
+          "attenuation": "far",
+          "gain": 0.272,
+          "facing": [[0, 1], [15, 1], [40, 0]],
+          "reach": [[40, 0], [50, 1]],
+          "clips": [
+            "media/enemy-fire/vandal/101145424.ogg",
+            "media/enemy-fire/vandal/345148982.ogg",
+            "media/enemy-fire/vandal/664650975.ogg",
+            "media/enemy-fire/vandal/611288526.ogg"
+          ]
+        },
+        {
+          "name": "far_side",
+          "source": 394804291,
+          "attenuation": "far",
+          "gain": 0.216,
+          "facing": [[10, 0], [25, 1], [120, 1], [150, 0]],
+          "reach": [[40, 0], [50, 1]],
+          "clips": [
+            "media/enemy-fire/vandal/953397436.ogg",
+            "media/enemy-fire/vandal/839057616.ogg",
+            "media/enemy-fire/vandal/436971189.ogg",
+            "media/enemy-fire/vandal/1020579393.ogg"
+          ]
+        },
+        {
+          "name": "far_rear",
+          "source": 701454084,
+          "attenuation": "far",
+          "gain": 0.216,
+          "facing": [[120, 0], [150, 1], [180, 1]],
+          "reach": [[40, 0], [50, 1]],
+          "clips": [
+            "media/enemy-fire/vandal/904872551.ogg",
+            "media/enemy-fire/vandal/620138329.ogg",
+            "media/enemy-fire/vandal/1020396756.ogg",
+            "media/enemy-fire/vandal/47266145.ogg"
+          ]
+        },
+        {
+          "name": "crack",
+          "source": 637633835,
+          "attenuation": "a264313533",
+          "gain": 0.034,
+          "facing": [[0, 1]],
+          "reach": [[0, 1]],
+          "delay": 0.02,
+          "clips": [
+            "media/enemy-fire/vandal/1040461877.ogg",
+            "media/enemy-fire/vandal/115668874.ogg",
+            "media/enemy-fire/vandal/727196755.ogg",
+            "media/enemy-fire/vandal/736949655.ogg",
+            "media/enemy-fire/vandal/620013597.ogg"
+          ]
+        },
+        {
+          "name": "mechanical",
+          "source": 91669030,
+          "attenuation": "suppressed",
+          "gain": 0.086,
+          "facing": [[0, 1]],
+          "reach": [[0, 1]],
+          "pitch_cents": 10,
+          "clips": [
+            "media/enemy-fire/vandal/160593138.ogg"
+          ]
+        }
+      ]
+    },
+    "phantom": {
+      "event": "Play_WP_Carbine_Sil_Fire",
+      "layers": [
+        {
+          "name": "close_front",
+          "source": 173291574,
+          "attenuation": "suppressed_front",
+          "gain": 0.342,
+          "facing": [[0, 1], [15, 1], [40, 0]],
+          "reach": [[30, 1, 8], [40, 0]],
+          "makeup_db_per_m": 0.00114524,
+          "clips": [
+            "media/enemy-fire/phantom/4257123.ogg",
+            "media/enemy-fire/phantom/288919808.ogg",
+            "media/enemy-fire/phantom/373034337.ogg",
+            "media/enemy-fire/phantom/253231749.ogg",
+            "media/enemy-fire/phantom/370105150.ogg"
+          ]
+        },
+        {
+          "name": "close_side",
+          "source": 99976800,
+          "attenuation": "suppressed",
+          "gain": 0.272,
+          "facing": [[15, 0], [40, 1], [120, 1], [150, 0]],
+          "reach": [[45, 1], [55, 0]],
+          "makeup_db_per_m": 0.00114524,
+          "clips": [
+            "media/enemy-fire/phantom/483662764.ogg",
+            "media/enemy-fire/phantom/1000257217.ogg",
+            "media/enemy-fire/phantom/132840485.ogg",
+            "media/enemy-fire/phantom/629270200.ogg",
+            "media/enemy-fire/phantom/19817588.ogg"
+          ]
+        },
+        {
+          "name": "close_rear",
+          "source": 162979024,
+          "attenuation": "suppressed",
+          "gain": 0.272,
+          "facing": [[120, 0], [150, 1], [180, 1]],
+          "reach": [[45, 1], [55, 0]],
+          "makeup_db_per_m": 0.00114524,
+          "clips": [
+            "media/enemy-fire/phantom/574908951.ogg",
+            "media/enemy-fire/phantom/556087702.ogg",
+            "media/enemy-fire/phantom/453867813.ogg",
+            "media/enemy-fire/phantom/15608121.ogg",
+            "media/enemy-fire/phantom/651938489.ogg"
+          ]
+        },
+        {
+          "name": "far_front",
+          "source": 704821805,
+          "attenuation": "far",
+          "gain": 0.342,
+          "facing": [[0, 1], [15, 1], [40, 0]],
+          "reach": [[30, 0, 1], [40, 1]],
+          "makeup_db_per_m": 0.00114524,
+          "clips": [
+            "media/enemy-fire/phantom/247440487.ogg",
+            "media/enemy-fire/phantom/287420995.ogg",
+            "media/enemy-fire/phantom/740800366.ogg",
+            "media/enemy-fire/phantom/896551422.ogg",
+            "media/enemy-fire/phantom/1064609377.ogg"
+          ]
+        },
+        {
+          "name": "far_side",
+          "source": 514194991,
+          "attenuation": "suppressed",
+          "gain": 0.272,
+          "facing": [[10, 0], [25, 1], [120, 1], [150, 0]],
+          "reach": [[40, 0], [50, 1]],
+          "clips": [
+            "media/enemy-fire/phantom/528034839.ogg",
+            "media/enemy-fire/phantom/691841598.ogg",
+            "media/enemy-fire/phantom/734233817.ogg",
+            "media/enemy-fire/phantom/822917242.ogg",
+            "media/enemy-fire/phantom/978954600.ogg"
+          ]
+        },
+        {
+          "name": "far_rear",
+          "source": 187475479,
+          "attenuation": "suppressed",
+          "gain": 0.272,
+          "facing": [[120, 0], [150, 1], [180, 1]],
+          "reach": [[40, 0], [50, 1]],
+          "clips": [
+            "media/enemy-fire/phantom/846885941.ogg",
+            "media/enemy-fire/phantom/262873812.ogg",
+            "media/enemy-fire/phantom/182641585.ogg",
+            "media/enemy-fire/phantom/522650639.ogg",
+            "media/enemy-fire/phantom/202989742.ogg"
+          ]
+        },
+        {
+          "name": "crack",
+          "source": 1029439949,
+          "attenuation": "a785405027",
+          "gain": 0.086,
+          "facing": [[0, 1]],
+          "reach": [[0, 1]],
+          "makeup_db_per_m": 0.00114524,
+          "clips": [
+            "media/enemy-fire/phantom/557940199.ogg",
+            "media/enemy-fire/phantom/91828322.ogg",
+            "media/enemy-fire/phantom/1030957653.ogg",
+            "media/enemy-fire/phantom/1013606431.ogg",
+            "media/enemy-fire/phantom/912923756.ogg"
+          ]
+        },
+        {
+          "name": "mechanical",
+          "source": 642438832,
+          "attenuation": "suppressed",
+          "gain": 0.027,
+          "facing": [[0, 1]],
+          "reach": [[0, 1]],
+          "pitch_cents": 10,
+          "clips": [
+            "media/enemy-fire/phantom/660233424.ogg"
+          ]
+        }
+      ]
+    },
+    "bulldog": {
+      "event": "Play_Wp_BurstRifle_Fire_Auto",
+      "layers": [
+        {
+          "name": "close_front",
+          "source": 687758668,
+          "attenuation": "close",
+          "gain": 0.342,
+          "facing": [[0, 1], [15, 1], [40, 0]],
+          "reach": [[45, 1], [55, 0]],
+          "clips": [
+            "media/enemy-fire/bulldog/556639448.ogg",
+            "media/enemy-fire/bulldog/505991933.ogg",
+            "media/enemy-fire/bulldog/757041313.ogg",
+            "media/enemy-fire/bulldog/386638469.ogg",
+            "media/enemy-fire/bulldog/896399197.ogg"
+          ]
+        },
+        {
+          "name": "close_side",
+          "source": 121827816,
+          "attenuation": "close",
+          "gain": 0.272,
+          "facing": [[15, 0], [40, 1], [120, 1], [150, 0]],
+          "reach": [[45, 1], [55, 0]],
+          "clips": [
+            "media/enemy-fire/bulldog/265592065.ogg",
+            "media/enemy-fire/bulldog/698025053.ogg",
+            "media/enemy-fire/bulldog/1020165591.ogg",
+            "media/enemy-fire/bulldog/60701949.ogg",
+            "media/enemy-fire/bulldog/721103611.ogg"
+          ]
+        },
+        {
+          "name": "close_rear",
+          "source": 10379960,
+          "attenuation": "close",
+          "gain": 0.342,
+          "facing": [[120, 0], [150, 1], [180, 1]],
+          "reach": [[45, 1], [55, 0]],
+          "clips": [
+            "media/enemy-fire/bulldog/734429782.ogg",
+            "media/enemy-fire/bulldog/492171538.ogg",
+            "media/enemy-fire/bulldog/211916246.ogg",
+            "media/enemy-fire/bulldog/61758392.ogg",
+            "media/enemy-fire/bulldog/750986363.ogg"
+          ]
+        },
+        {
+          "name": "far_front",
+          "source": 765466199,
+          "attenuation": "far",
+          "gain": 0.342,
+          "facing": [[0, 1], [15, 1], [40, 0]],
+          "reach": [[40, 0], [50, 1]],
+          "clips": [
+            "media/enemy-fire/bulldog/328862350.ogg",
+            "media/enemy-fire/bulldog/197284008.ogg",
+            "media/enemy-fire/bulldog/388135705.ogg",
+            "media/enemy-fire/bulldog/666885361.ogg",
+            "media/enemy-fire/bulldog/857644647.ogg"
+          ]
+        },
+        {
+          "name": "far_side",
+          "source": 161647906,
+          "attenuation": "far",
+          "gain": 0.272,
+          "facing": [[10, 0], [25, 1], [120, 1], [150, 0]],
+          "reach": [[40, 0], [50, 1]],
+          "clips": [
+            "media/enemy-fire/bulldog/620745450.ogg",
+            "media/enemy-fire/bulldog/914813819.ogg",
+            "media/enemy-fire/bulldog/885237723.ogg",
+            "media/enemy-fire/bulldog/305862716.ogg",
+            "media/enemy-fire/bulldog/755120699.ogg"
+          ]
+        },
+        {
+          "name": "far_rear",
+          "source": 861234404,
+          "attenuation": "far",
+          "gain": 0.272,
+          "facing": [[120, 0], [150, 1], [180, 1]],
+          "reach": [[40, 0], [50, 1]],
+          "clips": [
+            "media/enemy-fire/bulldog/462973942.ogg",
+            "media/enemy-fire/bulldog/474223775.ogg",
+            "media/enemy-fire/bulldog/147009198.ogg",
+            "media/enemy-fire/bulldog/961360069.ogg",
+            "media/enemy-fire/bulldog/840884566.ogg"
+          ]
+        },
+        {
+          "name": "crack",
+          "source": 475430548,
+          "attenuation": "a264313533",
+          "gain": 0.097,
+          "facing": [[0, 1]],
+          "reach": [[0, 1]],
+          "delay": 0.03,
+          "clips": [
+            "media/enemy-fire/bulldog/887403777.ogg",
+            "media/enemy-fire/bulldog/751570537.ogg",
+            "media/enemy-fire/bulldog/470629775.ogg",
+            "media/enemy-fire/bulldog/823719400.ogg"
+          ]
+        },
+        {
+          "name": "mechanical",
+          "source": 108419020,
+          "attenuation": "suppressed",
+          "gain": 0.097,
+          "facing": [[0, 1]],
+          "reach": [[0, 1]],
+          "pitch_cents": 10,
+          "clips": [
+            "media/enemy-fire/bulldog/22486892.ogg"
+          ]
+        }
+      ]
+    },
+    "guardian": {
+      "event": "Play_Wp_DMR_Fire",
+      "layers": [
+        {
+          "name": "close_front",
+          "source": 486522067,
+          "attenuation": "close",
+          "gain": 0.342,
+          "facing": [[0, 1], [15, 1], [40, 0]],
+          "reach": [[45, 1], [55, 0]],
+          "clips": [
+            "media/enemy-fire/guardian/332242291.ogg",
+            "media/enemy-fire/guardian/587850814.ogg",
+            "media/enemy-fire/guardian/223152301.ogg",
+            "media/enemy-fire/guardian/807185656.ogg",
+            "media/enemy-fire/guardian/928698702.ogg"
+          ]
+        },
+        {
+          "name": "close_side",
+          "source": 5316308,
+          "attenuation": "close",
+          "gain": 0.272,
+          "facing": [[15, 0], [40, 1], [120, 1], [150, 0]],
+          "reach": [[45, 1], [55, 0]],
+          "clips": [
+            "media/enemy-fire/guardian/307023862.ogg",
+            "media/enemy-fire/guardian/601815855.ogg",
+            "media/enemy-fire/guardian/274891843.ogg",
+            "media/enemy-fire/guardian/749495281.ogg",
+            "media/enemy-fire/guardian/237199485.ogg"
+          ]
+        },
+        {
+          "name": "close_rear",
+          "source": 462742324,
+          "attenuation": "close",
+          "gain": 0.272,
+          "facing": [[120, 0], [150, 1], [180, 1]],
+          "reach": [[45, 1], [55, 0]],
+          "clips": [
+            "media/enemy-fire/guardian/946641479.ogg",
+            "media/enemy-fire/guardian/928719747.ogg",
+            "media/enemy-fire/guardian/790855229.ogg",
+            "media/enemy-fire/guardian/663800505.ogg",
+            "media/enemy-fire/guardian/499864640.ogg"
+          ]
+        },
+        {
+          "name": "far_front",
+          "source": 715024596,
+          "attenuation": "far",
+          "gain": 0.342,
+          "facing": [[0, 1], [15, 1], [40, 0]],
+          "reach": [[40, 0], [50, 1]],
+          "clips": [
+            "media/enemy-fire/guardian/286379668.ogg",
+            "media/enemy-fire/guardian/133650714.ogg",
+            "media/enemy-fire/guardian/233527462.ogg",
+            "media/enemy-fire/guardian/432524020.ogg",
+            "media/enemy-fire/guardian/330868912.ogg"
+          ]
+        },
+        {
+          "name": "far_side",
+          "source": 51943032,
+          "attenuation": "far",
+          "gain": 0.272,
+          "facing": [[10, 0], [25, 1], [120, 1], [150, 0]],
+          "reach": [[40, 0], [50, 1]],
+          "clips": [
+            "media/enemy-fire/guardian/978454151.ogg",
+            "media/enemy-fire/guardian/120214370.ogg",
+            "media/enemy-fire/guardian/46481622.ogg",
+            "media/enemy-fire/guardian/444842126.ogg",
+            "media/enemy-fire/guardian/36641051.ogg"
+          ]
+        },
+        {
+          "name": "far_rear",
+          "source": 376821545,
+          "attenuation": "far",
+          "gain": 0.272,
+          "facing": [[120, 0], [150, 1], [180, 1]],
+          "reach": [[40, 0], [50, 1]],
+          "clips": [
+            "media/enemy-fire/guardian/476679320.ogg",
+            "media/enemy-fire/guardian/676026468.ogg",
+            "media/enemy-fire/guardian/423845997.ogg",
+            "media/enemy-fire/guardian/1031890813.ogg",
+            "media/enemy-fire/guardian/89584044.ogg"
+          ]
+        },
+        {
+          "name": "crack",
+          "source": 420771686,
+          "attenuation": "a179720150",
+          "gain": 0.305,
+          "facing": [[0, 1]],
+          "reach": [[0, 1]],
+          "clips": [
+            "media/enemy-fire/guardian/1061039528.ogg",
+            "media/enemy-fire/guardian/870006067.ogg",
+            "media/enemy-fire/guardian/367342105.ogg",
+            "media/enemy-fire/guardian/382214713.ogg"
+          ]
+        },
+        {
+          "name": "mechanical",
+          "source": 543247979,
+          "attenuation": "suppressed",
+          "gain": 0.086,
+          "facing": [[0, 1]],
+          "reach": [[0, 1]],
+          "pitch_cents": 10,
+          "clips": [
+            "media/enemy-fire/guardian/735572026.ogg"
+          ]
+        }
+      ]
+    },
+    "warden": {
+      "event": "Play_Wp_BattleRifle_Fire",
+      "layers": [
+        {
+          "name": "close_front",
+          "source": 1044518130,
+          "attenuation": "close",
+          "gain": 0.342,
+          "facing": [[0, 1], [15, 1], [40, 0]],
+          "reach": [[45, 1], [55, 0]],
+          "clips": [
+            "media/enemy-fire/warden/105816422.ogg",
+            "media/enemy-fire/warden/652897959.ogg",
+            "media/enemy-fire/warden/821691715.ogg",
+            "media/enemy-fire/warden/414972724.ogg",
+            "media/enemy-fire/warden/179258633.ogg"
+          ]
+        },
+        {
+          "name": "close_side",
+          "source": 179757396,
+          "attenuation": "close",
+          "gain": 0.272,
+          "facing": [[15, 0], [40, 1], [120, 1], [150, 0]],
+          "reach": [[45, 1], [55, 0]],
+          "clips": [
+            "media/enemy-fire/warden/292986774.ogg",
+            "media/enemy-fire/warden/698608390.ogg",
+            "media/enemy-fire/warden/1036845799.ogg",
+            "media/enemy-fire/warden/868169207.ogg",
+            "media/enemy-fire/warden/972547860.ogg"
+          ]
+        },
+        {
+          "name": "close_rear",
+          "source": 372018392,
+          "attenuation": "close",
+          "gain": 0.272,
+          "facing": [[120, 0], [150, 1], [180, 1]],
+          "reach": [[45, 1], [55, 0]],
+          "clips": [
+            "media/enemy-fire/warden/846331823.ogg",
+            "media/enemy-fire/warden/334329200.ogg",
+            "media/enemy-fire/warden/915850073.ogg",
+            "media/enemy-fire/warden/734531192.ogg",
+            "media/enemy-fire/warden/107484027.ogg"
+          ]
+        },
+        {
+          "name": "far_front",
+          "source": 915789425,
+          "attenuation": "far",
+          "gain": 0.342,
+          "facing": [[0, 1], [15, 1], [40, 0]],
+          "reach": [[40, 0], [50, 1]],
+          "clips": [
+            "media/enemy-fire/warden/1003824330.ogg",
+            "media/enemy-fire/warden/420373827.ogg",
+            "media/enemy-fire/warden/975930598.ogg",
+            "media/enemy-fire/warden/121000190.ogg",
+            "media/enemy-fire/warden/439953217.ogg"
+          ]
+        },
+        {
+          "name": "far_side",
+          "source": 901102643,
+          "attenuation": "far",
+          "gain": 0.272,
+          "facing": [[10, 0], [25, 1], [120, 1], [150, 0]],
+          "reach": [[40, 0], [50, 1]],
+          "clips": [
+            "media/enemy-fire/warden/951054171.ogg",
+            "media/enemy-fire/warden/988747121.ogg",
+            "media/enemy-fire/warden/563932760.ogg",
+            "media/enemy-fire/warden/605550148.ogg",
+            "media/enemy-fire/warden/741409755.ogg"
+          ]
+        },
+        {
+          "name": "far_rear",
+          "source": 226299058,
+          "attenuation": "far",
+          "gain": 0.272,
+          "facing": [[120, 0], [150, 1], [180, 1]],
+          "reach": [[40, 0], [50, 1]],
+          "clips": [
+            "media/enemy-fire/warden/321924207.ogg",
+            "media/enemy-fire/warden/845731366.ogg",
+            "media/enemy-fire/warden/137353934.ogg",
+            "media/enemy-fire/warden/881944596.ogg",
+            "media/enemy-fire/warden/156993520.ogg"
+          ]
+        },
+        {
+          "name": "crack",
+          "source": 65690509,
+          "attenuation": "a142922296",
+          "gain": 0.048,
+          "facing": [[0, 1]],
+          "reach": [[0, 1]],
+          "delay": 0.02,
+          "clips": [
+            "media/enemy-fire/warden/26552489.ogg",
+            "media/enemy-fire/warden/622635527.ogg",
+            "media/enemy-fire/warden/758110814.ogg",
+            "media/enemy-fire/warden/662781744.ogg"
+          ]
+        },
+        {
+          "name": "mechanical",
+          "source": 91669030,
+          "attenuation": "suppressed",
+          "gain": 0.086,
+          "facing": [[0, 1]],
+          "reach": [[0, 1]],
+          "pitch_cents": 10,
+          "clips": [
+            "media/enemy-fire/warden/160593138.ogg"
+          ]
+        }
+      ]
+    },
+    "spectre": {
+      "event": "Play_Wp_MP5SD_Fire",
+      "layers": [
+        {
+          "name": "close_front",
+          "source": 113358305,
+          "attenuation": "suppressed_front",
+          "gain": 0.342,
+          "facing": [[0, 1], [15, 1], [40, 0]],
+          "reach": [[30, 1, 8], [40, 0]],
+          "makeup_db_per_m": 0.00114524,
+          "clips": [
+            "media/enemy-fire/spectre/898600213.ogg",
+            "media/enemy-fire/spectre/797919068.ogg",
+            "media/enemy-fire/spectre/894044693.ogg",
+            "media/enemy-fire/spectre/603027250.ogg",
+            "media/enemy-fire/spectre/210209048.ogg"
+          ]
+        },
+        {
+          "name": "close_side",
+          "source": 448936020,
+          "attenuation": "suppressed",
+          "gain": 0.272,
+          "facing": [[15, 0], [40, 1], [120, 1], [150, 0]],
+          "reach": [[30, 1], [40, 0]],
+          "makeup_db_per_m": 0.00114524,
+          "clips": [
+            "media/enemy-fire/spectre/795365226.ogg",
+            "media/enemy-fire/spectre/225731311.ogg",
+            "media/enemy-fire/spectre/341231419.ogg",
+            "media/enemy-fire/spectre/358309432.ogg",
+            "media/enemy-fire/spectre/613350231.ogg"
+          ]
+        },
+        {
+          "name": "close_rear",
+          "source": 609574271,
+          "attenuation": "suppressed",
+          "gain": 0.272,
+          "facing": [[120, 0], [150, 1], [180, 1]],
+          "reach": [[30, 1], [40, 0]],
+          "makeup_db_per_m": 0.00114524,
+          "clips": [
+            "media/enemy-fire/spectre/885859281.ogg",
+            "media/enemy-fire/spectre/768882325.ogg",
+            "media/enemy-fire/spectre/590654676.ogg",
+            "media/enemy-fire/spectre/846078345.ogg",
+            "media/enemy-fire/spectre/823994708.ogg"
+          ]
+        },
+        {
+          "name": "far_front",
+          "source": 772066464,
+          "attenuation": "far",
+          "gain": 0.431,
+          "facing": [[0, 1], [15, 1], [40, 0]],
+          "reach": [[30, 0, 1], [40, 1]],
+          "makeup_db_per_m": 0.00114524,
+          "clips": [
+            "media/enemy-fire/spectre/155984978.ogg",
+            "media/enemy-fire/spectre/126143677.ogg",
+            "media/enemy-fire/spectre/190541469.ogg",
+            "media/enemy-fire/spectre/964155440.ogg",
+            "media/enemy-fire/spectre/620351496.ogg"
+          ]
+        }
+      ]
+    },
+    "stinger": {
+      "event": "Play_Wp_Vector_Fire",
+      "layers": [
+        {
+          "name": "close_front",
+          "source": 395834417,
+          "attenuation": "close",
+          "gain": 0.342,
+          "facing": [[0, 1], [15, 1], [40, 0]],
+          "reach": [[45, 1], [55, 0]],
+          "clips": [
+            "media/enemy-fire/stinger/850771958.ogg",
+            "media/enemy-fire/stinger/415556103.ogg",
+            "media/enemy-fire/stinger/155149830.ogg",
+            "media/enemy-fire/stinger/237283589.ogg",
+            "media/enemy-fire/stinger/941291247.ogg"
+          ]
+        },
+        {
+          "name": "close_side",
+          "source": 1014885724,
+          "attenuation": "close",
+          "gain": 0.272,
+          "facing": [[15, 0], [40, 1], [120, 1], [150, 0]],
+          "reach": [[45, 1], [55, 0]],
+          "clips": [
+            "media/enemy-fire/stinger/929113471.ogg",
+            "media/enemy-fire/stinger/980380122.ogg",
+            "media/enemy-fire/stinger/421790594.ogg",
+            "media/enemy-fire/stinger/811325684.ogg",
+            "media/enemy-fire/stinger/624954078.ogg"
+          ]
+        },
+        {
+          "name": "close_rear",
+          "source": 349905389,
+          "attenuation": "close",
+          "gain": 0.272,
+          "facing": [[120, 0], [150, 1], [180, 1]],
+          "reach": [[45, 1], [55, 0]],
+          "clips": [
+            "media/enemy-fire/stinger/685175030.ogg",
+            "media/enemy-fire/stinger/111672913.ogg",
+            "media/enemy-fire/stinger/503492511.ogg",
+            "media/enemy-fire/stinger/787260074.ogg",
+            "media/enemy-fire/stinger/129945908.ogg"
+          ]
+        },
+        {
+          "name": "far_front",
+          "source": 582292554,
+          "attenuation": "far",
+          "gain": 0.342,
+          "facing": [[0, 1], [15, 1], [40, 0]],
+          "reach": [[40, 0], [50, 1]],
+          "clips": [
+            "media/enemy-fire/stinger/976546482.ogg",
+            "media/enemy-fire/stinger/738737814.ogg",
+            "media/enemy-fire/stinger/605183586.ogg",
+            "media/enemy-fire/stinger/459869069.ogg",
+            "media/enemy-fire/stinger/269223002.ogg"
+          ]
+        },
+        {
+          "name": "far_side",
+          "source": 1017878495,
+          "attenuation": "far",
+          "gain": 0.272,
+          "facing": [[10, 0], [25, 1], [120, 1], [150, 0]],
+          "reach": [[40, 0], [50, 1]],
+          "clips": [
+            "media/enemy-fire/stinger/144748706.ogg",
+            "media/enemy-fire/stinger/413193671.ogg",
+            "media/enemy-fire/stinger/306229404.ogg",
+            "media/enemy-fire/stinger/609571400.ogg",
+            "media/enemy-fire/stinger/213145029.ogg"
+          ]
+        },
+        {
+          "name": "far_rear",
+          "source": 465915164,
+          "attenuation": "far",
+          "gain": 0.272,
+          "facing": [[120, 0], [150, 1], [180, 1]],
+          "reach": [[40, 0], [50, 1]],
+          "clips": [
+            "media/enemy-fire/stinger/842316951.ogg",
+            "media/enemy-fire/stinger/275504824.ogg",
+            "media/enemy-fire/stinger/86176495.ogg",
+            "media/enemy-fire/stinger/795940096.ogg",
+            "media/enemy-fire/stinger/886624901.ogg"
+          ]
+        },
+        {
+          "name": "crack",
+          "source": 235086874,
+          "attenuation": "a264313533",
+          "gain": 0.027,
+          "facing": [[0, 1]],
+          "reach": [[0, 1]],
+          "delay": 0.05,
+          "clips": [
+            "media/enemy-fire/stinger/882331511.ogg",
+            "media/enemy-fire/stinger/510162909.ogg",
+            "media/enemy-fire/stinger/637156340.ogg",
+            "media/enemy-fire/stinger/972018758.ogg",
+            "media/enemy-fire/stinger/901638947.ogg"
+          ]
+        },
+        {
+          "name": "mechanical",
+          "source": 623216996,
+          "attenuation": "suppressed",
+          "gain": 0.009,
+          "facing": [[0, 1]],
+          "reach": [[0, 1]],
+          "pitch_cents": 10,
+          "clips": [
+            "media/enemy-fire/stinger/374427821.ogg"
+          ]
+        }
+      ]
+    },
+    "odin": {
+      "event": "Play_Wp_Gun_HMG_Fire",
+      "layers": [
+        {
+          "name": "close_front",
+          "source": 365162026,
+          "attenuation": "close",
+          "gain": 0.193,
+          "facing": [[0, 1], [15, 1], [40, 0]],
+          "reach": [[45, 1], [55, 0]],
+          "eq": {
+            "hz": 2500,
+            "q": 0.5,
+            "db": -6
+          },
+          "clips": [
+            "media/enemy-fire/odin/716661228.ogg",
+            "media/enemy-fire/odin/838867936.ogg",
+            "media/enemy-fire/odin/1024361052.ogg",
+            "media/enemy-fire/odin/689721709.ogg",
+            "media/enemy-fire/odin/518292695.ogg"
+          ]
+        },
+        {
+          "name": "close_side",
+          "source": 1022089775,
+          "attenuation": "close",
+          "gain": 0.153,
+          "facing": [[15, 0], [40, 1], [120, 1], [150, 0]],
+          "reach": [[45, 1], [55, 0]],
+          "eq": {
+            "hz": 2500,
+            "q": 0.5,
+            "db": -6
+          },
+          "clips": [
+            "media/enemy-fire/odin/208481655.ogg",
+            "media/enemy-fire/odin/24422536.ogg",
+            "media/enemy-fire/odin/311744580.ogg",
+            "media/enemy-fire/odin/790454423.ogg"
+          ]
+        },
+        {
+          "name": "close_rear",
+          "source": 158286683,
+          "attenuation": "close",
+          "gain": 0.153,
+          "facing": [[120, 0], [150, 1], [180, 1]],
+          "reach": [[45, 1], [55, 0]],
+          "eq": {
+            "hz": 2500,
+            "q": 0.5,
+            "db": -6
+          },
+          "clips": [
+            "media/enemy-fire/odin/783134800.ogg",
+            "media/enemy-fire/odin/93870877.ogg",
+            "media/enemy-fire/odin/588327665.ogg",
+            "media/enemy-fire/odin/773884501.ogg"
+          ]
+        },
+        {
+          "name": "far_front",
+          "source": 504003809,
+          "attenuation": "far",
+          "gain": 0.193,
+          "facing": [[0, 1], [15, 1], [40, 0]],
+          "reach": [[40, 0], [50, 1]],
+          "clips": [
+            "media/enemy-fire/odin/977464722.ogg",
+            "media/enemy-fire/odin/846111941.ogg",
+            "media/enemy-fire/odin/126678484.ogg",
+            "media/enemy-fire/odin/103409121.ogg"
+          ]
+        },
+        {
+          "name": "far_side",
+          "source": 626871051,
+          "attenuation": "far",
+          "gain": 0.153,
+          "facing": [[10, 0], [25, 1], [120, 1], [150, 0]],
+          "reach": [[40, 0], [50, 1]],
+          "clips": [
+            "media/enemy-fire/odin/255318042.ogg",
+            "media/enemy-fire/odin/866728615.ogg",
+            "media/enemy-fire/odin/376571524.ogg",
+            "media/enemy-fire/odin/254310651.ogg"
+          ]
+        },
+        {
+          "name": "far_rear",
+          "source": 731208194,
+          "attenuation": "far",
+          "gain": 0.153,
+          "facing": [[120, 0], [150, 1], [180, 1]],
+          "reach": [[40, 0], [50, 1]],
+          "clips": [
+            "media/enemy-fire/odin/48992893.ogg",
+            "media/enemy-fire/odin/822608170.ogg",
+            "media/enemy-fire/odin/373253599.ogg",
+            "media/enemy-fire/odin/482325397.ogg"
+          ]
+        },
+        {
+          "name": "crack",
+          "source": 241964183,
+          "attenuation": "a785405027",
+          "gain": 0.121,
+          "facing": [[0, 1]],
+          "reach": [[0, 1]],
+          "clips": [
+            "media/enemy-fire/odin/652775590.ogg",
+            "media/enemy-fire/odin/1008975621.ogg",
+            "media/enemy-fire/odin/829764058.ogg",
+            "media/enemy-fire/odin/803203158.ogg",
+            "media/enemy-fire/odin/184241766.ogg"
+          ]
+        },
+        {
+          "name": "mechanical",
+          "source": 404543580,
+          "attenuation": "suppressed",
+          "gain": 0.097,
+          "facing": [[0, 1]],
+          "reach": [[0, 1]],
+          "delay": 0.011,
+          "pitch_cents": 10,
+          "clips": [
+            "media/enemy-fire/odin/295067561.ogg"
+          ]
+        }
+      ]
+    },
+    "ares": {
+      "event": "Play_Wp_Gun_LMG_Fire",
+      "layers": [
+        {
+          "name": "close_front",
+          "source": 22252668,
+          "attenuation": "close",
+          "gain": 0.242,
+          "facing": [[0, 1], [15, 1], [40, 0]],
+          "reach": [[45, 1], [55, 0]],
+          "clips": [
+            "media/enemy-fire/ares/314863533.ogg",
+            "media/enemy-fire/ares/572523525.ogg",
+            "media/enemy-fire/ares/849322060.ogg"
+          ]
+        },
+        {
+          "name": "close_side",
+          "source": 958142140,
+          "attenuation": "close",
+          "gain": 0.193,
+          "facing": [[15, 0], [40, 1], [120, 1], [150, 0]],
+          "reach": [[45, 1], [55, 0]],
+          "clips": [
+            "media/enemy-fire/ares/621393885.ogg",
+            "media/enemy-fire/ares/143405246.ogg",
+            "media/enemy-fire/ares/811877664.ogg"
+          ]
+        },
+        {
+          "name": "close_rear",
+          "source": 547094361,
+          "attenuation": "close",
+          "gain": 0.193,
+          "facing": [[120, 0], [150, 1], [180, 1]],
+          "reach": [[45, 1], [55, 0]],
+          "clips": [
+            "media/enemy-fire/ares/234590107.ogg",
+            "media/enemy-fire/ares/735744772.ogg",
+            "media/enemy-fire/ares/328504578.ogg"
+          ]
+        },
+        {
+          "name": "far_front",
+          "source": 715629916,
+          "attenuation": "far",
+          "gain": 0.242,
+          "facing": [[0, 1], [15, 1], [40, 0]],
+          "reach": [[40, 0], [50, 1]],
+          "clips": [
+            "media/enemy-fire/ares/431632772.ogg",
+            "media/enemy-fire/ares/519013971.ogg",
+            "media/enemy-fire/ares/936842688.ogg"
+          ]
+        },
+        {
+          "name": "far_side",
+          "source": 871308421,
+          "attenuation": "far",
+          "gain": 0.193,
+          "facing": [[10, 0], [25, 1], [120, 1], [150, 0]],
+          "reach": [[40, 0], [50, 1]],
+          "clips": [
+            "media/enemy-fire/ares/929836381.ogg",
+            "media/enemy-fire/ares/654278606.ogg",
+            "media/enemy-fire/ares/402369059.ogg"
+          ]
+        },
+        {
+          "name": "far_rear",
+          "source": 319506841,
+          "attenuation": "far",
+          "gain": 0.193,
+          "facing": [[120, 0], [150, 1], [180, 1]],
+          "reach": [[40, 0], [50, 1]],
+          "clips": [
+            "media/enemy-fire/ares/119739870.ogg",
+            "media/enemy-fire/ares/63751183.ogg",
+            "media/enemy-fire/ares/448116859.ogg"
+          ]
+        },
+        {
+          "name": "crack",
+          "source": 1065444665,
+          "attenuation": "a264313533",
+          "gain": 0.193,
+          "facing": [[0, 1]],
+          "reach": [[0, 1]],
+          "clips": [
+            "media/enemy-fire/ares/279523713.ogg",
+            "media/enemy-fire/ares/149888544.ogg",
+            "media/enemy-fire/ares/56960432.ogg",
+            "media/enemy-fire/ares/939448669.ogg",
+            "media/enemy-fire/ares/737261443.ogg"
+          ]
+        },
+        {
+          "name": "mechanical",
+          "source": 188595673,
+          "attenuation": "suppressed",
+          "gain": 0.097,
+          "facing": [[0, 1]],
+          "reach": [[0, 1]],
+          "delay": 0.02,
+          "pitch_cents": 10,
+          "clips": [
+            "media/enemy-fire/ares/549538729.ogg"
+          ]
+        }
+      ]
+    },
+    "classic": {
+      "event": "Play_Wp_Gun_Pistol_Tier1_Fire_Normal",
+      "layers": [
+        {
+          "name": "close_front",
+          "source": 356279454,
+          "attenuation": "close",
+          "gain": 0.272,
+          "facing": [[0, 1], [15, 1], [40, 0]],
+          "reach": [[45, 1], [55, 0]],
+          "clips": [
+            "media/enemy-fire/classic/958940435.ogg",
+            "media/enemy-fire/classic/613588228.ogg",
+            "media/enemy-fire/classic/668525088.ogg",
+            "media/enemy-fire/classic/332420333.ogg",
+            "media/enemy-fire/classic/280565434.ogg"
+          ]
+        },
+        {
+          "name": "close_side",
+          "source": 320065454,
+          "attenuation": "close",
+          "gain": 0.216,
+          "facing": [[15, 0], [40, 1], [120, 1], [150, 0]],
+          "reach": [[45, 1], [55, 0]],
+          "clips": [
+            "media/enemy-fire/classic/246676150.ogg",
+            "media/enemy-fire/classic/225085498.ogg",
+            "media/enemy-fire/classic/115284303.ogg",
+            "media/enemy-fire/classic/997365758.ogg",
+            "media/enemy-fire/classic/1028706848.ogg"
+          ]
+        },
+        {
+          "name": "close_rear",
+          "source": 438725476,
+          "attenuation": "close",
+          "gain": 0.216,
+          "facing": [[120, 0], [150, 1], [180, 1]],
+          "reach": [[45, 1], [55, 0]],
+          "clips": [
+            "media/enemy-fire/classic/501838491.ogg",
+            "media/enemy-fire/classic/713665137.ogg",
+            "media/enemy-fire/classic/34505490.ogg",
+            "media/enemy-fire/classic/993201612.ogg",
+            "media/enemy-fire/classic/406089550.ogg"
+          ]
+        },
+        {
+          "name": "far_front",
+          "source": 228552948,
+          "attenuation": "far",
+          "gain": 0.272,
+          "facing": [[0, 1], [15, 1], [40, 0]],
+          "reach": [[40, 0], [50, 1]],
+          "clips": [
+            "media/enemy-fire/classic/272503527.ogg",
+            "media/enemy-fire/classic/969339748.ogg",
+            "media/enemy-fire/classic/374174281.ogg"
+          ]
+        },
+        {
+          "name": "far_side",
+          "source": 255450229,
+          "attenuation": "far",
+          "gain": 0.216,
+          "facing": [[10, 0], [25, 1], [120, 1], [150, 0]],
+          "reach": [[40, 0], [50, 1]],
+          "clips": [
+            "media/enemy-fire/classic/472147066.ogg",
+            "media/enemy-fire/classic/352409984.ogg",
+            "media/enemy-fire/classic/241595823.ogg"
+          ]
+        },
+        {
+          "name": "far_rear",
+          "source": 216308293,
+          "attenuation": "far",
+          "gain": 0.216,
+          "facing": [[120, 0], [150, 1], [180, 1]],
+          "reach": [[40, 0], [50, 1]],
+          "clips": [
+            "media/enemy-fire/classic/179599058.ogg",
+            "media/enemy-fire/classic/597788598.ogg",
+            "media/enemy-fire/classic/84174021.ogg"
+          ]
+        },
+        {
+          "name": "crack",
+          "source": 95947554,
+          "attenuation": "a264313533",
+          "gain": 0.068,
+          "facing": [[0, 1]],
+          "reach": [[0, 1]],
+          "delay": 0.015,
+          "clips": [
+            "media/enemy-fire/classic/782900178.ogg",
+            "media/enemy-fire/classic/597444516.ogg",
+            "media/enemy-fire/classic/326327004.ogg"
+          ]
+        },
+        {
+          "name": "mechanical",
+          "source": 537043775,
+          "attenuation": "suppressed",
+          "gain": 0.086,
+          "facing": [[0, 1]],
+          "reach": [[0, 1]],
+          "pitch_cents": 10,
+          "clips": [
+            "media/enemy-fire/classic/495252864.ogg"
+          ]
+        }
+      ]
+    },
+    "shorty": {
+      "event": "Play_Wp_Gun_Shotgun_Sawed_Off_Fire",
+      "layers": [
+        {
+          "name": "close_front",
+          "source": 580831892,
+          "attenuation": "close",
+          "gain": 0.342,
+          "facing": [[0, 1], [15, 1], [40, 0]],
+          "reach": [[45, 1], [55, 0]],
+          "clips": [
+            "media/enemy-fire/shorty/315593476.ogg",
+            "media/enemy-fire/shorty/1003421811.ogg",
+            "media/enemy-fire/shorty/229609369.ogg"
+          ]
+        },
+        {
+          "name": "close_side",
+          "source": 566785940,
+          "attenuation": "close",
+          "gain": 0.272,
+          "facing": [[15, 0], [40, 1], [120, 1], [150, 0]],
+          "reach": [[45, 1], [55, 0]],
+          "clips": [
+            "media/enemy-fire/shorty/374189230.ogg",
+            "media/enemy-fire/shorty/348835473.ogg",
+            "media/enemy-fire/shorty/898171371.ogg"
+          ]
+        },
+        {
+          "name": "close_rear",
+          "source": 330445746,
+          "attenuation": "close",
+          "gain": 0.272,
+          "facing": [[120, 0], [150, 1], [180, 1]],
+          "reach": [[45, 1], [55, 0]],
+          "clips": [
+            "media/enemy-fire/shorty/800388753.ogg",
+            "media/enemy-fire/shorty/353282970.ogg",
+            "media/enemy-fire/shorty/150149766.ogg"
+          ]
+        },
+        {
+          "name": "far_front",
+          "source": 535817798,
+          "attenuation": "far",
+          "gain": 0.342,
+          "facing": [[0, 1], [15, 1], [40, 0]],
+          "reach": [[40, 0], [50, 1]],
+          "clips": [
+            "media/enemy-fire/shorty/434678562.ogg",
+            "media/enemy-fire/shorty/331517859.ogg",
+            "media/enemy-fire/shorty/176826881.ogg"
+          ]
+        },
+        {
+          "name": "far_side",
+          "source": 801303985,
+          "attenuation": "far",
+          "gain": 0.272,
+          "facing": [[10, 0], [25, 1], [120, 1], [150, 0]],
+          "reach": [[40, 0], [50, 1]],
+          "clips": [
+            "media/enemy-fire/shorty/904859273.ogg",
+            "media/enemy-fire/shorty/895101081.ogg"
+          ]
+        },
+        {
+          "name": "far_rear",
+          "source": 550891047,
+          "attenuation": "far",
+          "gain": 0.272,
+          "facing": [[120, 0], [150, 1], [180, 1]],
+          "reach": [[40, 0], [50, 1]],
+          "clips": [
+            "media/enemy-fire/shorty/494488970.ogg",
+            "media/enemy-fire/shorty/72425694.ogg",
+            "media/enemy-fire/shorty/99484984.ogg"
+          ]
+        },
+        {
+          "name": "mechanical",
+          "source": 159698127,
+          "attenuation": "suppressed",
+          "gain": 0.086,
+          "facing": [[0, 1]],
+          "reach": [[0, 1]],
+          "pitch_cents": 10,
+          "clips": [
+            "media/enemy-fire/shorty/581208482.ogg"
+          ]
+        }
+      ]
+    },
+    "frenzy": {
+      "event": "Play_Wp_AutoPistol_Fire",
+      "layers": [
+        {
+          "name": "close_front",
+          "source": 45533477,
+          "attenuation": "close",
+          "gain": 0.229,
+          "facing": [[0, 1], [15, 1], [40, 0]],
+          "reach": [[45, 1], [55, 0]],
+          "clips": [
+            "media/enemy-fire/frenzy/888917458.ogg",
+            "media/enemy-fire/frenzy/196528455.ogg",
+            "media/enemy-fire/frenzy/548243371.ogg",
+            "media/enemy-fire/frenzy/326169430.ogg",
+            "media/enemy-fire/frenzy/531174252.ogg"
+          ]
+        },
+        {
+          "name": "close_side",
+          "source": 363048052,
+          "attenuation": "close",
+          "gain": 0.182,
+          "facing": [[15, 0], [40, 1], [120, 1], [150, 0]],
+          "reach": [[45, 1], [55, 0]],
+          "clips": [
+            "media/enemy-fire/frenzy/525206633.ogg",
+            "media/enemy-fire/frenzy/169516728.ogg",
+            "media/enemy-fire/frenzy/832690640.ogg",
+            "media/enemy-fire/frenzy/714616261.ogg",
+            "media/enemy-fire/frenzy/458800246.ogg"
+          ]
+        },
+        {
+          "name": "close_rear",
+          "source": 537715143,
+          "attenuation": "close",
+          "gain": 0.182,
+          "facing": [[120, 0], [150, 1], [180, 1]],
+          "reach": [[45, 1], [55, 0]],
+          "clips": [
+            "media/enemy-fire/frenzy/265039248.ogg",
+            "media/enemy-fire/frenzy/201701867.ogg",
+            "media/enemy-fire/frenzy/979826558.ogg",
+            "media/enemy-fire/frenzy/482036093.ogg",
+            "media/enemy-fire/frenzy/240498021.ogg"
+          ]
+        },
+        {
+          "name": "far_front",
+          "source": 974209272,
+          "attenuation": "far",
+          "gain": 0.229,
+          "facing": [[0, 1], [15, 1], [40, 0]],
+          "reach": [[40, 0], [50, 1]],
+          "clips": [
+            "media/enemy-fire/frenzy/151923624.ogg",
+            "media/enemy-fire/frenzy/21348701.ogg",
+            "media/enemy-fire/frenzy/36038674.ogg",
+            "media/enemy-fire/frenzy/674045949.ogg",
+            "media/enemy-fire/frenzy/504345541.ogg"
+          ]
+        },
+        {
+          "name": "far_side",
+          "source": 971536998,
+          "attenuation": "far",
+          "gain": 0.182,
+          "facing": [[10, 0], [25, 1], [120, 1], [150, 0]],
+          "reach": [[40, 0], [50, 1]],
+          "clips": [
+            "media/enemy-fire/frenzy/96528031.ogg",
+            "media/enemy-fire/frenzy/100690719.ogg",
+            "media/enemy-fire/frenzy/774897732.ogg",
+            "media/enemy-fire/frenzy/142656338.ogg",
+            "media/enemy-fire/frenzy/345092362.ogg"
+          ]
+        },
+        {
+          "name": "far_rear",
+          "source": 433974261,
+          "attenuation": "far",
+          "gain": 0.182,
+          "facing": [[120, 0], [150, 1], [180, 1]],
+          "reach": [[40, 0], [50, 1]],
+          "clips": [
+            "media/enemy-fire/frenzy/147906470.ogg",
+            "media/enemy-fire/frenzy/351731584.ogg",
+            "media/enemy-fire/frenzy/875286472.ogg",
+            "media/enemy-fire/frenzy/245965466.ogg",
+            "media/enemy-fire/frenzy/43550678.ogg"
+          ]
+        },
+        {
+          "name": "crack",
+          "source": 854954952,
+          "attenuation": "a264313533",
+          "gain": 0.086,
+          "facing": [[0, 1]],
+          "reach": [[0, 1]],
+          "clips": [
+            "media/enemy-fire/frenzy/652431613.ogg",
+            "media/enemy-fire/frenzy/902380789.ogg",
+            "media/enemy-fire/frenzy/1018471327.ogg",
+            "media/enemy-fire/frenzy/1008910489.ogg",
+            "media/enemy-fire/frenzy/596530026.ogg"
+          ]
+        },
+        {
+          "name": "crack_2",
+          "source": 452706657,
+          "attenuation": "a264313533",
+          "gain": 0.121,
+          "facing": [[0, 1]],
+          "reach": [[0, 1]],
+          "delay": 0.077,
+          "clips": [
+            "media/enemy-fire/frenzy/950647311.ogg",
+            "media/enemy-fire/frenzy/403199519.ogg",
+            "media/enemy-fire/frenzy/777077042.ogg",
+            "media/enemy-fire/frenzy/3695999.ogg",
+            "media/enemy-fire/frenzy/892939906.ogg"
+          ]
+        },
+        {
+          "name": "mechanical",
+          "source": 794198867,
+          "attenuation": "suppressed",
+          "gain": 0.068,
+          "facing": [[0, 1]],
+          "reach": [[0, 1]],
+          "pitch_cents": 10,
+          "clips": [
+            "media/enemy-fire/frenzy/604834758.ogg"
+          ]
+        }
+      ]
+    },
+    "ghost": {
+      "event": "Play_Wp_Gun_Luger_Sil_Fire",
+      "layers": [
+        {
+          "name": "close_front",
+          "source": 461317069,
+          "attenuation": "suppressed_front",
+          "gain": 0.242,
+          "facing": [[0, 1], [15, 1], [40, 0]],
+          "reach": [[30, 1, 8], [40, 0]],
+          "makeup_db_per_m": 0.00114524,
+          "clips": [
+            "media/enemy-fire/ghost/739197852.ogg",
+            "media/enemy-fire/ghost/201072382.ogg",
+            "media/enemy-fire/ghost/562823910.ogg",
+            "media/enemy-fire/ghost/1018115343.ogg"
+          ]
+        },
+        {
+          "name": "close_side",
+          "source": 881464715,
+          "attenuation": "suppressed",
+          "gain": 0.193,
+          "facing": [[15, 0], [40, 1], [120, 1], [150, 0]],
+          "reach": [[45, 1], [55, 0]],
+          "makeup_db_per_m": 0.00114524,
+          "clips": [
+            "media/enemy-fire/ghost/133764869.ogg",
+            "media/enemy-fire/ghost/883001279.ogg",
+            "media/enemy-fire/ghost/1035626927.ogg",
+            "media/enemy-fire/ghost/791220917.ogg"
+          ]
+        },
+        {
+          "name": "close_rear",
+          "source": 976489758,
+          "attenuation": "suppressed",
+          "gain": 0.229,
+          "facing": [[120, 0], [150, 1], [180, 1]],
+          "reach": [[45, 1], [55, 0]],
+          "makeup_db_per_m": 0.00114524,
+          "clips": [
+            "media/enemy-fire/ghost/601431131.ogg",
+            "media/enemy-fire/ghost/577099258.ogg",
+            "media/enemy-fire/ghost/384428774.ogg",
+            "media/enemy-fire/ghost/735016516.ogg"
+          ]
+        },
+        {
+          "name": "far_front",
+          "source": 562352481,
+          "attenuation": "far",
+          "gain": 0.342,
+          "facing": [[0, 1], [15, 1], [40, 0]],
+          "reach": [[30, 0, 1], [40, 1]],
+          "makeup_db_per_m": 0.00114524,
+          "clips": [
+            "media/enemy-fire/ghost/980619079.ogg",
+            "media/enemy-fire/ghost/145671212.ogg",
+            "media/enemy-fire/ghost/8854430.ogg",
+            "media/enemy-fire/ghost/1037246235.ogg"
+          ]
+        },
+        {
+          "name": "crack",
+          "source": 194032673,
+          "attenuation": "a785405027",
+          "gain": 0.153,
+          "facing": [[0, 1]],
+          "reach": [[0, 1]],
+          "delay": 0.015,
+          "clips": [
+            "media/enemy-fire/ghost/326327004.ogg",
+            "media/enemy-fire/ghost/782900178.ogg",
+            "media/enemy-fire/ghost/597444516.ogg"
+          ]
+        }
+      ]
+    },
+    "bandit": {
+      "event": "Play_Wp_PistolCompact_Fire",
+      "layers": [
+        {
+          "name": "close_front",
+          "source": 1056577613,
+          "attenuation": "close",
+          "gain": 0.272,
+          "facing": [[0, 1], [15, 1], [40, 0]],
+          "reach": [[45, 1], [55, 0]],
+          "clips": [
+            "media/enemy-fire/bandit/627452247.ogg",
+            "media/enemy-fire/bandit/831030459.ogg",
+            "media/enemy-fire/bandit/296276982.ogg"
+          ]
+        },
+        {
+          "name": "close_side",
+          "source": 323598240,
+          "attenuation": "close",
+          "gain": 0.216,
+          "facing": [[15, 0], [40, 1], [120, 1], [150, 0]],
+          "reach": [[45, 1], [55, 0]],
+          "clips": [
+            "media/enemy-fire/bandit/351928792.ogg",
+            "media/enemy-fire/bandit/1049494095.ogg",
+            "media/enemy-fire/bandit/537743925.ogg"
+          ]
+        },
+        {
+          "name": "close_rear",
+          "source": 248566663,
+          "attenuation": "close",
+          "gain": 0.216,
+          "facing": [[120, 0], [150, 1], [180, 1]],
+          "reach": [[45, 1], [55, 0]],
+          "clips": [
+            "media/enemy-fire/bandit/578799511.ogg",
+            "media/enemy-fire/bandit/616730269.ogg",
+            "media/enemy-fire/bandit/260014157.ogg"
+          ]
+        },
+        {
+          "name": "far_front",
+          "source": 413559616,
+          "attenuation": "far",
+          "gain": 0.272,
+          "facing": [[0, 1], [15, 1], [40, 0]],
+          "reach": [[40, 0], [50, 1]],
+          "clips": [
+            "media/enemy-fire/bandit/860092675.ogg",
+            "media/enemy-fire/bandit/571861643.ogg",
+            "media/enemy-fire/bandit/176473762.ogg"
+          ]
+        },
+        {
+          "name": "far_side",
+          "source": 596286253,
+          "attenuation": "far",
+          "gain": 0.216,
+          "facing": [[10, 0], [25, 1], [120, 1], [150, 0]],
+          "reach": [[40, 0], [50, 1]],
+          "clips": [
+            "media/enemy-fire/bandit/373317487.ogg",
+            "media/enemy-fire/bandit/109958535.ogg",
+            "media/enemy-fire/bandit/108722026.ogg"
+          ]
+        },
+        {
+          "name": "far_rear",
+          "source": 972547896,
+          "attenuation": "far",
+          "gain": 0.216,
+          "facing": [[120, 0], [150, 1], [180, 1]],
+          "reach": [[40, 0], [50, 1]],
+          "clips": [
+            "media/enemy-fire/bandit/1044921445.ogg",
+            "media/enemy-fire/bandit/943255286.ogg",
+            "media/enemy-fire/bandit/1008269792.ogg"
+          ]
+        },
+        {
+          "name": "crack",
+          "source": 490352710,
+          "attenuation": "a264313533",
+          "gain": 0.136,
+          "facing": [[0, 1]],
+          "reach": [[0, 1]],
+          "delay": 0.015,
+          "clips": [
+            "media/enemy-fire/bandit/352214466.ogg",
+            "media/enemy-fire/bandit/1011717473.ogg",
+            "media/enemy-fire/bandit/379703397.ogg",
+            "media/enemy-fire/bandit/21251032.ogg",
+            "media/enemy-fire/bandit/520650462.ogg"
+          ]
+        },
+        {
+          "name": "mechanical",
+          "source": 794198867,
+          "attenuation": "suppressed",
+          "gain": 0.068,
+          "facing": [[0, 1]],
+          "reach": [[0, 1]],
+          "pitch_cents": 10,
+          "clips": [
+            "media/enemy-fire/bandit/604834758.ogg"
+          ]
+        }
+      ]
+    },
+    "sheriff": {
+      "event": "Play_Wp_Gun_Revolver_Fire",
+      "layers": [
+        {
+          "name": "close_front",
+          "source": 341644923,
+          "attenuation": "close",
+          "gain": 0.342,
+          "facing": [[0, 1], [15, 1], [40, 0]],
+          "reach": [[45, 1], [55, 0]],
+          "clips": [
+            "media/enemy-fire/sheriff/245853434.ogg",
+            "media/enemy-fire/sheriff/1054744046.ogg",
+            "media/enemy-fire/sheriff/199958343.ogg",
+            "media/enemy-fire/sheriff/545794822.ogg",
+            "media/enemy-fire/sheriff/64915902.ogg"
+          ]
+        },
+        {
+          "name": "close_side",
+          "source": 419513226,
+          "attenuation": "close",
+          "gain": 0.272,
+          "facing": [[15, 0], [40, 1], [120, 1], [150, 0]],
+          "reach": [[45, 1], [55, 0]],
+          "clips": [
+            "media/enemy-fire/sheriff/312421282.ogg",
+            "media/enemy-fire/sheriff/815186773.ogg",
+            "media/enemy-fire/sheriff/960112472.ogg",
+            "media/enemy-fire/sheriff/111250205.ogg",
+            "media/enemy-fire/sheriff/385554844.ogg"
+          ]
+        },
+        {
+          "name": "close_rear",
+          "source": 934080327,
+          "attenuation": "close",
+          "gain": 0.272,
+          "facing": [[120, 0], [150, 1], [180, 1]],
+          "reach": [[45, 1], [55, 0]],
+          "clips": [
+            "media/enemy-fire/sheriff/406395629.ogg",
+            "media/enemy-fire/sheriff/828761040.ogg",
+            "media/enemy-fire/sheriff/239050060.ogg",
+            "media/enemy-fire/sheriff/611438203.ogg",
+            "media/enemy-fire/sheriff/342210693.ogg"
+          ]
+        },
+        {
+          "name": "far_front",
+          "source": 784455492,
+          "attenuation": "far",
+          "gain": 0.342,
+          "facing": [[0, 1], [15, 1], [40, 0]],
+          "reach": [[40, 0], [50, 1]],
+          "clips": [
+            "media/enemy-fire/sheriff/413840308.ogg",
+            "media/enemy-fire/sheriff/645867555.ogg",
+            "media/enemy-fire/sheriff/1031555165.ogg",
+            "media/enemy-fire/sheriff/779071887.ogg",
+            "media/enemy-fire/sheriff/360494250.ogg"
+          ]
+        },
+        {
+          "name": "far_side",
+          "source": 743211626,
+          "attenuation": "far",
+          "gain": 0.272,
+          "facing": [[10, 0], [25, 1], [120, 1], [150, 0]],
+          "reach": [[40, 0], [50, 1]],
+          "clips": [
+            "media/enemy-fire/sheriff/388216656.ogg",
+            "media/enemy-fire/sheriff/886466385.ogg",
+            "media/enemy-fire/sheriff/840458855.ogg",
+            "media/enemy-fire/sheriff/390693987.ogg",
+            "media/enemy-fire/sheriff/1066527861.ogg"
+          ]
+        },
+        {
+          "name": "far_rear",
+          "source": 40084421,
+          "attenuation": "far",
+          "gain": 0.272,
+          "facing": [[120, 0], [150, 1], [180, 1]],
+          "reach": [[40, 0], [50, 1]],
+          "clips": [
+            "media/enemy-fire/sheriff/1055149138.ogg",
+            "media/enemy-fire/sheriff/437333814.ogg",
+            "media/enemy-fire/sheriff/487454810.ogg",
+            "media/enemy-fire/sheriff/182041975.ogg",
+            "media/enemy-fire/sheriff/258522761.ogg"
+          ]
+        },
+        {
+          "name": "mechanical",
+          "source": 774866411,
+          "attenuation": "suppressed",
+          "gain": 0.097,
+          "facing": [[0, 1]],
+          "reach": [[0, 1]],
+          "delay": 0.019,
+          "pitch_cents": 10,
+          "clips": [
+            "media/enemy-fire/sheriff/1035488716.ogg"
+          ]
+        }
+      ]
+    },
+    "bucky": {
+      "event": "Play_Wp_Gun_Shotgun_Pump_Fire_Normal",
+      "layers": [
+        {
+          "name": "close_front",
+          "source": 437028671,
+          "attenuation": "close",
+          "gain": 0.342,
+          "facing": [[0, 1], [15, 1], [40, 0]],
+          "reach": [[45, 1], [55, 0]],
+          "clips": [
+            "media/enemy-fire/bucky/562046485.ogg",
+            "media/enemy-fire/bucky/162710675.ogg",
+            "media/enemy-fire/bucky/96803284.ogg",
+            "media/enemy-fire/bucky/1023008062.ogg"
+          ]
+        },
+        {
+          "name": "close_side",
+          "source": 811015063,
+          "attenuation": "close",
+          "gain": 0.272,
+          "facing": [[15, 0], [40, 1], [120, 1], [150, 0]],
+          "reach": [[45, 1], [55, 0]],
+          "clips": [
+            "media/enemy-fire/bucky/747121979.ogg",
+            "media/enemy-fire/bucky/682992564.ogg",
+            "media/enemy-fire/bucky/841745088.ogg",
+            "media/enemy-fire/bucky/490568402.ogg"
+          ]
+        },
+        {
+          "name": "close_rear",
+          "source": 534784158,
+          "attenuation": "close",
+          "gain": 0.272,
+          "facing": [[120, 0], [150, 1], [180, 1]],
+          "reach": [[45, 1], [55, 0]],
+          "clips": [
+            "media/enemy-fire/bucky/941535997.ogg",
+            "media/enemy-fire/bucky/307674630.ogg",
+            "media/enemy-fire/bucky/760173838.ogg",
+            "media/enemy-fire/bucky/782347675.ogg"
+          ]
+        },
+        {
+          "name": "far_front",
+          "source": 721856229,
+          "attenuation": "far",
+          "gain": 0.342,
+          "facing": [[0, 1], [15, 1], [40, 0]],
+          "reach": [[40, 0], [50, 1]],
+          "clips": [
+            "media/enemy-fire/bucky/450668720.ogg",
+            "media/enemy-fire/bucky/319366408.ogg",
+            "media/enemy-fire/bucky/948021465.ogg",
+            "media/enemy-fire/bucky/392577348.ogg"
+          ]
+        },
+        {
+          "name": "far_side",
+          "source": 591705815,
+          "attenuation": "far",
+          "gain": 0.272,
+          "facing": [[10, 0], [25, 1], [120, 1], [150, 0]],
+          "reach": [[40, 0], [50, 1]],
+          "clips": [
+            "media/enemy-fire/bucky/341377687.ogg",
+            "media/enemy-fire/bucky/53447751.ogg",
+            "media/enemy-fire/bucky/329419755.ogg",
+            "media/enemy-fire/bucky/386106031.ogg"
+          ]
+        },
+        {
+          "name": "far_rear",
+          "source": 357787949,
+          "attenuation": "far",
+          "gain": 0.272,
+          "facing": [[120, 0], [150, 1], [180, 1]],
+          "reach": [[40, 0], [50, 1]],
+          "clips": [
+            "media/enemy-fire/bucky/266365031.ogg",
+            "media/enemy-fire/bucky/161093362.ogg",
+            "media/enemy-fire/bucky/500572170.ogg",
+            "media/enemy-fire/bucky/89058281.ogg"
+          ]
+        },
+        {
+          "name": "mechanical",
+          "source": 969364303,
+          "attenuation": "suppressed",
+          "gain": 0.097,
+          "facing": [[0, 1]],
+          "reach": [[0, 1]],
+          "pitch_cents": 10,
+          "clips": [
+            "media/enemy-fire/bucky/602142663.ogg"
+          ]
+        }
+      ]
+    },
+    "judge": {
+      "event": "Play_Wp_AutoShotgun_Fire",
+      "layers": [
+        {
+          "name": "close_front",
+          "source": 835013236,
+          "attenuation": "close",
+          "gain": 0.342,
+          "facing": [[0, 1], [15, 1], [40, 0]],
+          "reach": [[45, 1], [55, 0]],
+          "clips": [
+            "media/enemy-fire/judge/1059784043.ogg",
+            "media/enemy-fire/judge/419681936.ogg",
+            "media/enemy-fire/judge/48162465.ogg",
+            "media/enemy-fire/judge/501816350.ogg",
+            "media/enemy-fire/judge/645957720.ogg"
+          ]
+        },
+        {
+          "name": "close_side",
+          "source": 490024305,
+          "attenuation": "close",
+          "gain": 0.272,
+          "facing": [[15, 0], [40, 1], [120, 1], [150, 0]],
+          "reach": [[45, 1], [55, 0]],
+          "clips": [
+            "media/enemy-fire/judge/659314540.ogg",
+            "media/enemy-fire/judge/383098082.ogg",
+            "media/enemy-fire/judge/881207726.ogg",
+            "media/enemy-fire/judge/331895731.ogg",
+            "media/enemy-fire/judge/552497899.ogg"
+          ]
+        },
+        {
+          "name": "close_rear",
+          "source": 564489742,
+          "attenuation": "close",
+          "gain": 0.272,
+          "facing": [[120, 0], [150, 1], [180, 1]],
+          "reach": [[45, 1], [55, 0]],
+          "clips": [
+            "media/enemy-fire/judge/87558371.ogg",
+            "media/enemy-fire/judge/747266828.ogg",
+            "media/enemy-fire/judge/818951385.ogg",
+            "media/enemy-fire/judge/783448425.ogg",
+            "media/enemy-fire/judge/1019325261.ogg"
+          ]
+        },
+        {
+          "name": "far_front",
+          "source": 851381047,
+          "attenuation": "far",
+          "gain": 0.342,
+          "facing": [[0, 1], [15, 1], [40, 0]],
+          "reach": [[40, 0], [50, 1]],
+          "clips": [
+            "media/enemy-fire/judge/160929840.ogg",
+            "media/enemy-fire/judge/288163306.ogg",
+            "media/enemy-fire/judge/1040506932.ogg",
+            "media/enemy-fire/judge/746153541.ogg",
+            "media/enemy-fire/judge/279130440.ogg"
+          ]
+        },
+        {
+          "name": "far_side",
+          "source": 194261490,
+          "attenuation": "far",
+          "gain": 0.272,
+          "facing": [[10, 0], [25, 1], [120, 1], [150, 0]],
+          "reach": [[40, 0], [50, 1]],
+          "clips": [
+            "media/enemy-fire/judge/600680802.ogg",
+            "media/enemy-fire/judge/624080129.ogg",
+            "media/enemy-fire/judge/278076541.ogg",
+            "media/enemy-fire/judge/904485539.ogg",
+            "media/enemy-fire/judge/72727624.ogg"
+          ]
+        },
+        {
+          "name": "far_rear",
+          "source": 801335808,
+          "attenuation": "far",
+          "gain": 0.272,
+          "facing": [[120, 0], [150, 1], [180, 1]],
+          "reach": [[40, 0], [50, 1]],
+          "clips": [
+            "media/enemy-fire/judge/370356293.ogg",
+            "media/enemy-fire/judge/201668514.ogg",
+            "media/enemy-fire/judge/354267615.ogg",
+            "media/enemy-fire/judge/6498271.ogg",
+            "media/enemy-fire/judge/409001429.ogg"
+          ]
+        },
+        {
+          "name": "crack",
+          "source": 984762920,
+          "attenuation": "a53195895",
+          "gain": 0.153,
+          "facing": [[0, 1]],
+          "reach": [[0, 1]],
+          "clips": [
+            "media/enemy-fire/judge/324961288.ogg",
+            "media/enemy-fire/judge/27739992.ogg",
+            "media/enemy-fire/judge/710018556.ogg",
+            "media/enemy-fire/judge/873133589.ogg",
+            "media/enemy-fire/judge/765610547.ogg"
+          ]
+        },
+        {
+          "name": "crack_2",
+          "source": 170144006,
+          "attenuation": "a264313533",
+          "gain": 0.172,
+          "facing": [[0, 1]],
+          "reach": [[0, 1]],
+          "clips": [
+            "media/enemy-fire/judge/89720178.ogg"
+          ]
+        },
+        {
+          "name": "mechanical",
+          "source": 841546150,
+          "attenuation": "suppressed",
+          "gain": 0.097,
+          "facing": [[0, 1]],
+          "reach": [[0, 1]],
+          "pitch_cents": 10,
+          "clips": [
+            "media/enemy-fire/judge/758453036.ogg"
+          ]
+        }
+      ]
+    },
+    "marshal": {
+      "event": "Play_Wp_Gun_LeverSniper_Fire",
+      "layers": [
+        {
+          "name": "close_front",
+          "source": 810364712,
+          "attenuation": "sniper",
+          "gain": 0.342,
+          "facing": [[0, 1], [15, 1], [40, 0]],
+          "reach": [[55, 1], [60, 0]],
+          "clips": [
+            "media/enemy-fire/marshal/163589465.ogg",
+            "media/enemy-fire/marshal/1070987076.ogg",
+            "media/enemy-fire/marshal/386733548.ogg",
+            "media/enemy-fire/marshal/792439455.ogg"
+          ]
+        },
+        {
+          "name": "close_side",
+          "source": 75794877,
+          "attenuation": "sniper",
+          "gain": 0.272,
+          "facing": [[15, 0], [40, 1], [120, 1], [150, 0]],
+          "reach": [[50, 1], [60, 0]],
+          "clips": [
+            "media/enemy-fire/marshal/70560629.ogg",
+            "media/enemy-fire/marshal/930479142.ogg",
+            "media/enemy-fire/marshal/845358434.ogg",
+            "media/enemy-fire/marshal/674169300.ogg"
+          ]
+        },
+        {
+          "name": "close_rear",
+          "source": 481008561,
+          "attenuation": "sniper",
+          "gain": 0.272,
+          "facing": [[120, 0], [150, 1], [180, 1]],
+          "reach": [[50, 1], [60, 0]],
+          "clips": [
+            "media/enemy-fire/marshal/142276768.ogg",
+            "media/enemy-fire/marshal/650238447.ogg",
+            "media/enemy-fire/marshal/433876710.ogg",
+            "media/enemy-fire/marshal/253461996.ogg"
+          ]
+        },
+        {
+          "name": "far_front",
+          "source": 676702728,
+          "attenuation": "far",
+          "gain": 0.86,
+          "facing": [[0, 1], [15, 1], [40, 0]],
+          "reach": [[40, 0], [50, 1]],
+          "clips": [
+            "media/enemy-fire/marshal/1061040901.ogg",
+            "media/enemy-fire/marshal/434759330.ogg",
+            "media/enemy-fire/marshal/873691482.ogg",
+            "media/enemy-fire/marshal/156832951.ogg"
+          ]
+        },
+        {
+          "name": "far_side",
+          "source": 874965432,
+          "attenuation": "far",
+          "gain": 0.543,
+          "facing": [[10, 0], [25, 1], [120, 1], [150, 0]],
+          "reach": [[40, 0], [50, 1]],
+          "clips": [
+            "media/enemy-fire/marshal/630816876.ogg",
+            "media/enemy-fire/marshal/355239477.ogg",
+            "media/enemy-fire/marshal/210026477.ogg",
+            "media/enemy-fire/marshal/519202592.ogg"
+          ]
+        },
+        {
+          "name": "far_rear",
+          "source": 1060393141,
+          "attenuation": "far",
+          "gain": 0.543,
+          "facing": [[120, 0], [150, 1], [180, 1]],
+          "reach": [[40, 0], [50, 1]],
+          "clips": [
+            "media/enemy-fire/marshal/91920389.ogg",
+            "media/enemy-fire/marshal/1069494605.ogg",
+            "media/enemy-fire/marshal/699184492.ogg",
+            "media/enemy-fire/marshal/551816296.ogg"
+          ]
+        },
+        {
+          "name": "mechanical",
+          "source": 464225352,
+          "attenuation": "suppressed",
+          "gain": 0.086,
+          "facing": [[0, 1]],
+          "reach": [[0, 1]],
+          "pitch_cents": 10,
+          "clips": [
+            "media/enemy-fire/marshal/955106697.ogg"
+          ]
+        }
+      ]
+    },
+    "outlaw": {
+      "event": "Play_Wp_DoubleSniper_Fire1",
+      "layers": [
+        {
+          "name": "close_front",
+          "source": 434507578,
+          "attenuation": "sniper",
+          "gain": 0.272,
+          "facing": [[0, 1], [15, 1], [40, 0]],
+          "reach": [[45, 1], [55, 0]],
+          "clips": [
+            "media/enemy-fire/outlaw/748932440.ogg",
+            "media/enemy-fire/outlaw/997406305.ogg",
+            "media/enemy-fire/outlaw/325994352.ogg"
+          ]
+        },
+        {
+          "name": "close_side",
+          "source": 835313679,
+          "attenuation": "sniper",
+          "gain": 0.272,
+          "facing": [[15, 0], [40, 1], [120, 1], [150, 0]],
+          "reach": [[50, 1], [60, 0]],
+          "clips": [
+            "media/enemy-fire/outlaw/800364945.ogg",
+            "media/enemy-fire/outlaw/43079888.ogg",
+            "media/enemy-fire/outlaw/102287287.ogg"
+          ]
+        },
+        {
+          "name": "close_rear",
+          "source": 941974961,
+          "attenuation": "sniper",
+          "gain": 0.272,
+          "facing": [[120, 0], [150, 1], [180, 1]],
+          "reach": [[50, 1], [60, 0]],
+          "clips": [
+            "media/enemy-fire/outlaw/299244276.ogg",
+            "media/enemy-fire/outlaw/565551827.ogg",
+            "media/enemy-fire/outlaw/393949302.ogg"
+          ]
+        },
+        {
+          "name": "far_front",
+          "source": 422814051,
+          "attenuation": "far",
+          "gain": 0.86,
+          "facing": [[0, 1], [15, 1], [40, 0]],
+          "reach": [[40, 0], [50, 1]],
+          "clips": [
+            "media/enemy-fire/outlaw/402110304.ogg",
+            "media/enemy-fire/outlaw/431974633.ogg",
+            "media/enemy-fire/outlaw/203079683.ogg"
+          ]
+        },
+        {
+          "name": "far_side",
+          "source": 1019009695,
+          "attenuation": "far",
+          "gain": 0.543,
+          "facing": [[10, 0], [25, 1], [120, 1], [150, 0]],
+          "reach": [[40, 0], [50, 1]],
+          "clips": [
+            "media/enemy-fire/outlaw/226444669.ogg",
+            "media/enemy-fire/outlaw/403773985.ogg",
+            "media/enemy-fire/outlaw/1069968909.ogg"
+          ]
+        },
+        {
+          "name": "far_rear",
+          "source": 548416029,
+          "attenuation": "far",
+          "gain": 0.543,
+          "facing": [[120, 0], [150, 1], [180, 1]],
+          "reach": [[40, 0], [50, 1]],
+          "clips": [
+            "media/enemy-fire/outlaw/1072073093.ogg",
+            "media/enemy-fire/outlaw/435241635.ogg",
+            "media/enemy-fire/outlaw/403414531.ogg"
+          ]
+        },
+        {
+          "name": "mechanical",
+          "source": 792022784,
+          "attenuation": "suppressed",
+          "gain": 0.097,
+          "facing": [[0, 1]],
+          "reach": [[0, 1]],
+          "pitch_cents": 10,
+          "clips": [
+            "media/enemy-fire/outlaw/734998113.ogg"
+          ]
+        }
+      ]
+    },
+    "classic.alt": {
+      "event": "Play_Wp_Gun_Pistol_Tier1_Fire_Triple",
+      "layers": [
+        {
+          "name": "close_front",
+          "source": 256865553,
+          "attenuation": "close",
+          "gain": 0.272,
+          "facing": [[0, 1], [15, 1], [40, 0]],
+          "reach": [[45, 1], [55, 0]],
+          "clips": [
+            "media/enemy-fire/classic/485187003.ogg",
+            "media/enemy-fire/classic/992048349.ogg",
+            "media/enemy-fire/classic/745801285.ogg"
+          ]
+        },
+        {
+          "name": "close_side",
+          "source": 926160837,
+          "attenuation": "close",
+          "gain": 0.216,
+          "facing": [[15, 0], [40, 1], [120, 1], [150, 0]],
+          "reach": [[45, 1], [55, 0]],
+          "clips": [
+            "media/enemy-fire/classic/642065704.ogg",
+            "media/enemy-fire/classic/329628538.ogg",
+            "media/enemy-fire/classic/705934487.ogg"
+          ]
+        },
+        {
+          "name": "close_rear",
+          "source": 575900242,
+          "attenuation": "close",
+          "gain": 0.216,
+          "facing": [[120, 0], [150, 1], [180, 1]],
+          "reach": [[45, 1], [55, 0]],
+          "clips": [
+            "media/enemy-fire/classic/216512508.ogg",
+            "media/enemy-fire/classic/336080446.ogg",
+            "media/enemy-fire/classic/491349141.ogg"
+          ]
+        },
+        {
+          "name": "far_front",
+          "source": 33375902,
+          "attenuation": "far",
+          "gain": 0.272,
+          "facing": [[0, 1], [15, 1], [40, 0]],
+          "reach": [[40, 0], [50, 1]],
+          "clips": [
+            "media/enemy-fire/classic/666606050.ogg",
+            "media/enemy-fire/classic/992409126.ogg",
+            "media/enemy-fire/classic/236481720.ogg"
+          ]
+        },
+        {
+          "name": "far_side",
+          "source": 614608243,
+          "attenuation": "far",
+          "gain": 0.216,
+          "facing": [[10, 0], [25, 1], [120, 1], [150, 0]],
+          "reach": [[40, 0], [50, 1]],
+          "clips": [
+            "media/enemy-fire/classic/412553243.ogg",
+            "media/enemy-fire/classic/902020965.ogg",
+            "media/enemy-fire/classic/770184923.ogg"
+          ]
+        },
+        {
+          "name": "far_rear",
+          "source": 182143439,
+          "attenuation": "far",
+          "gain": 0.216,
+          "facing": [[120, 0], [150, 1], [180, 1]],
+          "reach": [[40, 0], [50, 1]],
+          "clips": [
+            "media/enemy-fire/classic/87478747.ogg",
+            "media/enemy-fire/classic/676970154.ogg",
+            "media/enemy-fire/classic/805727785.ogg"
+          ]
+        },
+        {
+          "name": "mechanical",
+          "source": 411254165,
+          "attenuation": "suppressed",
+          "gain": 0.086,
+          "facing": [[0, 1]],
+          "reach": [[0, 1]],
+          "pitch_cents": 10,
+          "clips": [
+            "media/enemy-fire/classic/677523516.ogg"
+          ]
+        }
+      ]
+    },
+    "bucky.alt": {
+      "event": "Play_Wp_Gun_Shotgun_Pump_Fire_Alt",
+      "layers": [
+        {
+          "name": "close_front",
+          "source": 909234976,
+          "attenuation": "close",
+          "gain": 0.216,
+          "facing": [[0, 1], [15, 1], [40, 0]],
+          "reach": [[45, 1], [55, 0]],
+          "clips": [
+            "media/enemy-fire/bucky/114008332.ogg",
+            "media/enemy-fire/bucky/773289638.ogg",
+            "media/enemy-fire/bucky/387715048.ogg"
+          ]
+        },
+        {
+          "name": "close_side",
+          "source": 331709845,
+          "attenuation": "close",
+          "gain": 0.172,
+          "facing": [[15, 0], [40, 1], [120, 1], [150, 0]],
+          "reach": [[45, 1], [55, 0]],
+          "clips": [
+            "media/enemy-fire/bucky/226370438.ogg",
+            "media/enemy-fire/bucky/943859857.ogg",
+            "media/enemy-fire/bucky/424852469.ogg"
+          ]
+        },
+        {
+          "name": "close_rear",
+          "source": 803095337,
+          "attenuation": "close",
+          "gain": 0.172,
+          "facing": [[120, 0], [150, 1], [180, 1]],
+          "reach": [[45, 1], [55, 0]],
+          "clips": [
+            "media/enemy-fire/bucky/35015320.ogg",
+            "media/enemy-fire/bucky/1039992769.ogg",
+            "media/enemy-fire/bucky/310045379.ogg"
+          ]
+        },
+        {
+          "name": "far_front",
+          "source": 313650832,
+          "attenuation": "far",
+          "gain": 0.216,
+          "facing": [[0, 1], [15, 1], [40, 0]],
+          "reach": [[40, 0], [50, 1]],
+          "clips": [
+            "media/enemy-fire/bucky/156328156.ogg",
+            "media/enemy-fire/bucky/587344443.ogg",
+            "media/enemy-fire/bucky/80701776.ogg"
+          ]
+        },
+        {
+          "name": "far_side",
+          "source": 69344896,
+          "attenuation": "far",
+          "gain": 0.172,
+          "facing": [[10, 0], [25, 1], [120, 1], [150, 0]],
+          "reach": [[40, 0], [50, 1]],
+          "clips": [
+            "media/enemy-fire/bucky/790295038.ogg",
+            "media/enemy-fire/bucky/527744304.ogg",
+            "media/enemy-fire/bucky/931417167.ogg"
+          ]
+        },
+        {
+          "name": "far_rear",
+          "source": 579948089,
+          "attenuation": "far",
+          "gain": 0.172,
+          "facing": [[120, 0], [150, 1], [180, 1]],
+          "reach": [[40, 0], [50, 1]],
+          "clips": [
+            "media/enemy-fire/bucky/720601525.ogg",
+            "media/enemy-fire/bucky/436536365.ogg",
+            "media/enemy-fire/bucky/525376158.ogg"
+          ]
+        }
+      ]
+    },
+    "bucky.burst": {
+      "event": "Play_Wp_Gun_Shotgun_Pump_Fire_Alt_RemoteBlast",
+      "layers": [
+        {
+          "name": "mechanical",
+          "source": 476223774,
+          "attenuation": "suppressed",
+          "gain": 0.077,
+          "facing": [[0, 1]],
+          "reach": [[0, 1]],
+          "pitch_cents": 10,
+          "clips": [
+            "media/enemy-fire/bucky/602142663.ogg"
+          ]
+        }
+      ]
+    },
+    "bulldog.burst1": {
+      "event": "Play_Wp_BurstRifle_Fire_BurstShot1",
+      "layers": [
+        {
+          "name": "close_front",
+          "source": 837325123,
+          "attenuation": "close",
+          "gain": 0.342,
+          "facing": [[0, 1], [15, 1], [40, 0]],
+          "reach": [[45, 1], [55, 0]],
+          "clips": [
+            "media/enemy-fire/bulldog/996862379.ogg",
+            "media/enemy-fire/bulldog/883467173.ogg",
+            "media/enemy-fire/bulldog/77032672.ogg",
+            "media/enemy-fire/bulldog/949525656.ogg",
+            "media/enemy-fire/bulldog/524272879.ogg"
+          ]
+        },
+        {
+          "name": "close_side",
+          "source": 931263410,
+          "attenuation": "close",
+          "gain": 0.272,
+          "facing": [[15, 0], [40, 1], [120, 1], [150, 0]],
+          "reach": [[45, 1], [55, 0]],
+          "clips": [
+            "media/enemy-fire/bulldog/1022037718.ogg",
+            "media/enemy-fire/bulldog/270308070.ogg",
+            "media/enemy-fire/bulldog/1053096308.ogg",
+            "media/enemy-fire/bulldog/922266390.ogg",
+            "media/enemy-fire/bulldog/281021152.ogg"
+          ]
+        },
+        {
+          "name": "close_rear",
+          "source": 890929346,
+          "attenuation": "close",
+          "gain": 0.272,
+          "facing": [[120, 0], [150, 1], [180, 1]],
+          "reach": [[45, 1], [55, 0]],
+          "clips": [
+            "media/enemy-fire/bulldog/205061723.ogg",
+            "media/enemy-fire/bulldog/817779519.ogg",
+            "media/enemy-fire/bulldog/682996670.ogg",
+            "media/enemy-fire/bulldog/399241279.ogg",
+            "media/enemy-fire/bulldog/17042030.ogg",
+            "media/enemy-fire/bulldog/1054545266.ogg"
+          ]
+        },
+        {
+          "name": "far_front",
+          "source": 825960864,
+          "attenuation": "far",
+          "gain": 0.342,
+          "facing": [[0, 1], [15, 1], [40, 0]],
+          "reach": [[40, 0], [50, 1]],
+          "clips": [
+            "media/enemy-fire/bulldog/811777436.ogg",
+            "media/enemy-fire/bulldog/78076390.ogg",
+            "media/enemy-fire/bulldog/249814679.ogg",
+            "media/enemy-fire/bulldog/867684380.ogg",
+            "media/enemy-fire/bulldog/475482582.ogg"
+          ]
+        },
+        {
+          "name": "far_side",
+          "source": 491316265,
+          "attenuation": "far",
+          "gain": 0.272,
+          "facing": [[10, 0], [25, 1], [120, 1], [150, 0]],
+          "reach": [[40, 0], [50, 1]],
+          "clips": [
+            "media/enemy-fire/bulldog/395799847.ogg",
+            "media/enemy-fire/bulldog/784484858.ogg",
+            "media/enemy-fire/bulldog/853848976.ogg",
+            "media/enemy-fire/bulldog/150210110.ogg",
+            "media/enemy-fire/bulldog/442760307.ogg"
+          ]
+        },
+        {
+          "name": "far_rear",
+          "source": 637453239,
+          "attenuation": "far",
+          "gain": 0.272,
+          "facing": [[120, 0], [150, 1], [180, 1]],
+          "reach": [[40, 0], [50, 1]],
+          "clips": [
+            "media/enemy-fire/bulldog/1058724466.ogg",
+            "media/enemy-fire/bulldog/494716171.ogg",
+            "media/enemy-fire/bulldog/804447277.ogg",
+            "media/enemy-fire/bulldog/897892519.ogg",
+            "media/enemy-fire/bulldog/657986229.ogg"
+          ]
+        },
+        {
+          "name": "crack",
+          "source": 401094433,
+          "attenuation": "a264313533",
+          "gain": 0.216,
+          "facing": [[0, 1]],
+          "reach": [[0, 1]],
+          "delay": 0.03,
+          "clips": [
+            "media/enemy-fire/bulldog/454890668.ogg",
+            "media/enemy-fire/bulldog/1033051696.ogg",
+            "media/enemy-fire/bulldog/324251867.ogg",
+            "media/enemy-fire/bulldog/960377572.ogg"
+          ]
+        },
+        {
+          "name": "mechanical",
+          "source": 696012079,
+          "attenuation": "suppressed",
+          "gain": 0.097,
+          "facing": [[0, 1]],
+          "reach": [[0, 1]],
+          "pitch_cents": 10,
+          "clips": [
+            "media/enemy-fire/bulldog/339004271.ogg"
+          ]
+        }
+      ]
+    },
+    "bulldog.burst2": {
+      "event": "Play_Wp_BurstRifle_Fire_BurstShot2",
+      "layers": [
+        {
+          "name": "close_front",
+          "source": 433216715,
+          "attenuation": "close",
+          "gain": 0.342,
+          "facing": [[0, 1], [15, 1], [40, 0]],
+          "reach": [[45, 1], [55, 0]],
+          "clips": [
+            "media/enemy-fire/bulldog/949525656.ogg",
+            "media/enemy-fire/bulldog/77032672.ogg",
+            "media/enemy-fire/bulldog/524272879.ogg",
+            "media/enemy-fire/bulldog/883467173.ogg",
+            "media/enemy-fire/bulldog/996862379.ogg"
+          ]
+        },
+        {
+          "name": "close_side",
+          "source": 79861461,
+          "attenuation": "close",
+          "gain": 0.272,
+          "facing": [[15, 0], [40, 1], [120, 1], [150, 0]],
+          "reach": [[45, 1], [55, 0]],
+          "clips": [
+            "media/enemy-fire/bulldog/1053096308.ogg",
+            "media/enemy-fire/bulldog/1022037718.ogg",
+            "media/enemy-fire/bulldog/922266390.ogg",
+            "media/enemy-fire/bulldog/270308070.ogg",
+            "media/enemy-fire/bulldog/281021152.ogg"
+          ]
+        },
+        {
+          "name": "close_rear",
+          "source": 78130503,
+          "attenuation": "close",
+          "gain": 0.272,
+          "facing": [[120, 0], [150, 1], [180, 1]],
+          "reach": [[45, 1], [55, 0]],
+          "clips": [
+            "media/enemy-fire/bulldog/205061723.ogg",
+            "media/enemy-fire/bulldog/682996670.ogg",
+            "media/enemy-fire/bulldog/17042030.ogg",
+            "media/enemy-fire/bulldog/1054545266.ogg",
+            "media/enemy-fire/bulldog/399241279.ogg",
+            "media/enemy-fire/bulldog/817779519.ogg"
+          ]
+        },
+        {
+          "name": "far_front",
+          "source": 103119253,
+          "attenuation": "far",
+          "gain": 0.342,
+          "facing": [[0, 1], [15, 1], [40, 0]],
+          "reach": [[40, 0], [50, 1]],
+          "clips": [
+            "media/enemy-fire/bulldog/867684380.ogg",
+            "media/enemy-fire/bulldog/811777436.ogg",
+            "media/enemy-fire/bulldog/78076390.ogg",
+            "media/enemy-fire/bulldog/249814679.ogg",
+            "media/enemy-fire/bulldog/475482582.ogg"
+          ]
+        },
+        {
+          "name": "far_side",
+          "source": 370417279,
+          "attenuation": "far",
+          "gain": 0.272,
+          "facing": [[10, 0], [25, 1], [120, 1], [150, 0]],
+          "reach": [[40, 0], [50, 1]],
+          "clips": [
+            "media/enemy-fire/bulldog/150210110.ogg",
+            "media/enemy-fire/bulldog/784484858.ogg",
+            "media/enemy-fire/bulldog/395799847.ogg",
+            "media/enemy-fire/bulldog/853848976.ogg",
+            "media/enemy-fire/bulldog/442760307.ogg"
+          ]
+        },
+        {
+          "name": "far_rear",
+          "source": 434042911,
+          "attenuation": "far",
+          "gain": 0.272,
+          "facing": [[120, 0], [150, 1], [180, 1]],
+          "reach": [[40, 0], [50, 1]],
+          "clips": [
+            "media/enemy-fire/bulldog/804447277.ogg",
+            "media/enemy-fire/bulldog/657986229.ogg",
+            "media/enemy-fire/bulldog/1058724466.ogg",
+            "media/enemy-fire/bulldog/494716171.ogg",
+            "media/enemy-fire/bulldog/897892519.ogg"
+          ]
+        },
+        {
+          "name": "crack",
+          "source": 107167982,
+          "attenuation": "a264313533",
+          "gain": 0.121,
+          "facing": [[0, 1]],
+          "reach": [[0, 1]],
+          "delay": 0.03,
+          "clips": [
+            "media/enemy-fire/bulldog/1033051696.ogg",
+            "media/enemy-fire/bulldog/454890668.ogg",
+            "media/enemy-fire/bulldog/324251867.ogg",
+            "media/enemy-fire/bulldog/960377572.ogg"
+          ]
+        },
+        {
+          "name": "mechanical",
+          "source": 696012079,
+          "attenuation": "suppressed",
+          "gain": 0.097,
+          "facing": [[0, 1]],
+          "reach": [[0, 1]],
+          "pitch_cents": 10,
+          "clips": [
+            "media/enemy-fire/bulldog/339004271.ogg"
+          ]
+        }
+      ]
+    },
+    "bulldog.burst3": {
+      "event": "Play_Wp_BurstRifle_Fire_BurstShot3",
+      "layers": [
+        {
+          "name": "close_front",
+          "source": 585311118,
+          "attenuation": "close",
+          "gain": 0.342,
+          "facing": [[0, 1], [15, 1], [40, 0]],
+          "reach": [[45, 1], [55, 0]],
+          "clips": [
+            "media/enemy-fire/bulldog/896399197.ogg",
+            "media/enemy-fire/bulldog/556639448.ogg",
+            "media/enemy-fire/bulldog/386638469.ogg",
+            "media/enemy-fire/bulldog/505991933.ogg",
+            "media/enemy-fire/bulldog/757041313.ogg"
+          ]
+        },
+        {
+          "name": "close_side",
+          "source": 655812716,
+          "attenuation": "close",
+          "gain": 0.272,
+          "facing": [[15, 0], [40, 1], [120, 1], [150, 0]],
+          "reach": [[45, 1], [55, 0]],
+          "clips": [
+            "media/enemy-fire/bulldog/265592065.ogg",
+            "media/enemy-fire/bulldog/60701949.ogg",
+            "media/enemy-fire/bulldog/1020165591.ogg",
+            "media/enemy-fire/bulldog/698025053.ogg",
+            "media/enemy-fire/bulldog/721103611.ogg"
+          ]
+        },
+        {
+          "name": "close_rear",
+          "source": 844036642,
+          "attenuation": "close",
+          "gain": 0.342,
+          "facing": [[120, 0], [150, 1], [180, 1]],
+          "reach": [[45, 1], [55, 0]],
+          "clips": [
+            "media/enemy-fire/bulldog/61758392.ogg",
+            "media/enemy-fire/bulldog/492171538.ogg",
+            "media/enemy-fire/bulldog/750986363.ogg",
+            "media/enemy-fire/bulldog/211916246.ogg",
+            "media/enemy-fire/bulldog/734429782.ogg"
+          ]
+        },
+        {
+          "name": "far_front",
+          "source": 932020134,
+          "attenuation": "far",
+          "gain": 0.342,
+          "facing": [[0, 1], [15, 1], [40, 0]],
+          "reach": [[40, 0], [50, 1]],
+          "clips": [
+            "media/enemy-fire/bulldog/857644647.ogg",
+            "media/enemy-fire/bulldog/388135705.ogg",
+            "media/enemy-fire/bulldog/666885361.ogg",
+            "media/enemy-fire/bulldog/328862350.ogg",
+            "media/enemy-fire/bulldog/197284008.ogg"
+          ]
+        },
+        {
+          "name": "far_side",
+          "source": 332084184,
+          "attenuation": "far",
+          "gain": 0.272,
+          "facing": [[10, 0], [25, 1], [120, 1], [150, 0]],
+          "reach": [[40, 0], [50, 1]],
+          "clips": [
+            "media/enemy-fire/bulldog/885237723.ogg",
+            "media/enemy-fire/bulldog/305862716.ogg",
+            "media/enemy-fire/bulldog/914813819.ogg",
+            "media/enemy-fire/bulldog/755120699.ogg",
+            "media/enemy-fire/bulldog/620745450.ogg"
+          ]
+        },
+        {
+          "name": "far_rear",
+          "source": 315344747,
+          "attenuation": "far",
+          "gain": 0.272,
+          "facing": [[120, 0], [150, 1], [180, 1]],
+          "reach": [[40, 0], [50, 1]],
+          "clips": [
+            "media/enemy-fire/bulldog/474223775.ogg",
+            "media/enemy-fire/bulldog/961360069.ogg",
+            "media/enemy-fire/bulldog/840884566.ogg",
+            "media/enemy-fire/bulldog/462973942.ogg",
+            "media/enemy-fire/bulldog/147009198.ogg"
+          ]
+        },
+        {
+          "name": "crack",
+          "source": 798494038,
+          "attenuation": "a264313533",
+          "gain": 0.097,
+          "facing": [[0, 1]],
+          "reach": [[0, 1]],
+          "delay": 0.03,
+          "clips": [
+            "media/enemy-fire/bulldog/823719400.ogg",
+            "media/enemy-fire/bulldog/470629775.ogg",
+            "media/enemy-fire/bulldog/751570537.ogg",
+            "media/enemy-fire/bulldog/887403777.ogg"
+          ]
+        },
+        {
+          "name": "mechanical",
+          "source": 108419020,
+          "attenuation": "suppressed",
+          "gain": 0.097,
+          "facing": [[0, 1]],
+          "reach": [[0, 1]],
+          "pitch_cents": 10,
+          "clips": [
+            "media/enemy-fire/bulldog/22486892.ogg"
+          ]
+        }
+      ]
+    },
+    "outlaw.second": {
+      "event": "Play_Wp_DoubleSniper_Fire2",
+      "layers": [
+        {
+          "name": "close_front",
+          "source": 733995012,
+          "attenuation": "sniper",
+          "gain": 0.272,
+          "facing": [[0, 1], [15, 1], [40, 0]],
+          "reach": [[45, 1], [55, 0]],
+          "clips": [
+            "media/enemy-fire/outlaw/331054232.ogg",
+            "media/enemy-fire/outlaw/369707679.ogg",
+            "media/enemy-fire/outlaw/969472626.ogg"
+          ]
+        },
+        {
+          "name": "close_side",
+          "source": 232565521,
+          "attenuation": "sniper",
+          "gain": 0.272,
+          "facing": [[15, 0], [40, 1], [120, 1], [150, 0]],
+          "reach": [[50, 1], [60, 0]],
+          "clips": [
+            "media/enemy-fire/outlaw/1011334939.ogg",
+            "media/enemy-fire/outlaw/896712620.ogg",
+            "media/enemy-fire/outlaw/39063125.ogg"
+          ]
+        },
+        {
+          "name": "close_rear",
+          "source": 727784217,
+          "attenuation": "sniper",
+          "gain": 0.272,
+          "facing": [[120, 0], [150, 1], [180, 1]],
+          "reach": [[50, 1], [60, 0]],
+          "clips": [
+            "media/enemy-fire/outlaw/185144449.ogg",
+            "media/enemy-fire/outlaw/542257494.ogg",
+            "media/enemy-fire/outlaw/552538989.ogg"
+          ]
+        },
+        {
+          "name": "far_front",
+          "source": 540393924,
+          "attenuation": "far",
+          "gain": 0.86,
+          "facing": [[0, 1], [15, 1], [40, 0]],
+          "reach": [[40, 0], [50, 1]],
+          "clips": [
+            "media/enemy-fire/outlaw/88551833.ogg",
+            "media/enemy-fire/outlaw/1056931490.ogg",
+            "media/enemy-fire/outlaw/504002468.ogg"
+          ]
+        },
+        {
+          "name": "far_side",
+          "source": 138390331,
+          "attenuation": "far",
+          "gain": 0.543,
+          "facing": [[10, 0], [25, 1], [120, 1], [150, 0]],
+          "reach": [[40, 0], [50, 1]],
+          "clips": [
+            "media/enemy-fire/outlaw/329356617.ogg",
+            "media/enemy-fire/outlaw/457051111.ogg",
+            "media/enemy-fire/outlaw/621178728.ogg"
+          ]
+        },
+        {
+          "name": "far_rear",
+          "source": 1018751871,
+          "attenuation": "far",
+          "gain": 0.543,
+          "facing": [[120, 0], [150, 1], [180, 1]],
+          "reach": [[40, 0], [50, 1]],
+          "clips": [
+            "media/enemy-fire/outlaw/616467548.ogg",
+            "media/enemy-fire/outlaw/642770750.ogg",
+            "media/enemy-fire/outlaw/910035736.ogg"
+          ]
+        },
+        {
+          "name": "mechanical",
+          "source": 541575033,
+          "attenuation": "suppressed",
+          "gain": 0.097,
+          "facing": [[0, 1]],
+          "reach": [[0, 1]],
+          "pitch_cents": 10,
+          "clips": [
+            "media/enemy-fire/outlaw/61325376.ogg"
+          ]
+        }
+      ]
+    },
+    "stinger.last": {
+      "event": "Play_Wp_Vector_Last_Fire",
+      "layers": [
+        {
+          "name": "close_front",
+          "source": 159355614,
+          "attenuation": "close",
+          "gain": 0.342,
+          "facing": [[0, 1], [15, 1], [40, 0]],
+          "reach": [[45, 1], [55, 0]],
+          "clips": [
+            "media/enemy-fire/stinger/851889794.ogg",
+            "media/enemy-fire/stinger/838502976.ogg",
+            "media/enemy-fire/stinger/573557373.ogg",
+            "media/enemy-fire/stinger/125102142.ogg",
+            "media/enemy-fire/stinger/71383848.ogg"
+          ]
+        },
+        {
+          "name": "close_side",
+          "source": 940487471,
+          "attenuation": "close",
+          "gain": 0.272,
+          "facing": [[15, 0], [40, 1], [120, 1], [150, 0]],
+          "reach": [[45, 1], [55, 0]],
+          "clips": [
+            "media/enemy-fire/stinger/813331685.ogg",
+            "media/enemy-fire/stinger/638877886.ogg",
+            "media/enemy-fire/stinger/637674627.ogg",
+            "media/enemy-fire/stinger/689597615.ogg",
+            "media/enemy-fire/stinger/665247946.ogg"
+          ]
+        },
+        {
+          "name": "close_rear",
+          "source": 492853260,
+          "attenuation": "close",
+          "gain": 0.272,
+          "facing": [[120, 0], [150, 1], [180, 1]],
+          "reach": [[45, 1], [55, 0]],
+          "clips": [
+            "media/enemy-fire/stinger/714368663.ogg",
+            "media/enemy-fire/stinger/401785630.ogg",
+            "media/enemy-fire/stinger/378377128.ogg",
+            "media/enemy-fire/stinger/920223212.ogg",
+            "media/enemy-fire/stinger/843242407.ogg"
+          ]
+        },
+        {
+          "name": "far_front",
+          "source": 1073215954,
+          "attenuation": "far",
+          "gain": 0.342,
+          "facing": [[0, 1], [15, 1], [40, 0]],
+          "reach": [[40, 0], [50, 1]],
+          "clips": [
+            "media/enemy-fire/stinger/195911706.ogg",
+            "media/enemy-fire/stinger/350192872.ogg",
+            "media/enemy-fire/stinger/600101030.ogg",
+            "media/enemy-fire/stinger/786785496.ogg",
+            "media/enemy-fire/stinger/123827623.ogg"
+          ]
+        },
+        {
+          "name": "far_side",
+          "source": 594102213,
+          "attenuation": "far",
+          "gain": 0.272,
+          "facing": [[10, 0], [25, 1], [120, 1], [150, 0]],
+          "reach": [[40, 0], [50, 1]],
+          "clips": [
+            "media/enemy-fire/stinger/170794941.ogg",
+            "media/enemy-fire/stinger/122966472.ogg",
+            "media/enemy-fire/stinger/255690116.ogg",
+            "media/enemy-fire/stinger/93528501.ogg",
+            "media/enemy-fire/stinger/1051832376.ogg"
+          ]
+        },
+        {
+          "name": "far_rear",
+          "source": 472345926,
+          "attenuation": "far",
+          "gain": 0.272,
+          "facing": [[120, 0], [150, 1], [180, 1]],
+          "reach": [[40, 0], [50, 1]],
+          "clips": [
+            "media/enemy-fire/stinger/129583089.ogg",
+            "media/enemy-fire/stinger/963452054.ogg",
+            "media/enemy-fire/stinger/313925157.ogg",
+            "media/enemy-fire/stinger/944673056.ogg",
+            "media/enemy-fire/stinger/571500721.ogg"
+          ]
+        },
+        {
+          "name": "crack",
+          "source": 579297565,
+          "attenuation": "a264313533",
+          "gain": 0.086,
+          "facing": [[0, 1]],
+          "reach": [[0, 1]],
+          "delay": 0.05,
+          "clips": [
+            "media/enemy-fire/stinger/850502620.ogg",
+            "media/enemy-fire/stinger/599707000.ogg",
+            "media/enemy-fire/stinger/572323391.ogg",
+            "media/enemy-fire/stinger/406092097.ogg",
+            "media/enemy-fire/stinger/919883992.ogg"
+          ]
+        },
+        {
+          "name": "mechanical",
+          "source": 623216996,
+          "attenuation": "suppressed",
+          "gain": 0.009,
+          "facing": [[0, 1]],
+          "reach": [[0, 1]],
+          "pitch_cents": 10,
+          "clips": [
+            "media/enemy-fire/stinger/374427821.ogg"
+          ]
+        }
+      ]
+    },
+    "operator": {
+      "event": "Play_Wp_Gun_Sniper_Operator_Fire",
+      "layers": [
+        {
+          "name": "close_front",
+          "source": 378519341,
+          "attenuation": "sniper",
+          "gain": 0.342,
+          "facing": [[0, 1], [15, 1], [40, 0]],
+          "reach": [[45, 1], [55, 0]],
+          "clips": [
+            "media/enemy-fire/operator/840153220.ogg",
+            "media/enemy-fire/operator/703169325.ogg",
+            "media/enemy-fire/operator/1056573158.ogg"
+          ]
+        },
+        {
+          "name": "close_side",
+          "source": 1029312026,
+          "attenuation": "sniper",
+          "gain": 0.272,
+          "facing": [[15, 0], [40, 1], [120, 1], [150, 0]],
+          "reach": [[50, 1], [60, 0]],
+          "clips": [
+            "media/enemy-fire/operator/8961077.ogg",
+            "media/enemy-fire/operator/295099210.ogg",
+            "media/enemy-fire/operator/105874428.ogg"
+          ]
+        },
+        {
+          "name": "close_rear",
+          "source": 462190411,
+          "attenuation": "sniper",
+          "gain": 0.272,
+          "facing": [[120, 0], [150, 1], [180, 1]],
+          "reach": [[50, 1], [60, 0]],
+          "clips": [
+            "media/enemy-fire/operator/217721296.ogg",
+            "media/enemy-fire/operator/412163592.ogg",
+            "media/enemy-fire/operator/637609312.ogg"
+          ]
+        },
+        {
+          "name": "far_front",
+          "source": 21339721,
+          "attenuation": "far",
+          "gain": 0.86,
+          "facing": [[0, 1], [15, 1], [40, 0]],
+          "reach": [[40, 0], [50, 1]],
+          "clips": [
+            "media/enemy-fire/operator/374166425.ogg",
+            "media/enemy-fire/operator/835221712.ogg",
+            "media/enemy-fire/operator/1049029177.ogg"
+          ]
+        },
+        {
+          "name": "far_side",
+          "source": 248459222,
+          "attenuation": "far",
+          "gain": 0.543,
+          "facing": [[10, 0], [25, 1], [120, 1], [150, 0]],
+          "reach": [[40, 0], [50, 1]],
+          "clips": [
+            "media/enemy-fire/operator/473952143.ogg",
+            "media/enemy-fire/operator/591321763.ogg",
+            "media/enemy-fire/operator/845197578.ogg"
+          ]
+        },
+        {
+          "name": "far_rear",
+          "source": 570166585,
+          "attenuation": "far",
+          "gain": 0.543,
+          "facing": [[120, 0], [150, 1], [180, 1]],
+          "reach": [[40, 0], [50, 1]],
+          "clips": [
+            "media/enemy-fire/operator/1040214597.ogg",
+            "media/enemy-fire/operator/755495814.ogg",
+            "media/enemy-fire/operator/854890764.ogg"
+          ]
+        },
+        {
+          "name": "mechanical",
+          "source": 957287932,
+          "attenuation": "suppressed",
+          "gain": 0.097,
+          "facing": [[0, 1]],
+          "reach": [[0, 1]],
+          "pitch_cents": 10,
+          "clips": [
+            "media/enemy-fire/operator/706703117.ogg"
+          ]
+        }
+      ]
+    },
+    "headhunter": {
+      "event": "Play_Wp_HeadHunter_Fire",
+      "layers": [
+        {
+          "name": "close_front",
+          "source": 441523427,
+          "attenuation": "close",
+          "gain": 0.342,
+          "facing": [[0, 1], [15, 1], [40, 0]],
+          "reach": [[45, 1], [55, 0]],
+          "clips": [
+            "media/enemy-fire/headhunter/40491855.ogg",
+            "media/enemy-fire/headhunter/841046460.ogg",
+            "media/enemy-fire/headhunter/363465221.ogg",
+            "media/enemy-fire/headhunter/334439210.ogg"
+          ]
+        },
+        {
+          "name": "close_side",
+          "source": 351843820,
+          "attenuation": "close",
+          "gain": 0.272,
+          "facing": [[15, 0], [40, 1], [120, 1], [150, 0]],
+          "reach": [[45, 1], [55, 0]],
+          "clips": [
+            "media/enemy-fire/headhunter/874540473.ogg",
+            "media/enemy-fire/headhunter/144274541.ogg",
+            "media/enemy-fire/headhunter/595712800.ogg",
+            "media/enemy-fire/headhunter/225204415.ogg"
+          ]
+        },
+        {
+          "name": "close_rear",
+          "source": 906869783,
+          "attenuation": "close",
+          "gain": 0.272,
+          "facing": [[120, 0], [150, 1], [180, 1]],
+          "reach": [[45, 1], [55, 0]],
+          "clips": [
+            "media/enemy-fire/headhunter/750484542.ogg",
+            "media/enemy-fire/headhunter/919953898.ogg",
+            "media/enemy-fire/headhunter/328180135.ogg",
+            "media/enemy-fire/headhunter/1047749079.ogg"
+          ]
+        },
+        {
+          "name": "far_front",
+          "source": 630631336,
+          "attenuation": "far",
+          "gain": 0.342,
+          "facing": [[0, 1], [15, 1], [40, 0]],
+          "reach": [[40, 0], [50, 1]],
+          "clips": [
+            "media/enemy-fire/headhunter/575432196.ogg",
+            "media/enemy-fire/headhunter/511508541.ogg",
+            "media/enemy-fire/headhunter/668722085.ogg",
+            "media/enemy-fire/headhunter/201478562.ogg"
+          ]
+        },
+        {
+          "name": "far_side",
+          "source": 138954678,
+          "attenuation": "far",
+          "gain": 0.272,
+          "facing": [[10, 0], [25, 1], [120, 1], [150, 0]],
+          "reach": [[40, 0], [50, 1]],
+          "clips": [
+            "media/enemy-fire/headhunter/828857596.ogg",
+            "media/enemy-fire/headhunter/26343745.ogg",
+            "media/enemy-fire/headhunter/58682500.ogg",
+            "media/enemy-fire/headhunter/1051022336.ogg"
+          ]
+        },
+        {
+          "name": "far_rear",
+          "source": 95412014,
+          "attenuation": "far",
+          "gain": 0.272,
+          "facing": [[120, 0], [150, 1], [180, 1]],
+          "reach": [[40, 0], [50, 1]],
+          "clips": [
+            "media/enemy-fire/headhunter/943305551.ogg",
+            "media/enemy-fire/headhunter/13756520.ogg",
+            "media/enemy-fire/headhunter/207715669.ogg",
+            "media/enemy-fire/headhunter/625214080.ogg"
+          ]
+        },
+        {
+          "name": "mechanical",
+          "source": 474083616,
+          "attenuation": "suppressed",
+          "gain": 0.097,
+          "facing": [[0, 1]],
+          "reach": [[0, 1]],
+          "pitch_cents": 10,
+          "clips": [
+            "media/enemy-fire/headhunter/1035488716.ogg"
+          ]
+        }
+      ]
+    },
+    "tourdeforce": {
+      "event": "Play_Wp_TourDeForce_Fire",
+      "layers": [
+        {
+          "name": "close_front",
+          "source": 862586389,
+          "attenuation": "sniper",
+          "gain": 0.342,
+          "facing": [[0, 1], [15, 1], [40, 0]],
+          "reach": [[45, 1], [55, 0]],
+          "clips": [
+            "media/enemy-fire/tourdeforce/784657451.ogg",
+            "media/enemy-fire/tourdeforce/656078227.ogg",
+            "media/enemy-fire/tourdeforce/887140153.ogg"
+          ]
+        },
+        {
+          "name": "close_side",
+          "source": 1008039814,
+          "attenuation": "sniper",
+          "gain": 0.272,
+          "facing": [[15, 0], [40, 1], [120, 1], [150, 0]],
+          "reach": [[50, 1], [60, 0]],
+          "clips": [
+            "media/enemy-fire/tourdeforce/228777461.ogg",
+            "media/enemy-fire/tourdeforce/571310168.ogg",
+            "media/enemy-fire/tourdeforce/33633.ogg"
+          ]
+        },
+        {
+          "name": "close_rear",
+          "source": 656192419,
+          "attenuation": "sniper",
+          "gain": 0.272,
+          "facing": [[120, 0], [150, 1], [180, 1]],
+          "reach": [[50, 1], [60, 0]],
+          "clips": [
+            "media/enemy-fire/tourdeforce/878329773.ogg",
+            "media/enemy-fire/tourdeforce/109263135.ogg",
+            "media/enemy-fire/tourdeforce/323911347.ogg"
+          ]
+        },
+        {
+          "name": "far_front",
+          "source": 1005193833,
+          "attenuation": "far",
+          "gain": 0.86,
+          "facing": [[0, 1], [15, 1], [40, 0]],
+          "reach": [[40, 0], [50, 1]],
+          "clips": [
+            "media/enemy-fire/tourdeforce/798579223.ogg",
+            "media/enemy-fire/tourdeforce/844588945.ogg",
+            "media/enemy-fire/tourdeforce/252130938.ogg"
+          ]
+        },
+        {
+          "name": "far_side",
+          "source": 104354454,
+          "attenuation": "far",
+          "gain": 0.543,
+          "facing": [[10, 0], [25, 1], [120, 1], [150, 0]],
+          "reach": [[40, 0], [50, 1]],
+          "clips": [
+            "media/enemy-fire/tourdeforce/487256018.ogg",
+            "media/enemy-fire/tourdeforce/194348840.ogg",
+            "media/enemy-fire/tourdeforce/1005615266.ogg"
+          ]
+        },
+        {
+          "name": "far_rear",
+          "source": 631690016,
+          "attenuation": "far",
+          "gain": 0.543,
+          "facing": [[120, 0], [150, 1], [180, 1]],
+          "reach": [[40, 0], [50, 1]],
+          "clips": [
+            "media/enemy-fire/tourdeforce/298182844.ogg",
+            "media/enemy-fire/tourdeforce/538344992.ogg",
+            "media/enemy-fire/tourdeforce/765885439.ogg"
+          ]
+        },
+        {
+          "name": "mechanical",
+          "source": 319075501,
+          "attenuation": "suppressed",
+          "gain": 0.097,
+          "facing": [[0, 1]],
+          "reach": [[0, 1]],
+          "delay": 0.016,
+          "pitch_cents": 10,
+          "clips": [
+            "media/enemy-fire/tourdeforce/706703117.ogg"
+          ]
+        }
+      ]
+    },
+    "bladestorm": {
+      "event": "Play_Wushu_AbilX_Cast_Dagger",
+      "layers": [
+        {
+          "name": "throw",
+          "source": 430714079,
+          "attenuation": "a2557468",
+          "gain": 0.172,
+          "facing": [[0, 1]],
+          "reach": [[0, 1]],
+          "clips": [
+            "media/enemy-fire/bladestorm/572894144.ogg",
+            "media/enemy-fire/bladestorm/63875052.ogg",
+            "media/enemy-fire/bladestorm/474526995.ogg",
+            "media/enemy-fire/bladestorm/15752340.ogg"
+          ]
+        }
+      ]
+    },
+    "bladestorm.alt1": {
+      "event": "Play_Wushu_AbilX_Cast_Dagger_Multi",
+      "layers": [
+        {
+          "name": "throw",
+          "source": 567940384,
+          "attenuation": "a2557468",
+          "gain": 0.121,
+          "facing": [[0, 1]],
+          "reach": [[0, 1]],
+          "clips": [
+            "media/enemy-fire/bladestorm/15752340.ogg",
+            "media/enemy-fire/bladestorm/572894144.ogg",
+            "media/enemy-fire/bladestorm/63875052.ogg",
+            "media/enemy-fire/bladestorm/474526995.ogg"
+          ]
+        },
+        {
+          "name": "daggers",
+          "source": 895876170,
+          "attenuation": "a2557468",
+          "gain": 0.121,
+          "facing": [[0, 1]],
+          "reach": [[0, 1]],
+          "clips": [
+            "media/enemy-fire/bladestorm/230386379.ogg"
+          ]
+        },
+        {
+          "name": "tail",
+          "source": 895876170,
+          "attenuation": "a2557468",
+          "gain": 0.121,
+          "facing": [[0, 1]],
+          "reach": [[0, 1]],
+          "delay": 0.04,
+          "clips": [
+            "media/enemy-fire/bladestorm/449732843.ogg"
+          ]
+        }
+      ]
+    },
+    "bladestorm.alt2": {
+      "event": "Play_Wushu_AbilX_Cast_Dagger_Multi",
+      "layers": [
+        {
+          "name": "throw",
+          "source": 567940384,
+          "attenuation": "a2557468",
+          "gain": 0.121,
+          "facing": [[0, 1]],
+          "reach": [[0, 1]],
+          "clips": [
+            "media/enemy-fire/bladestorm/15752340.ogg",
+            "media/enemy-fire/bladestorm/572894144.ogg",
+            "media/enemy-fire/bladestorm/63875052.ogg",
+            "media/enemy-fire/bladestorm/474526995.ogg"
+          ]
+        },
+        {
+          "name": "daggers",
+          "source": 456982895,
+          "attenuation": "a2557468",
+          "gain": 0.121,
+          "facing": [[0, 1]],
+          "reach": [[0, 1]],
+          "clips": [
+            "media/enemy-fire/bladestorm/36235986.ogg"
+          ]
+        },
+        {
+          "name": "tail",
+          "source": 456982895,
+          "attenuation": "a2557468",
+          "gain": 0.121,
+          "facing": [[0, 1]],
+          "reach": [[0, 1]],
+          "delay": 0.05,
+          "clips": [
+            "media/enemy-fire/bladestorm/449732843.ogg"
+          ]
+        }
+      ]
+    },
+    "bladestorm.alt3": {
+      "event": "Play_Wushu_AbilX_Cast_Dagger_Multi",
+      "layers": [
+        {
+          "name": "throw",
+          "source": 567940384,
+          "attenuation": "a2557468",
+          "gain": 0.121,
+          "facing": [[0, 1]],
+          "reach": [[0, 1]],
+          "clips": [
+            "media/enemy-fire/bladestorm/15752340.ogg",
+            "media/enemy-fire/bladestorm/572894144.ogg",
+            "media/enemy-fire/bladestorm/63875052.ogg",
+            "media/enemy-fire/bladestorm/474526995.ogg"
+          ]
+        },
+        {
+          "name": "daggers",
+          "source": 459038337,
+          "attenuation": "a2557468",
+          "gain": 0.121,
+          "facing": [[0, 1]],
+          "reach": [[0, 1]],
+          "clips": [
+            "media/enemy-fire/bladestorm/924596605.ogg"
+          ]
+        },
+        {
+          "name": "tail",
+          "source": 459038337,
+          "attenuation": "a2557468",
+          "gain": 0.121,
+          "facing": [[0, 1]],
+          "reach": [[0, 1]],
+          "delay": 0.06,
+          "clips": [
+            "media/enemy-fire/bladestorm/449732843.ogg"
+          ]
+        }
+      ]
+    },
+    "bladestorm.alt4": {
+      "event": "Play_Wushu_AbilX_Cast_Dagger_Multi",
+      "layers": [
+        {
+          "name": "throw",
+          "source": 567940384,
+          "attenuation": "a2557468",
+          "gain": 0.121,
+          "facing": [[0, 1]],
+          "reach": [[0, 1]],
+          "clips": [
+            "media/enemy-fire/bladestorm/15752340.ogg",
+            "media/enemy-fire/bladestorm/572894144.ogg",
+            "media/enemy-fire/bladestorm/63875052.ogg",
+            "media/enemy-fire/bladestorm/474526995.ogg"
+          ]
+        },
+        {
+          "name": "daggers",
+          "source": 294104247,
+          "attenuation": "a2557468",
+          "gain": 0.121,
+          "facing": [[0, 1]],
+          "reach": [[0, 1]],
+          "clips": [
+            "media/enemy-fire/bladestorm/614809464.ogg"
+          ]
+        },
+        {
+          "name": "tail",
+          "source": 294104247,
+          "attenuation": "a2557468",
+          "gain": 0.121,
+          "facing": [[0, 1]],
+          "reach": [[0, 1]],
+          "delay": 0.07,
+          "clips": [
+            "media/enemy-fire/bladestorm/449732843.ogg"
+          ]
+        }
+      ]
+    },
+    "bladestorm.alt5": {
+      "event": "Play_Wushu_AbilX_Cast_Dagger_Multi",
+      "layers": [
+        {
+          "name": "throw",
+          "source": 567940384,
+          "attenuation": "a2557468",
+          "gain": 0.121,
+          "facing": [[0, 1]],
+          "reach": [[0, 1]],
+          "clips": [
+            "media/enemy-fire/bladestorm/15752340.ogg",
+            "media/enemy-fire/bladestorm/572894144.ogg",
+            "media/enemy-fire/bladestorm/63875052.ogg",
+            "media/enemy-fire/bladestorm/474526995.ogg"
+          ]
+        },
+        {
+          "name": "daggers",
+          "source": 813014323,
+          "attenuation": "a2557468",
+          "gain": 0.121,
+          "facing": [[0, 1]],
+          "reach": [[0, 1]],
+          "clips": [
+            "media/enemy-fire/bladestorm/996174183.ogg"
+          ]
+        },
+        {
+          "name": "tail",
+          "source": 813014323,
+          "attenuation": "a2557468",
+          "gain": 0.121,
+          "facing": [[0, 1]],
+          "reach": [[0, 1]],
+          "delay": 0.08,
+          "clips": [
+            "media/enemy-fire/bladestorm/449732843.ogg"
+          ]
+        }
+      ]
+    }
+  }
+}

@@ -1,4 +1,7 @@
 #include "av/ui/rml_context.hpp"
+#include "../../engine/ui/src/rml_upload_policy.hpp"
+#include "../../engine/ui/src/rml_d3d11.hpp"
+#include "title_brand.hpp"
 
 #include <RmlUi/Core.h>
 #include <doctest/doctest.h>
@@ -6,6 +9,7 @@
 #include <windows.h>
 #include <wrl/client.h>
 
+#include <array>
 #include <filesystem>
 #include <string>
 #include <vector>
@@ -71,6 +75,81 @@ struct ClickCounter final : Rml::EventListener {
 
 }
 
+TEST_CASE("UI upload policies keep exact indices and constant bytes")
+{
+    std::vector<std::uint16_t> packed;
+    const std::array indices16{0, 1, 65535, 1, 0, 65535};
+    REQUIRE(av::ui::compact_indices(indices16, packed));
+    CHECK(packed.size() == indices16.size());
+    for (std::size_t i = 0; i < indices16.size(); ++i) CHECK(packed[i] == indices16[i]);
+    const std::array large{0, 65536, 1};
+    CHECK_FALSE(av::ui::compact_indices(large, packed));
+    CHECK(packed.empty());
+    const std::array negative{0, -1, 1};
+    CHECK_FALSE(av::ui::compact_indices(negative, packed));
+    CHECK(packed.empty());
+    CHECK_FALSE(av::ui::compact_indices({}, packed));
+
+    av::ui::ExactUploadCache<sizeof(std::array<float, 20>)> cache;
+    std::array<float, 20> draw{};
+    CHECK(cache.needs_upload(draw));
+    CHECK_FALSE(cache.needs_upload(draw));
+    draw[16] = 1.0f; // translation
+    CHECK(cache.needs_upload(draw));
+    CHECK_FALSE(cache.needs_upload(draw));
+    draw[16] = 0.0f; // A -> B -> A must restore original constants
+    CHECK(cache.needs_upload(draw));
+    cache.invalidate();
+    CHECK(cache.needs_upload(draw));
+}
+
+TEST_CASE("RmlUi compact and wide index buffers render the same triangle")
+{
+    auto rt = make_target(64, 64);
+    av::RmlD3D11 renderer(rt.device.Get(), rt.gpu.Get());
+    const std::array<Rml::Vertex, 3> triangle{{
+        {{8, 8}, {255, 0, 0, 255}, {0, 0}},
+        {{48, 8}, {255, 0, 0, 255}, {0, 0}},
+        {{8, 48}, {255, 0, 0, 255}, {0, 0}},
+    }};
+    std::vector<Rml::Vertex> wide_vertices(65537);
+    std::copy(triangle.begin(), triangle.end(), wide_vertices.end() - triangle.size());
+    const std::array small_indices{0, 1, 2};
+    const std::array wide_indices{65534, 65535, 65536};
+    const auto compact = renderer.CompileGeometry({triangle.data(), triangle.size()},
+        {small_indices.data(), small_indices.size()});
+    const auto wide = renderer.CompileGeometry({wide_vertices.data(), wide_vertices.size()},
+        {wide_indices.data(), wide_indices.size()});
+    REQUIRE(compact);
+    REQUIRE(wide);
+    const auto draw = [&](Rml::CompiledGeometryHandle geometry) {
+        const float clear[4]{0, 0, 0, 1};
+        rt.gpu->ClearRenderTargetView(rt.target.Get(), clear);
+        renderer.begin(64, 64);
+        renderer.RenderGeometry(geometry, {0, 0}, 0);
+        renderer.RenderGeometry(geometry, {0, 0}, 0); // same constant bytes
+        renderer.RenderGeometry(geometry, {3, 5}, 0); // changed bytes
+        renderer.RenderGeometry(geometry, {0, 0}, 0); // restored bytes
+        renderer.end();
+        rt.gpu->CopyResource(rt.staging.Get(), rt.texture.Get());
+        D3D11_MAPPED_SUBRESOURCE mapped{};
+        REQUIRE(SUCCEEDED(rt.gpu->Map(rt.staging.Get(), 0, D3D11_MAP_READ, 0, &mapped)));
+        std::vector<unsigned char> pixels;
+        const auto* bytes = static_cast<const unsigned char*>(mapped.pData);
+        for (unsigned row = 0; row < 64; ++row)
+            pixels.insert(pixels.end(), bytes + row * mapped.RowPitch,
+                bytes + row * mapped.RowPitch + 64 * 4);
+        rt.gpu->Unmap(rt.staging.Get(), 0);
+        return pixels;
+    };
+    const auto narrow_pixels = draw(compact);
+    const auto wide_pixels = draw(wide);
+    renderer.ReleaseGeometry(compact);
+    renderer.ReleaseGeometry(wide);
+    CHECK(narrow_pixels[16 * 64 * 4 + 16 * 4] == 255);
+    CHECK(narrow_pixels == wide_pixels);
+}
+
 TEST_CASE("RmlUi draws into the active D3D11 target and restores it")
 {
     auto rt = make_target(64, 64);
@@ -110,8 +189,6 @@ TEST_CASE("RmlUi loads all player screen documents, theme tokens and transitions
     CHECK_FALSE(ui.has_asset("aim-maps/nonexistent.cover.webp"));
     if (std::filesystem::is_directory(AV_UPSTREAM_DIR)) {
         CHECK(ui.has_asset("aim-maps/ascent.cover.webp"));
-        // The AimVal wordmark is an optional local asset; the Lobby hides it when
-        // it is missing, so a checkout without one must still pass.
     }
 
     ClickCounter listener;
@@ -173,17 +250,23 @@ TEST_CASE("RmlUi loads all player screen documents, theme tokens and transitions
     REQUIRE(loading->GetElementById("minimap"));
     REQUIRE(loading->GetElementById("loading-status"));
     REQUIRE(loading->GetElementById("loading-steps"));
-    REQUIRE(loading->GetElementById("loading-fill"));
-    REQUIRE(loading->GetElementById("loading-track"));
+    REQUIRE(loading->GetElementById("loading-pulse"));
+    REQUIRE(loading->GetElementById("loading-map-title"));
     REQUIRE(loading->GetElementById("cover"));
     REQUIRE(loading->GetElementById("cover-fallback"));
     if (ui.has_asset("/local/loading/maps/duel.loading.webp")) {
-        // The art must keep its 16:9 shape at any window size, never squeeze.
-        loading->GetElementById("cover")->SetAttribute("src", "/local/loading/maps/duel.loading.webp");
+        auto* cover = loading->GetElementById("cover");
+        cover->SetAttribute("still", "/local/loading/maps/duel.loading.webp");
         for (const auto [w, h] : {std::pair{1280, 720}, std::pair{1920, 1080}, std::pair{1000, 800}}) {
             ui.render(w, h);
-            const auto size = loading->GetElementById("cover")->GetBox().GetSize(Rml::BoxArea::Border);
-            CHECK(size.x / size.y == doctest::Approx(16.f / 9.f).epsilon(0.02));
+            const auto size = cover->GetBox().GetSize(Rml::BoxArea::Border);
+            const auto position = cover->GetAbsoluteOffset(Rml::BoxArea::Border);
+            CHECK(size.x > 0);
+            CHECK(size.y > 0);
+            CHECK(position.x == doctest::Approx(0.f));
+            CHECK(size.x == doctest::Approx(w));
+            CHECK(position.y == doctest::Approx(0.f));
+            CHECK(size.y == doctest::Approx(h));
         }
     }
     loading->Close();
@@ -206,6 +289,67 @@ TEST_CASE("RmlUi loads all player screen documents, theme tokens and transitions
     CHECK(ui.process_message(nullptr, WM_KEYUP, VK_TAB, 0));
     CHECK(ui.process_message(nullptr, WM_MOUSEWHEEL, MAKEWPARAM(0, -WHEEL_DELTA), 0));
     CHECK_FALSE(ui.process_message(nullptr, WM_USER, 0, 0));
+}
+
+TEST_CASE("RmlUi title branding renders both packaged SVGs in the Lobby and shared bars")
+{
+    namespace fs = std::filesystem;
+    const auto data = stage_ui_data("rml-title-brand");
+    const auto assets = fs::path(AV_TEST_SOURCE_ROOT) / "private/data/ui/brand";
+    const bool has_brand = fs::is_directory(assets);
+    if (has_brand) fs::copy(assets, data / "ui/brand", fs::copy_options::recursive);
+    for (const auto width : {1280u, 1920u}) {
+        const auto height = width * 9 / 16;
+        auto rt = make_target(width, height);
+        av::RmlContext ui(rt.device.Get(), rt.gpu.Get(), data);
+        for (const auto* path : {"ui/screens/lobby.rml", "ui/screens/settings.rml",
+                                 "ui/screens/collection.rml", "ui/screens/calibration_lab.rml"}) {
+            CAPTURE(width);
+            CAPTURE(path);
+            auto* doc = ui.context().LoadDocument(path);
+            REQUIRE(doc);
+            auto* brand = doc->GetElementById("title-brand");
+            REQUIRE(brand);
+            CHECK(brand->GetAttribute<Rml::String>("aria-label", {}) == "AimVal");
+            aimval::apply_title_brand(ui, brand);
+            doc->Show();
+            ui.render(width, height);
+            if (has_brand) {
+                auto* logo = doc->GetElementById("brand-logo");
+                auto* wordmark = doc->GetElementById("brand-wordmark");
+                REQUIRE(logo);
+                REQUIRE(wordmark);
+                CHECK(brand->GetNumChildren() == 2);
+                CHECK(wordmark->GetAbsoluteOffset(Rml::BoxArea::Border).x +
+                    wordmark->GetBox().GetSize(Rml::BoxArea::Border).x <
+                    brand->GetAbsoluteOffset(Rml::BoxArea::Border).x +
+                    brand->GetBox().GetSize(Rml::BoxArea::Border).x);
+                rt.gpu->CopyResource(rt.staging.Get(), rt.texture.Get());
+                D3D11_MAPPED_SUBRESOURCE mapped{};
+                REQUIRE(SUCCEEDED(rt.gpu->Map(rt.staging.Get(), 0, D3D11_MAP_READ, 0, &mapped)));
+                const auto bright_pixels = [&](Rml::Element& element, bool red) {
+                    const auto pos = element.GetAbsoluteOffset(Rml::BoxArea::Content);
+                    const auto size = element.GetBox().GetSize(Rml::BoxArea::Content);
+                    const auto* pixels = static_cast<const unsigned char*>(mapped.pData);
+                    int count{};
+                    for (int y = int(pos.y); y < int(pos.y + size.y); ++y) {
+                        for (int x = int(pos.x); x < int(pos.x + size.x); ++x) {
+                            const auto* rgb = pixels + y * mapped.RowPitch + x * 4;
+                            count += rgb[0] > 210 && (red ? rgb[1] < 60 : rgb[1] > 210 && rgb[2] > 210);
+                        }
+                    }
+                    return count;
+                };
+                CHECK(bright_pixels(*logo, true) > 20);
+                CHECK(bright_pixels(*wordmark, false) > 100);
+                rt.gpu->Unmap(rt.staging.Get(), 0);
+            } else {
+                CHECK(brand->GetNumChildren() == 1);
+                CHECK(brand->GetInnerRML().find("AimVal") != Rml::String::npos);
+            }
+            doc->Close();
+        }
+    }
 }
 
 TEST_CASE("RmlUi lobby keeps duels and training controls usable across panel states")
@@ -359,7 +503,7 @@ TEST_CASE("RmlUi playlist edit rows and between-round card lay out without clipp
     CHECK(pl_res->GetParentNode() != panel);
     pl_res->SetClass("hidden", false);
     pl_res->SetInnerRML(
-        "<div id='test-pl-card' class='pl-card'>"
+        "<div id='test-pl-card' class='pl-card es-panel es-line es-text'>"
         "<div class='pl-card-seg'><div class='pl-seg pl-seg-cur'><div class='pl-seg-fill' style='width: 50.0%;'></div></div></div>"
         "<div class='pl-card-in'>"
         "<div class='pl-card-left'><h2 class='pl-card-title'>A Main</h2><div class='pl-card-sc'>1,850</div></div>"
@@ -376,7 +520,7 @@ TEST_CASE("RmlUi playlist edit rows and between-round card lay out without clipp
     REQUIRE(ring_wrap);
     const auto card_pos = card->GetAbsoluteOffset(Rml::BoxArea::Border);
     const auto card_size = card->GetBox().GetSize(Rml::BoxArea::Border);
-    CHECK(card_size.x == doctest::Approx(580.0f));
+    CHECK(card_size.x == doctest::Approx(760.0f));
     CHECK(std::abs((card_pos.x + card_size.x * 0.5f) - 960.0f) <= 1.0f);
     CHECK(card_pos.y + card_size.y == doctest::Approx(1080.0f - 28.0f));
     CHECK(ring_wrap->GetBox().GetSize(Rml::BoxArea::Border).x == doctest::Approx(58.0f));

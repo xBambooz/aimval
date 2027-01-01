@@ -1,5 +1,7 @@
-cbuffer Model : register(b0) {
+cbuffer Pose : register(b2) {
     float4x4 bones[256];
+};
+cbuffer Model : register(b0) {
     float4x4 projection;
     float4 tint;
     float4 material;
@@ -51,6 +53,7 @@ float4 ps_main(Pixel input) : SV_Target {
 }
 float4 ps_low_candidate(Pixel input) : SV_Target { return ps_main(input); }
 float4 ps_emissive(Pixel input) : SV_Target { discard; return 0; }
+float4 ps_emissive_hdr(Pixel input) : SV_Target { discard; return 0; }
 float4 ps_ads_ring(Pixel input) : SV_Target { discard; return 0; }
 float4 ps_gaia_sight(Pixel input) : SV_Target { discard; return 0; }
 float4 ps_gaia_projector(Pixel input) : SV_Target { discard; return 0; }

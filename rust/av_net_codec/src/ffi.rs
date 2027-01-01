@@ -468,6 +468,7 @@ pub struct AvDuelState {
     pub scene_limit: u16,
     pub death_tick: u64,
     pub next_freeze: u64,
+    pub round_clock: u64,
     pub map: AvStr32,
     pub loading_map: AvStr32,
     pub weapon: AvStr24,
@@ -479,6 +480,8 @@ pub struct AvDuelState {
     pub death_from: [i8; 2],
     pub smoke_count: u8,
     pub smokes: [AvDuelSmoke; 6],
+    pub blind_from: u32,
+    pub blind_until: u32,
 }
 
 #[repr(C)]
@@ -774,6 +777,19 @@ fn player_to_c(p: &PlayerState) -> AvPlayerState {
     }
 }
 
+fn baseline_from_c(s: &AvSnapshot) -> Option<Snapshot> {
+    // Duel state is sent in full. Keep its enum checks without allocating the old strings and smokes.
+    if s.has_duel {
+        DuelPhase::from_u8(s.duel.phase)?;
+        DuelEnd::from_u8(s.duel.result.reason)?;
+    }
+    Some(Snapshot {
+        generation: s.generation,
+        players: [player_from_c(&s.players[0]), player_from_c(&s.players[1])],
+        ..Snapshot::default()
+    })
+}
+
 fn snapshot_from_c(s: &AvSnapshot) -> Option<Snapshot> {
     let duel = if s.has_duel {
         let d = &s.duel;
@@ -820,6 +836,7 @@ fn snapshot_from_c(s: &AvSnapshot) -> Option<Snapshot> {
             scene_limit: d.scene_limit,
             death_tick: d.death_tick,
             next_freeze: d.next_freeze,
+            round_clock: d.round_clock,
             map: d.map.as_slice().to_vec(),
             loading_map: d.loading_map.as_slice().to_vec(),
             weapon: d.weapon.as_slice().to_vec(),
@@ -833,6 +850,8 @@ fn snapshot_from_c(s: &AvSnapshot) -> Option<Snapshot> {
                 .iter()
                 .map(|s| DuelSmoke { agent: s.agent, position: s.position, form: s.form })
                 .collect(),
+            blind_from: d.blind_from,
+            blind_until: d.blind_until,
         })
     } else {
         None
@@ -894,6 +913,7 @@ fn snapshot_to_c(s: &Snapshot) -> AvSnapshot {
                 scene_limit: d.scene_limit,
                 death_tick: d.death_tick,
                 next_freeze: d.next_freeze,
+                round_clock: d.round_clock,
                 map: AvStr32::from_slice(&d.map),
                 loading_map: AvStr32::from_slice(&d.loading_map),
                 weapon: AvStr24::from_slice(&d.weapon),
@@ -911,6 +931,8 @@ fn snapshot_to_c(s: &Snapshot) -> AvSnapshot {
                     }
                     out
                 },
+                blind_from: d.blind_from,
+                blind_until: d.blind_until,
             },
         ),
         None => (false, AvDuelState::default()),
@@ -1359,7 +1381,7 @@ pub unsafe extern "C" fn av_net_encode_snapshot(
         if let Some(cb) = lookup {
             let mut c_prior = AvSnapshot::default();
             if unsafe { cb(lookup_ctx, baseline, &mut c_prior) } {
-                snapshot_from_c(&c_prior)
+                baseline_from_c(&c_prior)
             } else {
                 None
             }
@@ -1409,7 +1431,7 @@ pub unsafe extern "C" fn av_net_decode_snapshot(
         let cb = lookup?;
         let mut c_prior = AvSnapshot::default();
         if unsafe { cb(lookup_ctx, seq, &mut c_prior) } {
-            snapshot_from_c(&c_prior)
+            baseline_from_c(&c_prior)
         } else {
             None
         }

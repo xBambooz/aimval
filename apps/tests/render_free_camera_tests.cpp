@@ -4,6 +4,7 @@
 #include "av/core/json.hpp"
 #include "av/input/raw_input.hpp"
 #include "av/render/map_profiler.hpp"
+#include "engine/render/src/map_target_cache.hpp"
 
 #include <doctest/doctest.h>
 
@@ -135,6 +136,10 @@ TEST_CASE("default map pass registry validates and preserves execution order")
         av::MapPass::map_lit,
         av::MapPass::map_blend,
         av::MapPass::map_post,
+        av::MapPass::map_post_opaque,
+        av::MapPass::map_post_vfx,
+        av::MapPass::map_post_cues,
+        av::MapPass::map_post_resolve,
         av::MapPass::viewmodel,
         av::MapPass::finish,
         av::MapPass::ui,
@@ -345,4 +350,114 @@ TEST_CASE("frame profile summarizes deterministic frame times and rejects invali
                     std::runtime_error);
     CHECK_THROWS_AS((void)av::summarize_benchmark_run(240, 250.0, tail_samples, with_neg_inf),
                     std::runtime_error);
+}
+
+TEST_CASE("map post child diagnostics require their aggregate and preserve old indices")
+{
+    static_assert(static_cast<unsigned>(av::MapPass::map_post) == 12);
+    static_assert(static_cast<unsigned>(av::MapPass::map_post_opaque) == 13);
+    av::MapPassSample sample;
+    sample.pass_ms.fill(-1.f);
+    sample.span_ms = 2.f;
+    sample.pass_ms[static_cast<unsigned>(av::MapPass::map_draw)] = .8f;
+    sample.pass_ms[static_cast<unsigned>(av::MapPass::map_lit)] = .6f;
+    sample.pass_ms[static_cast<unsigned>(av::MapPass::map_blend)] = .1f;
+    sample.pass_ms[static_cast<unsigned>(av::MapPass::map_post_opaque)] = .3f;
+    const auto& registry = av::default_map_pass_registry();
+    CHECK_FALSE(registry.validate_sample(sample, true).valid);
+    sample.pass_ms[static_cast<unsigned>(av::MapPass::map_post)] = .4f;
+    CHECK(registry.validate_sample(sample, true).valid);
+}
+
+TEST_CASE("map GPU profiler keeps parent timestamps when nested passes overflow")
+{
+    av::map_profiler_detail::PassStack stack;
+    CHECK(stack.push(4));
+    CHECK(stack.push(-1));
+    CHECK(stack.push(12));
+    CHECK(stack.push(13));
+    CHECK_FALSE(stack.push(14));
+    CHECK_FALSE(stack.push(15));
+    CHECK(stack.pop() == -1);
+    CHECK(stack.pop() == -1);
+    CHECK(stack.pop() == 13);
+    CHECK(stack.pop() == 12);
+    CHECK(stack.pop() == -1);
+    CHECK(stack.pop() == 4);
+    CHECK_FALSE(stack.complete());
+    stack.clear();
+    CHECK(stack.push(4));
+    CHECK(stack.push(-1));
+    CHECK(stack.pop() == -1);
+    CHECK(stack.pop() == 4);
+    CHECK(stack.complete());
+    CHECK(stack.pop() == -1);
+    CHECK_FALSE(stack.complete());
+}
+
+TEST_CASE("map GPU profiler reset stops at the first never-ready query")
+{
+    struct Slot { bool pending; bool ready; };
+    std::array slots{Slot{true, true}, Slot{false, false}, Slot{true, false}, Slot{true, true}};
+    unsigned calls = 0;
+    const auto collect = [&](Slot& slot) {
+        ++calls;
+        if (!slot.ready) return false;
+        slot.pending = false;
+        return true;
+    };
+    CHECK_FALSE(av::map_profiler_detail::drain_pending(slots, collect));
+    CHECK(calls == 2);
+    CHECK_FALSE(slots[0].pending);
+    CHECK(slots[2].pending);
+    CHECK(slots[3].pending);
+    slots[2].ready = true;
+    CHECK(av::map_profiler_detail::drain_pending(slots, collect));
+    CHECK(calls == 4);
+    CHECK_FALSE(slots[2].pending);
+    CHECK_FALSE(slots[3].pending);
+}
+
+TEST_CASE("map target cache retries partial depth and color view allocations")
+{
+    using av::map_detail::MapTargetCacheState;
+    using av::map_detail::map_target_cache_matches;
+    MapTargetCacheState bare{32, 32, 1, true, true, true};
+    CHECK(map_target_cache_matches(bare, 32, 32, 1, false, false));
+    auto partial = bare;
+    partial.dsv = false;
+    CHECK_FALSE(map_target_cache_matches(partial, 32, 32, 1, false, false));
+    partial = bare;
+    partial.complete = false;
+    CHECK_FALSE(map_target_cache_matches(partial, 32, 32, 1, false, false));
+    CHECK_FALSE(map_target_cache_matches(bare, 64, 32, 1, false, false));
+
+    MapTargetCacheState sampled{32, 32, 4, true, true, true, true, true};
+    CHECK(map_target_cache_matches(sampled, 32, 32, 4, false, true));
+    partial = sampled;
+    partial.depth_view = false;
+    CHECK_FALSE(map_target_cache_matches(partial, 32, 32, 4, false, true));
+    partial = sampled;
+    partial.read_only_dsv = false;
+    CHECK_FALSE(map_target_cache_matches(partial, 32, 32, 4, false, true));
+
+    auto msaa = sampled;
+    msaa.color = msaa.rtv = msaa.resolved = msaa.color_view = true;
+    CHECK(map_target_cache_matches(msaa, 32, 32, 4, true, true));
+    partial = msaa;
+    partial.resolved = false;
+    CHECK_FALSE(map_target_cache_matches(partial, 32, 32, 4, true, true));
+    partial = msaa;
+    partial.color_view = false;
+    CHECK_FALSE(map_target_cache_matches(partial, 32, 32, 4, true, true));
+    partial = msaa;
+    partial.complete = false;
+    CHECK_FALSE(map_target_cache_matches(partial, 32, 32, 4, true, true));
+    CHECK_FALSE(map_target_cache_matches(msaa, 32, 32, 4, false, true));
+
+    auto scaled = bare;
+    scaled.color = scaled.rtv = scaled.color_view = true;
+    CHECK(map_target_cache_matches(scaled, 32, 32, 1, true, false));
+    scaled.resolved = true;
+    CHECK_FALSE(map_target_cache_matches(scaled, 32, 32, 1, true, false));
 }

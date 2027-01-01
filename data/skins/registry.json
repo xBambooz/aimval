@@ -203,7 +203,7 @@
       ],
       "killBanner": "ninja",
       "audio": {
-        "fire": "fire",
+        "fire": "fire1",
         "fireVariants": 1,
         "fireGain": 0.8,
         "killExtension": ".mp3",
@@ -392,6 +392,82 @@
           "id": "onimaru-kunitsuna-standard",
           "label": "Standard",
           "swatch": "#ffe87b",
+          "chroma": "standard"
+        }
+      ]
+    },
+    {
+      "family": "aeris-vandal",
+      "weapon": "vandal",
+      "name": "Aeris Vandal",
+      "media": "aeris-vandal",
+      "variants": [
+        {
+          "id": "aeris-vandal-standard",
+          "label": "Standard",
+          "swatch": "#d9effe",
+          "chroma": "standard"
+        },
+        {
+          "id": "aeris-vandal-v1",
+          "label": "Red",
+          "swatch": "#fecdc2",
+          "chroma": "v1"
+        },
+        {
+          "id": "aeris-vandal-v2",
+          "label": "Pink",
+          "swatch": "#ffeefd",
+          "chroma": "v2"
+        },
+        {
+          "id": "aeris-vandal-v3",
+          "label": "Purple",
+          "swatch": "#f15ff2",
+          "chroma": "v3"
+        }
+      ]
+    },
+    {
+      "family": "suit-of-aeris",
+      "weapon": "melee",
+      "name": "Suit of Aeris",
+      "variants": [
+        {
+          "id": "suit-of-aeris-standard",
+          "label": "Standard",
+          "swatch": "#d9effe",
+          "chroma": "standard"
+        },
+        {
+          "id": "suit-of-aeris-red",
+          "label": "Variant 1 Red",
+          "swatch": "#fecdc2",
+          "chroma": "red"
+        },
+        {
+          "id": "suit-of-aeris-pink",
+          "label": "Variant 2 Pink",
+          "swatch": "#ffeefd",
+          "chroma": "pink"
+        },
+        {
+          "id": "suit-of-aeris-purple",
+          "label": "Variant 3 Purple",
+          "swatch": "#f15ff2",
+          "chroma": "purple"
+        }
+      ]
+    },
+    {
+      "family": "rgx-11z-pro-firefly",
+      "weapon": "melee",
+      "name": "RGX 11z Pro Firefly",
+      "variants": [
+        {
+          "id": "rgx-11z-pro-firefly-standard",
+          "label": "Standard",
+          "swatch": "#808080",
           "chroma": "standard"
         }
       ]

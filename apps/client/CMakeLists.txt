@@ -1,18 +1,27 @@
 add_executable(aimval WIN32 main.cpp frame_loop.cpp frame_report.cpp)
 aimval_windows_resources(aimval "AimVal" "aimval" "aimval.exe" "AimVal.Client")
+if(MSVC)
+    set_property(SOURCE frame_loop.cpp APPEND PROPERTY COMPILE_OPTIONS /bigobj)
+endif()
 target_sources(aimval PRIVATE map_session.cpp map_offscreen.cpp drill_session.cpp impact_emitters.cpp death_camera.cpp)
 target_link_libraries(aimval PRIVATE av_core av_platform av_input av_latency av_render av_sim av_assets shell32)
-target_sources(aimval PRIVATE drill_draw.cpp ${AV_SMOKE_DRAW} smoke_capture.cpp contrail_vfx.cpp bladestorm_vfx.cpp agent_world_fx.cpp flash_fx.cpp raze_vfx.cpp)
+target_sources(aimval PRIVATE drill_draw.cpp ${AV_SMOKE_DRAW} smoke_capture.cpp contrail_vfx.cpp bladestorm_vfx.cpp agent_world_fx.cpp flash_fx.cpp raze_vfx.cpp ${AV_AGENT_CUES})
 target_sources(aimval PRIVATE kill_banner.cpp)
-target_sources(aimval PRIVATE ingame_hud.cpp ability_screen_fx.cpp)
+target_sources(aimval PRIVATE ingame_hud.cpp chat_session.cpp chat_hud.cpp match_chat_emoji.cpp replay_bar.cpp ability_screen_fx.cpp)
 target_link_libraries(aimval PRIVATE av_assets)
-target_sources(aimval PRIVATE drill_audio.cpp)
+target_include_directories(aimval SYSTEM PRIVATE ${Stb_INCLUDE_DIR})
+target_sources(aimval PRIVATE drill_audio.cpp hush_audio.cpp)
 target_link_libraries(aimval PRIVATE av_audio)
 target_sources(aimval PRIVATE online_session.cpp duel_announcer.cpp)
 target_link_libraries(aimval PRIVATE av_net winhttp wintrust crypt32 advapi32)
 target_link_libraries(aimval PRIVATE windowscodecs ole32 d3dcompiler)
 
-set(AIMVAL_NGX_SDK "$ENV{AIMVAL_NGX_SDK}" CACHE PATH "NGX SDK for the experimental Frame Warp build")
+# Local builds find the same SDK the Dev publisher passes. Live passes an empty path.
+set(ngx_sdk "$ENV{AIMVAL_NGX_SDK}")
+if(NOT ngx_sdk AND EXISTS "$ENV{LOCALAPPDATA}/AimVal/NgxSdk/include/nvsdk_ngx.h")
+    file(TO_CMAKE_PATH "$ENV{LOCALAPPDATA}/AimVal/NgxSdk" ngx_sdk)
+endif()
+set(AIMVAL_NGX_SDK "${ngx_sdk}" CACHE PATH "NGX SDK for the experimental Frame Warp build")
 if(AIMVAL_NGX_SDK)
     target_sources(aimval PRIVATE frame_warp.cpp)
     target_compile_definitions(aimval PRIVATE AIMVAL_FRAME_WARP)
@@ -65,7 +74,7 @@ if(AIMVAL_TEST_PUBLIC_KEY)
     target_compile_definitions(av_player_settings PRIVATE AIMVAL_DISTRIBUTION_TEST)
     target_compile_definitions(aimval PRIVATE AIMVAL_DISTRIBUTION_TEST)
 endif()
-target_link_libraries(av_player_settings PRIVATE av_sim)
+target_link_libraries(av_player_settings PRIVATE av_input av_sim)
 target_link_libraries(aimval PRIVATE imgui::imgui av_player_settings comctl32 comdlg32 hid setupapi)
 if(AIMVAL_TRACY)
     target_link_libraries(aimval PRIVATE Tracy::TracyClient)
@@ -81,12 +90,6 @@ add_custom_target(aimval_data
         "$<TARGET_FILE_DIR:aimval>/data"
     VERBATIM
 )
-if(AIMVAL_PRIVATE)
-    add_custom_command(TARGET aimval_data POST_BUILD
-        COMMAND ${CMAKE_COMMAND} -E copy_directory "${PROJECT_SOURCE_DIR}/private/data"
-            "$<TARGET_FILE_DIR:aimval>/data"
-        VERBATIM)
-endif()
 add_custom_command(TARGET aimval_data POST_BUILD
     COMMAND ${CMAKE_COMMAND} -E copy_directory "${PROJECT_SOURCE_DIR}/game/screens/documents"
         "$<TARGET_FILE_DIR:aimval>/data/ui/screens"

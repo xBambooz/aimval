@@ -112,6 +112,14 @@ Clip read_clip(const json& spec, std::span<const std::byte> data, const Rig& rig
     return clip;
 }
 
+std::optional<Clip> read_accessory_idle(const json& manifest, std::span<const std::byte> bytes,
+                                       const Rig& rig)
+{
+    const auto spec = manifest.value(json::json_pointer("/anims/accessoryIdle"), json{});
+    if (spec.is_null()) return {};
+    return read_clip(spec, section(manifest, bytes, "accessoryIdle.anim"), rig);
+}
+
 // port: app/site/next/js/DXHU7cEs.js:5 (tn, __aimTrsClip) @91eb5be
 Clip read_montage_clip(const json& manifest, std::span<const std::byte> bytes,
                        const std::string& key, const json& spec, const Rig& rig)
@@ -122,7 +130,13 @@ Clip read_montage_clip(const json& manifest, std::span<const std::byte> bytes,
     Clip clip;
     clip.int16 = true;
     clip.count = spec.at("frames").get<std::size_t>();
-    clip.duration = spec.at("duration").get<float>();
+    clip.duration = spec.value("sampleDuration", spec.at("duration").get<float>());
+    clip.loop_start = spec.value("loopStart", -1.f);
+    if (spec.contains("timeMap")) {
+        for (const auto& point : spec.at("timeMap")) {
+            clip.time_map.push_back({point.at(0).get<float>(), point.at(1).get<float>()});
+        }
+    }
     for (const auto& bone : spec.at("bones")) {
         const auto i = bone.is_string() ? rig.index(bone.get<std::string>()) : bone.get<int>();
         if (i < -1 || i >= static_cast<int>(rig.bind.size())) {

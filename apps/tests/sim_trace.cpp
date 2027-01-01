@@ -227,7 +227,8 @@ int replay_trace(const fs::path& tape, bool timeTicks)
     if (!upstream) {
         return skipped;
     }
-    const auto rules = MovementRules::load(source / "data/rulesets/upstream.json");
+    // These tapes predate flat-foot collision and use the original eye and landing rules.
+    const auto rules = MovementRules::load(source / "data/rulesets/upstream.json").openvaim_rules2();
     const auto loadStart = std::chrono::steady_clock::now();
     const auto setup = fixture(*upstream, tape, rules);
     const auto loadTime = std::chrono::steady_clock::now() - loadStart;
@@ -322,7 +323,12 @@ int check_maps()
 // tick plus the largest rise over the start height (decor collision checks).
 int walk_spot(int argc, char** argv)
 {
-    const auto rules = MovementRules::load(source / "data/rulesets/upstream.json");
+    // OpenVaim replay fixtures were recorded with 1.75/1.35 m eye heights and 13 m/s^2 land decay.
+    auto rulesDoc = av::read_json(source / "data/rulesets/upstream.json");
+    rulesDoc["eye"]["stand"] = 1.75;
+    rulesDoc["eye"]["crouch"] = 1.35;
+    rulesDoc["jump"]["landSlowAboveMaxDecay"] = 13.0;
+    const auto rules = MovementRules::from_json(rulesDoc);
     const bool filtered = !(argc >= 9 && std::string_view(argv[8]) == "unfiltered");
     const auto world = CollisionWorld::load_map(argv[2], {}, filtered);
     PlayerState player;
@@ -385,7 +391,12 @@ int scan_floor(char** argv)
 // pawn forward from every "x y z" point along 4 headings and prints the largest rise and drop.
 int walk_points(int argc, char** argv)
 {
-    const auto rules = MovementRules::load(source / "data/rulesets/upstream.json");
+    // OpenVaim replay fixtures were recorded with 1.75/1.35 m eye heights and 13 m/s^2 land decay.
+    auto rulesDoc = av::read_json(source / "data/rulesets/upstream.json");
+    rulesDoc["eye"]["stand"] = 1.75;
+    rulesDoc["eye"]["crouch"] = 1.35;
+    rulesDoc["jump"]["landSlowAboveMaxDecay"] = 13.0;
+    const auto rules = MovementRules::from_json(rulesDoc);
     const bool filtered = !(argc >= 6 && std::string_view(argv[5]) == "unfiltered");
     const auto world = CollisionWorld::load_map(argv[2], {}, filtered);
     const int ticks = std::stoi(argv[4]);
@@ -434,8 +445,8 @@ int main(int argc, char** argv)
             return check_maps();
         }
 #ifdef AV_TEST_RENDERER
-        if (argc == 3 && std::string_view(argv[1]) == "--audit-map-overlaps") {
-            std::cout << av::audit_map_overlaps(argv[2]);
+        if ((argc == 3 || argc == 4) && std::string_view(argv[1]) == "--audit-map-overlaps") {
+            std::cout << av::audit_map_overlaps(argv[2], argc == 4 ? argv[3] : "");
             return 0;
         }
 #endif

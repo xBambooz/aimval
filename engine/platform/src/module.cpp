@@ -188,7 +188,7 @@ WaitResult wait_bounded_pumping(
     const auto timeout_ns = timeout_ms * 1'000'000ULL;
     const auto watchdog_ns = watchdog_ms * 1'000'000ULL;
     std::uint64_t last_watchdog_ns = start_ns;
-    // Exclude QS_RAWINPUT so buffered WM_INPUT records do not spin the wait loop.
+    // Wake on new messages only. The pump can leave already-seen input queued for the frame.
     constexpr DWORD wake_mask =
         QS_SENDMESSAGE | QS_POSTMESSAGE | QS_ALLPOSTMESSAGE | QS_PAINT | QS_TIMER | QS_MOUSE | QS_KEY;
     for (;;) {
@@ -213,7 +213,7 @@ WaitResult wait_bounded_pumping(
             1ULL, slice_ms ? std::min(slice_ms, remaining_ms) : remaining_ms);
         const DWORD wait_result = MsgWaitForMultipleObjectsEx(
             handle ? 1 : 0, handle ? &handle : nullptr,
-            static_cast<DWORD>(step_ms), wake_mask, MWMO_INPUTAVAILABLE);
+            static_cast<DWORD>(step_ms), wake_mask, 0);
         if (wait_result == WAIT_OBJECT_0 && handle) {
             if (!ready) {
                 return WaitResult::signaled;

@@ -113,10 +113,10 @@ void PlayerScreens::add_import_files(const std::vector<std::filesystem::path>& f
             std::erase_if(combined, same);
             combined.push_back(file);
         }
-        import_.preview = preview_valorant_import(combined, menus_.settings_, true);
+        import_.preview = preview_valorant_import(combined);
         import_.files = std::move(combined);
         import_.help_open = false;
-        if (import_.preview->diffs.empty() && import_.preview->profiles.empty()) {
+        if (import_.preview->diffs.empty() && import_.preview->imported.profiles.empty()) {
             import_.status = "No supported settings found in these files.";
         }
     } catch (const std::exception& error) {
@@ -141,9 +141,9 @@ void PlayerScreens::update_import_wizard()
     };
     const auto disclosure = [&](std::string_view action, const std::string& label, bool open) {
         return std::format(
-            "<button action='{}' class='vi-summary es-quiet {}'>"
+            "<button action='{}' class='vi-summary es-quiet' aria-expanded='{}'>"
             "<span class='inline vi-marker es-red'>{}</span>{}</button>",
-            action, open ? "es-red-left" : "", open ? "-" : "+", label);
+            action, open ? "true" : "false", open ? "-" : "+", label);
     };
 
     std::string body = disclosure("vi-help", t("Where to find your settings"), import_.help_open);
@@ -185,15 +185,15 @@ void PlayerScreens::update_import_wizard()
         for (const auto& file : preview.files) {
             names += (names.empty() ? "" : ", ") + file.filename().string();
         }
-        body += std::format("<h3>{}</h3><p class='es-muted'>{}</p>", t("Review import"),
+        body += std::format("<div class='vi-review'><h3>{}</h3><p class='es-muted'>{}</p>", t("Review import"),
                             markup(names));
-        if (!preview.profiles.empty()) {
+        if (!preview.imported.profiles.empty()) {
             body += std::format(
                 "<div class='vi-profile'><span class='es-muted'>{}</span>"
                 "<select id='vi-profile' class='es-control'>",
                 t("Crosshair profile"));
-            for (std::size_t i = 0; i < preview.profiles.size(); ++i) {
-                const auto& profile = preview.profiles[i];
+            for (std::size_t i = 0; i < preview.imported.profiles.size(); ++i) {
+                const auto& profile = preview.imported.profiles[i];
                 body += std::format("<option value='{}' {}>{}{}</option>", i,
                                     i == preview.profile ? "selected" : "", markup(profile.name),
                                     profile.active ? " " + t("(active in VALORANT)") : "");
@@ -201,28 +201,27 @@ void PlayerScreens::update_import_wizard()
             body += "</select></div>";
         }
         if (!preview.diffs.empty()) {
-            body += "<div class='vi-changes es-bg'>";
+            body += "<div class='vi-changes'>";
             for (const auto& diff : preview.diffs) {
-                body += std::format("<p>{}: <span class='inline es-text'>{}</span></p>",
+                body += std::format("<div class='vi-change'><span>{}</span><strong>{}</strong></div>",
                                     markup(diff.label), markup(diff.after));
             }
             body += "</div>";
         }
         body += disclosure("vi-details",
                            std::format("{} ({} {})", t("Skipped settings and limitations"),
-                                       preview.unhandled, t("other saved entries")),
+                                       preview.imported.unhandled, t("other saved entries")),
                            import_.details_open);
         if (import_.details_open) {
             body += "<div class='vi-help'>";
-            for (const auto& warning : preview.warnings) {
+            for (const auto& warning : preview.imported.warnings) {
                 body += "<p>" + markup(warning) + "</p>";
             }
             body += "</div>";
         }
-        body += std::format("<p class='es-muted vi-note'>{}</p>",
-                            t("Other settings keep their current values."));
         body += button("vi-apply", "Apply", "es-primary vi-apply",
-                       !preview.diffs.empty() || !preview.profiles.empty());
+                       !preview.diffs.empty() || !preview.imported.profiles.empty());
+        body += "</div>";
     }
     if (!import_.status.empty()) {
         body += std::format("<p class='es-red-2 vi-note{}'>{}</p>",
@@ -231,9 +230,9 @@ void PlayerScreens::update_import_wizard()
     }
     import_.status_shown = import_.status;
     body += std::format(
-        "<button action='vi-hide' class='vi-hide es-quiet'>"
-        "<span class='inline vi-check es-line-2 {}'></span>{}</button>",
-        menus_.ui_prefs_.hide_startup_import ? "es-red-bg es-red-line" : "",
+        "<button action='vi-hide' class='vi-hide es-quiet' aria-pressed='{}'>"
+        "<span class='vi-check'></span><span>{}</span></button>",
+        menus_.ui_prefs_.hide_startup_import ? "true" : "false",
         t("Don't show this on startup again"));
     set_text(document, "vi-body", body);
     if (auto* body_element = document->GetElementById("vi-body")) {
@@ -251,11 +250,11 @@ void PlayerScreens::handle_import_event(Rml::Event& event)
             return;
         }
         const int index = std::atoi(select->GetValue().c_str());
-        if (index >= 0 && std::size_t(index) < import_.preview->profiles.size() &&
+        if (index >= 0 && std::size_t(index) < import_.preview->imported.profiles.size() &&
             std::size_t(index) != import_.preview->profile) {
             try {
                 import_.preview =
-                    preview_valorant_import(import_.files, menus_.settings_, true, index);
+                    preview_valorant_import(import_.files, true, index);
             } catch (const std::exception& error) {
                 import_.preview.reset();
                 import_.status = std::string("Could not read settings: ") + error.what();
@@ -308,7 +307,7 @@ void PlayerScreens::handle_import_event(Rml::Event& event)
                 import_.files.clear();
                 add_import_files(import_.accounts[index].files);
             } else if (action == "vi-apply" && import_.preview) {
-                auto next = import_.preview->next;
+                auto next = import_.preview->imported.apply(settings, import_.preview->profile);
                 enforce_competitive_lighting(next);
                 apply_valorant_import(menus_.path_, settings, next);
                 settings = std::move(next);

@@ -4,6 +4,22 @@
 
 namespace av {
 
+std::string read_json_bytes(const std::filesystem::path& path)
+{
+    std::ifstream file(path, std::ios::binary | std::ios::ate);
+    const auto size = static_cast<std::streamoff>(file.tellg());
+    if (size < 0 || !file.seekg(0)) {
+        throw std::filesystem::filesystem_error(
+            "Cannot open JSON file", path, std::make_error_code(std::io_errc::stream));
+    }
+    std::string bytes(static_cast<std::size_t>(size), '\0');
+    if (!file.read(bytes.data(), size) || file.peek() != std::ifstream::traits_type::eof() || file.bad()) {
+        throw std::filesystem::filesystem_error(
+            "Cannot read JSON file", path, std::make_error_code(std::io_errc::stream));
+    }
+    return bytes;
+}
+
 nlohmann::json read_json(const std::filesystem::path& path)
 {
     std::ifstream file(path, std::ios::binary);

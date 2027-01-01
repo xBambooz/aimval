@@ -1,25 +1,35 @@
 #pragma once
 #include "installer.hpp"
 #include <mutex>
+#include <stop_token>
 
 namespace av::installer {
 struct Options {
     std::filesystem::path root;
     std::filesystem::path mirror;
-    std::wstring server = L"https://bambooz.dev/aimval/";
+    // An openVaim install whose identical files are shared instead of downloaded. Empty: none.
+    std::filesystem::path openvaim;
+    std::wstring server{live_feed_url};
     std::string channel = "live";
+    // Legacy HTTP fixture header. Production releases never read or send it.
     std::wstring key;
+    // In-process tests can exercise changes to access without touching the account file.
+    std::function<bool()> fixture_dev_access;
+    // Deterministic launch-layout mutation in the native distribution test harness only.
+    std::function<void()> fixture_before_launch_layout_check;
     std::wstring invite;
     std::string updates;
     // True for aimval://updates and aimval://updates/<version>. A bare updates link has an
     // empty version but still asks for notes only.
     bool notes_requested = false;
     std::wstring capture;
+    unsigned capture_dpi{};
     bool test = false;
     bool headless = false;
     bool play = false;
     bool repair = false;
     bool uninstall = false;
+    bool uninstall_complete = false;
     bool desktop = true;
     std::wstring coexistence_watch;
     std::wstring client_watch;
@@ -30,9 +40,11 @@ struct Installed {
     std::string slot;
     std::string content;
     std::string notes;
+    std::string channel;
 };
 
 struct UpdateControl {
+    std::string verified_slot;
     std::atomic<bool> override_wait{};
     std::atomic<bool> cancelled{};
     std::atomic<bool> waiting{};
@@ -49,15 +61,21 @@ private:
     bool game_running{};
 };
 
-inline constexpr auto update_wait_message = L"VALORANT is running. Updates wait until it closes.";
-inline constexpr auto aimval_wait_message = L"Close AimVal to continue updating.";
-inline constexpr auto import_wait_message = L"Play is available after the content import finishes.";
+inline constexpr auto update_wait_message = L"Close VALORANT to continue, or select Update now.";
+inline constexpr auto aimval_wait_message = L"Close the AimVal game to continue the update.";
+inline constexpr auto import_wait_message = L"Preparing game files. You can play when this finishes.";
 using Progress = std::function<void(std::wstring, int)>;
+std::wstring disk_space_message(const std::filesystem::path& path, std::uint64_t required, std::uint64_t available);
 std::wstring wide(std::string_view value);
 std::string utf8(std::wstring_view value);
 std::filesystem::path executable();
 Options arguments(bool setup);
+std::string preferred_channel(const std::filesystem::path& root);
+bool has_dev_access(const Options& options, bool require_available = false);
 void check_install_root(const std::filesystem::path& root);
+std::wstring setup_log(const Options& options, std::string_view message);
+std::wstring setup_error(const Options& options, std::wstring message);
+std::wstring player_error(std::wstring message);
 Installed installed(const Options& options);
 // Signed notes saved for an installed version, or the current notes when version is empty.
 // Returns an empty string when no notes were saved for that exact version.
@@ -74,6 +92,8 @@ std::wstring launcher_request_name(unsigned long long write_ticks, unsigned proc
 // True for a notes-only launch: an updates request with no capture harness. Such a launch
 // must not run the update check.
 bool notes_only_launch(const Options& options, bool setup);
+bool can_reuse_install(const Options& options, const Installed& state, std::string_view verified_slot,
+                       std::string_view verification_key = public_key());
 // Hands a notes or join request to the launcher window already open for this install folder.
 // An empty payload is still forwarded: the receiving window raises itself and changes nothing.
 bool forward_launcher_request(const Options& options);
@@ -84,10 +104,17 @@ bool hand_off_launcher_request(const Options& options);
 bool apply_release(const Options& options, const Progress& progress,
                    UpdateControl* control = nullptr,
                    std::string_view verification_key = public_key());
-void play(const Options& options);
-void finish_setup(const Options& options);
+using VerifiedFileLock = std::unique_ptr<void, void(*)(void*)>;
+[[nodiscard]] VerifiedFileLock verify_installed_launcher(
+    const Options& options, std::string_view verification_key = public_key());
+using ConfirmUnverifiedDlls = std::function<bool(const std::wstring&)>;
+void play(const Options& options, std::string_view verification_key = public_key(),
+          const ConfirmUnverifiedDlls& confirm_extra_dlls = {});
+void save_pack_space(const Options& options, std::stop_token stop, const Progress& progress = {});
+void finish_setup(const Options& options, const Progress& progress);
 void open_launcher(const Options& options);
 void uninstall(const Options& options);
-bool run_window(Options& options, bool setup, std::string_view verification_key = public_key());
+bool run_window(Options& options, bool setup, std::string_view verification_key = public_key(),
+                std::wstring_view startup_error = {});
 int distribution_main(bool setup);
 }

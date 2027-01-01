@@ -1,5 +1,6 @@
 #include "av/core/json.hpp"
 #include "av/sim/buy_menu.hpp"
+#include "buy_menu_view.hpp"
 #include "av/ui/rml_context.hpp"
 #include "collection_catalog.hpp"
 #include "combat_report.hpp"
@@ -8,21 +9,32 @@
 #include "duel_preview.hpp"
 #include "i18n.hpp"
 #include "sens_tools.hpp"
+#include "title_brand.hpp"
+#include "menu_theme.hpp"
 #include "ui_preferences.hpp"
 #include "valorant_preview.hpp"
 #include "../../game/services/workshop.hpp"
+#include "../../engine/ui/src/menu_clip_decoder.hpp"
+#include "../../engine/ui/src/rml_d3d11.hpp"
 
 #include <RmlUi/Core.h>
+#include <RmlUi/Core/Elements/ElementFormControlSelect.h>
+#include <RmlUi/Core/MeshUtilities.h>
 #include <doctest/doctest.h>
 #include <d3d11.h>
+#include <stb_image_write.h>
 #include <wrl/client.h>
 
 #include <algorithm>
+#include <bit>
 #include <cstdlib>
+#include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <iterator>
 #include <string>
+#include <thread>
+#include <vector>
 
 namespace {
 
@@ -106,7 +118,7 @@ TEST_CASE("I18n loader resolves locale packs with English fallback and override 
     CHECK(english.translate("Settings") == "Settings");
 
     const auto source_data = fs::path(AV_TEST_SOURCE_ROOT) / "data";
-    for (const auto code : {"pt-BR", "ru"}) {
+    for (const auto code : {"es", "pt-BR", "ru"}) {
         CHECK(aimval::normalize_locale(code) == code);
         const auto locale = aimval::I18nCatalog::load(source_data, code);
         CHECK(locale.loaded());
@@ -167,15 +179,20 @@ TEST_CASE("VALORANT import preview computes diff and automatic backup supports o
         out << R"({"actionMappings":[{"name":"Jump","key":"MouseScrollDown","bindIndex":1}]})";
     }
 
-    const auto preview = aimval::preview_valorant_import({riot, keys}, initial, false);
+    const auto preview = aimval::preview_valorant_import({riot, keys}, false);
     REQUIRE(preview.changed);
-    CHECK(preview.next.sensitivity == doctest::Approx(0.35));
-    CHECK(preview.next.ads == doctest::Approx(0.85));
-    CHECK(preview.next.binds.at("jump") == nlohmann::json({32, 256}));
+    auto current = initial;
+    current.ads = 0.6;
+    current.scope = 1.25;
+    const auto next = preview.imported.apply(current, preview.profile);
+    CHECK(next.sensitivity == doctest::Approx(0.35));
+    CHECK(next.ads == doctest::Approx(0.85));
+    CHECK(next.scope == 1.25);
+    CHECK(next.binds.at("jump") == nlohmann::json({32, 256}));
     CHECK(preview.diffs.size() >= 3);
     CHECK_FALSE(aimval::has_import_backup(settings_path));
 
-    aimval::apply_valorant_import(settings_path, initial, preview.next);
+    aimval::apply_valorant_import(settings_path, current, next);
     REQUIRE(aimval::has_import_backup(settings_path));
     const auto after_apply = aimval::load_player_settings(settings_path, initial);
     CHECK(after_apply.sensitivity == doctest::Approx(0.35));
@@ -183,7 +200,8 @@ TEST_CASE("VALORANT import preview computes diff and automatic backup supports o
 
     const auto restored = aimval::undo_valorant_import(settings_path, initial);
     CHECK(restored.sensitivity == doctest::Approx(0.5));
-    CHECK(restored.ads == doctest::Approx(1.0));
+    CHECK(restored.ads == doctest::Approx(0.6));
+    CHECK(restored.scope == 1.25);
     CHECK(restored.binds.at("jump") == nlohmann::json({32}));
     CHECK_FALSE(aimval::has_import_backup(settings_path));
     const auto reloaded = aimval::load_player_settings(settings_path, initial);
@@ -304,10 +322,19 @@ TEST_CASE("Collection catalog includes registry skins, melee, agents and UI pref
     CHECK_FALSE(std::ranges::any_of(vandal->skins, [](const aimval::SkinItem& s) {
         return s.id == "prelude-vandal";
     }));
-    CHECK(catalog.agents.size() == 6);
-    for (const char* id : {"jett", "neon", "chamber", "reyna", "iso", "raze"}) {
+    CHECK(catalog.agents.size() == 7);
+    for (const char* id : {"jett", "neon", "chamber", "reyna", "iso", "raze", "hush"}) {
         CHECK(catalog.find_agent(id) != nullptr);
     }
+    const auto* hush_agent = catalog.find_agent("hush");
+    REQUIRE(hush_agent);
+    CHECK(hush_agent->name == "Hush");
+    CHECK(hush_agent->role == "Duelist");
+    REQUIRE(hush_agent->kit.size() == 4);
+    CHECK(hush_agent->kit[0].label == "Flow");
+    CHECK(hush_agent->kit[1].label == "Flashbulb");
+    CHECK(hush_agent->kit[2].label == "Displacement");
+    CHECK(hush_agent->kit[3].label == "Suspension");
 
     const bool has_prelude_standard = std::ranges::any_of(
         vandal->skins, [](const aimval::SkinItem& s) {
@@ -347,13 +374,13 @@ TEST_CASE("Collection catalog includes registry skins, melee, agents and UI pref
     CHECK(loaded.equipped_skin("melee") == "kuronami");
 }
 
-TEST_CASE("Iso and Reyna survive a UI preferences reload")
+TEST_CASE("In-match agent selections survive a UI preferences reload")
 {
     const auto prefs_path = aimval::ui_preferences_path(
         fs::path(AV_TEST_SCRATCH) / "prefs-agents" / "settings.json");
     std::error_code ignored;
     fs::remove(prefs_path, ignored);
-    for (const std::string agent : {"jett", "neon", "chamber", "reyna", "iso", "raze"}) {
+    for (const std::string agent : {"jett", "neon", "chamber", "reyna", "iso", "raze", "hush"}) {
         aimval::UiPreferences prefs;
         prefs.agent = agent;
         aimval::save_ui_preferences(prefs_path, prefs);
@@ -435,6 +462,18 @@ TEST_CASE("Collection catalog hides registry skins whose local pack is missing")
     const auto data_dir = temp_root / "data";
     fs::create_directories(data_dir / "skins");
     fs::create_directories(temp_root / "content" / "viewmodels");
+    // A release test run can inherit AIMVAL_PACK_ROOT for real installed packs.
+    // The catalog honors that override; keep our synthetic packs isolated and
+    // restore the caller's environment even when a REQUIRE aborts the test.
+    struct RestorePackRoot {
+        const std::wstring previous = _wgetenv(L"AIMVAL_PACK_ROOT")
+            ? _wgetenv(L"AIMVAL_PACK_ROOT") : L"";
+        ~RestorePackRoot() { _wputenv_s(L"AIMVAL_PACK_ROOT", previous.c_str()); }
+    } restore_pack_root;
+    REQUIRE(_wputenv_s(L"AIMVAL_PACK_ROOT",
+                       fs::absolute(temp_root / "content").c_str()) == 0);
+    std::ofstream(temp_root / "content" / "viewmodels" / "recon-phantom-standard.pack") << "full";
+    std::ofstream(temp_root / "content" / "viewmodels" / "gaia-s-vengeance-vandal-standard.pack") << "full";
     std::ofstream(temp_root / "content" / "viewmodels" / "missing-skin.pack") << "family";
     std::ofstream(temp_root / "content" / "viewmodels" / "missing-skin-blue.pack") << "variant";
     std::ofstream(data_dir / "skins" / "registry.json") << R"({
@@ -446,15 +485,82 @@ TEST_CASE("Collection catalog hides registry skins whose local pack is missing")
                 {"id": "missing-skin-standard", "label": "Standard", "swatch": "#ffffff"},
                 {"id": "missing-skin-blue", "label": "Blue", "swatch": "#2f7bff"}
             ]
+        }, {
+            "family": "recon-phantom",
+            "weapon": "phantom",
+            "name": "Recon Phantom",
+            "variants": [
+                {"id": "recon-phantom-standard", "label": "Standard", "collection_alias": "recon-phantom"}
+            ]
+        }, {
+            "family": "gaia-s-vengeance-vandal",
+            "weapon": "vandal",
+            "name": "Gaia's Vengeance Vandal",
+            "variants": [
+                {"id": "gaia-s-vengeance-vandal-standard", "label": "Standard"}
+            ]
+        }, {
+            "family": "paper-classic",
+            "weapon": "classic",
+            "name": "Paper Classic",
+            "variants": [{"id": "paper-classic-blue", "label": "Blue"}]
+        }, {
+            "family": "paper-bandit",
+            "weapon": "bandit",
+            "name": "Paper Bandit",
+            "variants": [
+                {"id": "paper-bandit-standard", "label": "Standard"},
+                {"id": "paper-bandit-blue", "label": "Blue"}
+            ]
         }]
     })";
     const auto catalog = aimval::CollectionCatalog::load(data_dir);
     const auto* vandal = catalog.find_weapon("vandal");
     REQUIRE(vandal);
+    const auto gaia = std::ranges::find(vandal->skins, "gaia-vandal-blue", &aimval::SkinItem::id);
+    REQUIRE(gaia != vandal->skins.end());
+    CHECK(gaia->family == "gaia-s-vengeance-vandal");
+    CHECK(gaia->variant == "Blue");
     CHECK_FALSE(std::ranges::any_of(
         vandal->skins, [](const aimval::SkinItem& s) { return s.id == "missing-skin-standard"; }));
     CHECK(std::ranges::any_of(
         vandal->skins, [](const aimval::SkinItem& s) { return s.id == "missing-skin-blue"; }));
+    const auto* phantom = catalog.find_weapon("phantom");
+    REQUIRE(phantom);
+    const auto recon = std::ranges::find(phantom->skins, "recon-phantom-standard", &aimval::SkinItem::id);
+    REQUIRE(recon != phantom->skins.end());
+    CHECK(recon->matches("recon-phantom"));
+    CHECK(recon->matches("recon-phantom-standard"));
+    CHECK_FALSE(recon->matches("recon-phantom-red"));
+    CHECK(std::ranges::find(phantom->skins, "recon-phantom", &aimval::SkinItem::id) == phantom->skins.end());
+    const auto red = std::ranges::find(phantom->skins, "recon-phantom-red", &aimval::SkinItem::id);
+    REQUIRE(red != phantom->skins.end());
+    CHECK(red->family == recon->family);
+    CHECK_FALSE(catalog.find_weapon("bandit"));
+    CHECK_FALSE(catalog.find_weapon("classic"));
+    std::ofstream(temp_root / "content" / "viewmodels" / "paper-classic-blue.pack") << "variant";
+    CHECK(aimval::UiPreferences{}.equipped_skin("bandit") == "default");
+
+    std::ofstream(temp_root / "content" / "viewmodels" / "paper-bandit-blue.pack") << "variant";
+    const auto installed = aimval::CollectionCatalog::load(data_dir);
+    const auto* classic = installed.find_weapon("classic");
+    REQUIRE(classic);
+    REQUIRE(classic->skins.size() == 2);
+    CHECK(classic->skins[0].id == "default");
+    CHECK(classic->skins[1].id == "paper-classic-blue");
+    const auto* bandit = installed.find_weapon("bandit");
+    REQUIRE(bandit);
+    CHECK(bandit->label == "Bandit");
+    REQUIRE(bandit->skins.size() == 2);
+    CHECK(bandit->skins[0].id == "default");
+    CHECK(bandit->skins[1].id == "paper-bandit-blue");
+    CHECK(bandit->skins[1].has_pack);
+
+    const auto prefs_path = temp_root / "settings.ui.json";
+    aimval::UiPreferences prefs;
+    prefs.equip_skin("bandit", bandit->skins[1].id);
+    aimval::save_ui_preferences(prefs_path, prefs);
+    CHECK(aimval::load_ui_preferences(prefs_path).equipped_skin("bandit") == "paper-bandit-blue");
     fs::remove_all(temp_root, ignored);
 }
 
@@ -470,6 +576,7 @@ TEST_CASE("RmlUi loads Settings, Collection and Agent Picker documents and rende
         doc->Show();
         ui.render(1280, 720);
         for (const char* id : ids) {
+            INFO(path, " ", id);
             auto* el = doc->GetElementById(id);
             REQUIRE(el);
         }
@@ -478,8 +585,8 @@ TEST_CASE("RmlUi loads Settings, Collection and Agent Picker documents and rende
 
     verify_doc("ui/screens/settings.rml", {"settings-title", "st-tabs", "st-body", "nav-back"});
     verify_doc("ui/screens/collection.rml",
-               {"col-title", "col-preview", "col-info", "col-tabs", "col-tiles"});
-    verify_doc("ui/screens/agent_picker.rml", {"ap-title", "ap-close", "ap-list", "ap-hint"});
+               {"col-title", "col-preview", "col-info", "collection-weapon", "col-tiles", "col-inspect"});
+    verify_doc("ui/screens/agent_picker.rml", {"ap-title", "ap-close", "ap-confirm", "ap-list", "ap-preview-art", "ap-preview-name"});
     {
         auto* picker = ui.context().LoadDocument("ui/screens/agent_picker.rml");
         REQUIRE(picker);
@@ -491,16 +598,111 @@ TEST_CASE("RmlUi loads Settings, Collection and Agent Picker documents and rende
         ui.render(1280, 720);
         const auto perf_bg = picker->GetProperty<Rml::Colourb>("background-color");
         CHECK(perf_bg.alpha == 255);
+        auto* roster = picker->GetElementById("ap-list");
+        auto* preview = picker->GetElementById("ap-preview-art");
+        REQUIRE(roster);
+        REQUIRE(preview);
+        std::string cards;
+        for (int i = 0; i < 31; ++i) {
+            cards += "<button class='ap-card es-control'><img class='ap-face' "
+                     "src='/ui/hud/portraits/hush.png'/><span class='ap-name'>"
+                     "Long translated name</span></button>";
+        }
+        roster->SetInnerRML(cards);
+        preview->SetInnerRML("<img class='ap-face' src='/ui/hud/portraits/hush.png'/>");
+        for (const auto [width, height] : {std::pair{1280, 720}, {1920, 1080}, {2560, 1440}, {1280, 960}}) {
+            INFO(width, " x ", height);
+            ui.render(width, height);
+            auto* first = roster->GetChild(0);
+            auto* last = roster->GetChild(30);
+            REQUIRE(first);
+            REQUIRE(last);
+            const auto top = [](Rml::Element* element) {
+                return element->GetAbsoluteOffset(Rml::BoxArea::Border).y;
+            };
+            CHECK(top(last) > top(first));
+            CHECK(top(last) + last->GetOffsetHeight() <= top(picker->GetElementById("ap-confirm")));
+            CHECK(first->GetOffsetWidth() == doctest::Approx(last->GetOffsetWidth()));
+            CHECK(first->GetChild(0)->GetOffsetWidth() == doctest::Approx(first->GetChild(0)->GetOffsetHeight()));
+            CHECK(top(first->GetChild(1)) + first->GetChild(1)->GetOffsetHeight() <= top(first) + first->GetOffsetHeight());
+            CHECK(preview->GetChild(0)->GetOffsetWidth() > 2 * first->GetChild(0)->GetOffsetWidth());
+        }
+        auto& context = ui.context();
+        auto* first = roster->GetChild(0);
+        first->Focus(true);
+        context.ProcessKeyDown(Rml::Input::KI_TAB, 0);
+        ui.render(1280, 720);
+        CHECK(context.GetFocusElement() == roster->GetChild(1));
+        CHECK(roster->GetChild(1)->IsPseudoClassSet("focus-visible"));
+        auto* scroll = roster->GetParentNode();
+        scroll->SetProperty("max-width", "240px");
+        ui.render(1280, 720);
+        REQUIRE(scroll->GetScrollHeight() > scroll->GetClientHeight());
+        const auto origin = scroll->GetAbsoluteOffset(Rml::BoxArea::Content);
+        context.ProcessMouseMove(int(origin.x) + 20, int(origin.y) + 20, 0);
+        context.SetDefaultScrollBehavior(Rml::ScrollBehavior::Instant, 1.f);
+        context.ProcessMouseWheel(Rml::Vector2f(0, 1), 0);
+        ui.render(1280, 720);
+        CHECK(scroll->GetScrollTop() > 0);
+        context.SetDefaultScrollBehavior(Rml::ScrollBehavior::Smooth, 1.f);
         picker->Close();
     }
-    verify_doc("ui/screens/lobby.rml", {"brand-title", "nav-collection", "nav-settings",
-                                        "ml-scene", "ml-scene-head",
-                                        "ml-stats-scrim"});
+    verify_doc("ui/screens/lobby.rml", {"title-brand", "nav-collection", "nav-settings",
+                                        "ml-fan-list", "ml-detail-photo",
+                                        "ml-stats-scrim", "panel-browse-servers"});
     verify_doc("ui/screens/pause.rml", {"pause-title", "btn-agent", "btn-settings"});
     verify_doc("ui/screens/match_overlay.rml",
                {"match-overlay-title", "btn-overlay-resume", "btn-overlay-settings",
-                "btn-overlay-leave", "overlay-map-controls", "overlay-map", "btn-overlay-map"});
+                "btn-overlay-leave", "overlay-map-controls", "overlay-map", "btn-overlay-map",
+                "btn-host-map", "host-map-picker", "host-map-list", "btn-host-map-cancel"});
     verify_doc("ui/screens/buy_menu.rml", {"buy-stage"});
+    {
+        auto* online = ui.context().LoadDocument("ui/screens/online.rml");
+        REQUIRE(online);
+        online->Show();
+        ui.context().Update();
+        auto* mode = rmlui_dynamic_cast<Rml::ElementFormControlSelect*>(online->GetElementById("room-mode"));
+        auto* format = rmlui_dynamic_cast<Rml::ElementFormControlSelect*>(online->GetElementById("room-format"));
+        REQUIRE(mode);
+        REQUIRE(format);
+        CHECK(mode->GetValue() == "duels");
+        CHECK(format->GetValue() == "lobby");
+        auto* host = online->GetElementById("room-host");
+        auto* weapon_field = online->GetElementById("room-weapon-field");
+        REQUIRE(host);
+        REQUIRE(weapon_field);
+        for (const auto width : {1280, 1920, 2560}) {
+            weapon_field->SetClass("hidden", false);
+            ui.render(width, width * 9 / 16);
+            const auto mode_box = mode->GetBox().GetSize(Rml::BoxArea::Border);
+            const auto format_box = format->GetBox().GetSize(Rml::BoxArea::Border);
+            CHECK(mode_box.x < 200.f);
+            CHECK(mode_box == format_box);
+            CHECK(mode->GetAbsoluteOffset(Rml::BoxArea::Border).y ==
+                  format->GetAbsoluteOffset(Rml::BoxArea::Border).y);
+            const auto host_y = host->GetAbsoluteOffset(Rml::BoxArea::Border).y;
+            weapon_field->SetClass("hidden", true);
+            ui.render(width, width * 9 / 16);
+            CHECK(host->GetAbsoluteOffset(Rml::BoxArea::Border).y == host_y);
+        }
+        const auto check_choice = [&](const char* id, const char* value) {
+            auto* select = rmlui_dynamic_cast<Rml::ElementFormControlSelect*>(online->GetElementById(id));
+            REQUIRE(select);
+            select->SetValue(value);
+            CHECK(select->GetValue() == value);
+            CHECK(select->GetSelection() >= 0);
+        };
+        check_choice("room-mode", "duels");
+        check_choice("room-mode", "deathmatch");
+        check_choice("room-mode", "solo");
+        check_choice("room-format", "lobby");
+        check_choice("room-format", "open");
+        CHECK(online->QuerySelector("#room-nae[action='room-location']"));
+        CHECK(online->QuerySelector("#room-pc[action='room-location']"));
+        CHECK(online->QuerySelector("[action='host-room']"));
+        CHECK(online->QuerySelector("[action='online-home']"));
+        online->Close();
+    }
     {
         auto* overlay = ui.context().LoadDocument("ui/screens/match_overlay.rml");
         REQUIRE(overlay);
@@ -510,6 +712,10 @@ TEST_CASE("RmlUi loads Settings, Collection and Agent Picker documents and rende
         auto* settings = overlay->GetElementById("btn-overlay-settings");
         auto* leave = overlay->GetElementById("btn-overlay-leave");
         auto* switch_map = overlay->GetElementById("btn-overlay-map");
+        auto* spectate = overlay->GetElementById("btn-overlay-spectate");
+        REQUIRE(spectate);
+        CHECK(spectate->GetAttribute<Rml::String>("action", {}) == "overlay-spectate");
+        CHECK(spectate->GetBox().GetSize(Rml::BoxArea::Border).y == 0.f);
         REQUIRE(resume);
         REQUIRE(settings);
         REQUIRE(leave);
@@ -519,10 +725,30 @@ TEST_CASE("RmlUi loads Settings, Collection and Agent Picker documents and rende
         CHECK(leave->GetAttribute<Rml::String>("action", {}) == "overlay-leave");
         CHECK(switch_map->GetAttribute<Rml::String>("action", {}) == "overlay-map");
         CHECK(switch_map->GetInnerRML() == "Switch map");
+        auto* host_map = overlay->GetElementById("btn-host-map");
+        auto* host_picker = overlay->GetElementById("host-map-picker");
+        auto* cancel = overlay->GetElementById("btn-host-map-cancel");
+        REQUIRE(host_map);
+        REQUIRE(host_picker);
+        REQUIRE(cancel);
+        CHECK(host_map->GetInnerRML() == "Change map");
+        CHECK(host_map->GetAttribute<Rml::String>("action", {}) == "host-map-open");
+        CHECK(host_picker->IsClassSet("hidden"));
+        CHECK(cancel->GetAttribute<Rml::String>("action", {}) == "host-map-cancel");
         const auto height = resume->GetBox().GetSize(Rml::BoxArea::Border).y;
         CHECK(settings->GetBox().GetSize(Rml::BoxArea::Border).y == height);
         CHECK(leave->GetBox().GetSize(Rml::BoxArea::Border).y == height);
-        CHECK(switch_map->GetBox().GetSize(Rml::BoxArea::Border).y == height);
+        auto* actions = overlay->GetElementById("overlay-main");
+        REQUIRE(actions);
+        spectate->SetProperty("display", "inline-block");
+        ui.render(1280, 720);
+        CHECK(spectate->GetBox().GetSize(Rml::BoxArea::Border).y == height);
+        CHECK(leave->GetAbsoluteOffset(Rml::BoxArea::Border).y >
+              resume->GetAbsoluteOffset(Rml::BoxArea::Border).y);
+        auto* map = overlay->GetElementById("overlay-map");
+        REQUIRE(map);
+        CHECK(switch_map->GetAbsoluteOffset(Rml::BoxArea::Border).y >
+              map->GetAbsoluteOffset(Rml::BoxArea::Border).y);
         overlay->Close();
     }
     verify_doc("ui/screens/duel_summary.rml",
@@ -623,8 +849,8 @@ TEST_CASE("combat_report_fixture")
     const auto report = aimval::combat_report_fixture();
     CHECK(report.active);
     CHECK(report.killer_player_name == "AcePlayer");
-    CHECK(report.killer_agent_id == "kayo");
-    CHECK(report.killer_agent_name == "KAY/O");
+    CHECK(report.killer_agent_id == "vulcan");
+    CHECK(report.killer_agent_name == "Vulcan");
     CHECK(report.killer_weapon_id == "vandal");
     CHECK(report.killer_weapon_name == "Vandal");
     CHECK(report.killer_health == 64);
@@ -638,10 +864,10 @@ TEST_CASE("combat_report_fixture")
     CHECK(opp.damage_taken == 160);
     CHECK(opp.hits_dealt.total_hits() == 3);
     CHECK(opp.hits_taken.total_hits() == 1);
-    CHECK(aimval::combat_report_agent_texture("kayo") == "/ui/hud/combat_report/agent_kayo.png");
-    CHECK(aimval::combat_report_agent_texture("kayo", 3) == "/ui/kayo_colors/kayo_3.png");
-    CHECK(aimval::combat_report_agent_texture("kayo", 9) == "/ui/hud/combat_report/agent_kayo.png");
-    CHECK(aimval::combat_report_agent_texture("unknown").empty());
+    CHECK(aimval::agent_portrait_texture("kayo", 3) == "/ui/hud/portraits/kayo.png");
+    CHECK(aimval::agent_portrait_texture("grenadier") == "/ui/hud/portraits/kayo.png");
+    CHECK(aimval::agent_portrait_texture("bot") == "/ui/hud/portraits/bot.png");
+    CHECK(aimval::agent_portrait_texture("unknown").empty());
     CHECK(aimval::combat_report_weapon_texture("vandal") == "/ui/hud/combat_report/weapon_vandal.png");
     CHECK(aimval::combat_report_weapon_texture("unknown").empty());
 }
@@ -710,6 +936,226 @@ TEST_CASE("buy menu items and agent weapon silhouettes have assets")
     CHECK(aimval::weapon_silhouette_id("vandal") == "vandal");
 }
 
+TEST_CASE("buy menu fits 16:9 and stretched 4:3 and animates open")
+{
+    struct State {
+        std::string gun{"vandal"}, armor{"heavy"};
+        av::sim::BuyOriginal original{"classic", "light"};
+        std::string carry, notice;
+        bool deathmatch = false;
+    };
+    const auto root = fs::path(AV_TEST_SOURCE_ROOT);
+    nlohmann::json data;
+    data["armor"] = av::read_json(root / "data/rulesets/upstream-drills.json").at("combat").at("armor");
+    const auto weapons = av::read_json(root / "data/rulesets/upstream-weapons.json");
+    for (const auto& weapon : weapons.at("weapons")) data["weapons"][weapon.at("id").get<std::string>()] = weapon;
+    // Set AIMVAL_BUY_SHOT to a folder (and AIMVAL_CONTENT to the assets) to keep the frames.
+    const char* shots = std::getenv("AIMVAL_BUY_SHOT");
+
+    for (const auto& [width, height] : {std::pair{1920u, 1080u}, std::pair{1280u, 960u}}) {
+        CAPTURE(width);
+        auto rt = make_target(width, height);
+        const auto staged = stage_screens_data("buy-menu");
+        av::RmlContext ui(rt.device.Get(), rt.gpu.Get(), staged);
+        ui.context().SetDensityIndependentPixelRatio(aimval::buy_menu_ratio(width, height));
+        auto* document = ui.context().LoadDocument("ui/screens/buy_menu.rml");
+        REQUIRE(document);
+        const auto icon = [&](const std::string& id) {
+            const auto path = aimval::resolve_equipment_icon(id, [&](std::string_view asset) { return ui.has_asset(asset); });
+            return path.empty() ? std::string{} : "/" + path;
+        };
+        auto* body = document->GetElementById("buy-scale");
+        REQUIRE(body);
+        document->Show();
+        // PNGs are written at the end: encoding one takes longer than the animation being captured.
+        std::vector<std::pair<std::string, std::vector<unsigned char>>> kept;
+        const auto frame = [&, width = width, height = height](const char* name, bool check_scrim = false) {
+            const float scene[4]{0.42f, 0.38f, 0.33f, 1.f};
+            rt.gpu->OMSetRenderTargets(1, rt.target.GetAddressOf(), nullptr);
+            rt.gpu->ClearRenderTargetView(rt.target.Get(), scene);
+            ui.render(static_cast<int>(width), static_cast<int>(height));
+            if (!shots && !check_scrim) return;
+            D3D11_TEXTURE2D_DESC desc{};
+            rt.texture->GetDesc(&desc);
+            desc.Usage = D3D11_USAGE_STAGING;
+            desc.BindFlags = 0;
+            desc.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+            Microsoft::WRL::ComPtr<ID3D11Texture2D> copy;
+            REQUIRE(SUCCEEDED(rt.device->CreateTexture2D(&desc, nullptr, &copy)));
+            rt.gpu->CopyResource(copy.Get(), rt.texture.Get());
+            D3D11_MAPPED_SUBRESOURCE mapped{};
+            REQUIRE(SUCCEEDED(rt.gpu->Map(copy.Get(), 0, D3D11_MAP_READ, 0, &mapped)));
+            if (check_scrim) {
+                for (const auto [x, y] : {std::pair{1u, 1u}, std::pair{width - 2, height - 2}}) {
+                    const auto* rgb = static_cast<const unsigned char*>(mapped.pData) + y * mapped.RowPitch + x * 4;
+                    for (unsigned channel = 0; channel < 3; ++channel) {
+                        const float expected = scene[channel] * (255 - 0xbf);
+                        CHECK(float(rgb[channel]) == doctest::Approx(expected).epsilon(.06));
+                    }
+                }
+            }
+            if (shots) {
+                const auto path = (fs::path(shots) / std::format("{}-{}x{}.png", name, width, height)).string();
+                auto& pixels = kept.emplace_back(path, std::vector<unsigned char>(std::size_t{width} * height * 4)).second;
+                for (unsigned row = 0; row < height; ++row) {
+                    std::memcpy(pixels.data() + std::size_t{row} * width * 4,
+                                static_cast<const unsigned char*>(mapped.pData) + std::size_t{row} * mapped.RowPitch,
+                                std::size_t{width} * 4);
+                }
+            }
+            rt.gpu->Unmap(copy.Get(), 0);
+        };
+        // RmlUi advances an animation by at most 0.1 s per update, so waiting has to keep drawing.
+        const auto wait = [&, width = width, height = height](int ms) {
+            const auto end = std::chrono::steady_clock::now() + std::chrono::milliseconds(ms);
+            while (std::chrono::steady_clock::now() < end) {
+                std::this_thread::sleep_for(std::chrono::milliseconds(8));
+                ui.render(static_cast<int>(width), static_cast<int>(height));
+            }
+        };
+        State state;
+        // Load the icons first, then reopen, so the frames measure the animation and not the loading.
+        body->SetInnerRML(aimval::buy_menu_html(state, data, {}, icon));
+        ui.render(static_cast<int>(width), static_cast<int>(height));
+        document->Close();
+        document = ui.context().LoadDocument("ui/screens/buy_menu.rml");
+        REQUIRE(document);
+        body = document->GetElementById("buy-scale");
+        document->Show();
+        body->SetInnerRML(aimval::buy_menu_html(state, data, {}, icon));
+        frame("open-000ms", true);
+        wait(40);
+        frame("open-040ms");
+        wait(50);
+        frame("open-090ms");
+        wait(200);
+        frame("open", true);
+
+        Rml::ElementList tiles;
+        document->QuerySelectorAll(tiles, ".buy-tile");
+        std::size_t items = 0;
+        for (const auto& group : av::sim::buy_groups()) items += group.items.size();
+        CHECK(tiles.size() == items);
+        auto* detail = document->GetElementById("buy-detail");
+        REQUIRE(detail);
+        const auto left = [](Rml::Element* e) { return e->GetAbsoluteOffset(Rml::BoxArea::Border).x; };
+        const auto top = [](Rml::Element* e) { return e->GetAbsoluteOffset(Rml::BoxArea::Border).y; };
+        for (auto* tile : tiles) {
+            CHECK(left(tile) >= 0);
+            CHECK(left(tile) + tile->GetOffsetWidth() <= left(detail));
+            CHECK(tile->GetOffsetHeight() > 60 * aimval::buy_menu_ratio(width, height));
+            CHECK(top(tile) + tile->GetOffsetHeight() <= height);
+        }
+        CHECK(left(detail) + detail->GetOffsetWidth() <= width);
+        CHECK(top(detail) + detail->GetOffsetHeight() <= height);
+
+        auto* hovered = document->QuerySelector("[item=operator]");
+        REQUIRE(hovered);
+        hovered->SetPseudoClass("hover", true);
+        for (const auto* id : {"operator", "bucky", "heavy"}) {
+            document->GetElementById("buy-detail")->SetInnerRML(
+                aimval::buy_detail_html(id, state, data, icon));
+            frame("hover-start");
+            wait(350);
+            frame(std::format("detail-{}", id).c_str());
+            auto* panel = document->GetElementById("buy-detail");
+            auto* foot = panel->QuerySelector(".buy-dfoot");
+            REQUIRE(foot);
+            // The last flowing block must end above the status line.
+            auto* last = panel->GetChild(panel->GetNumChildren() - 2);
+            CHECK(top(last) + last->GetOffsetHeight() <= top(foot));
+        }
+        if (shots) {
+            hovered->SetPseudoClass("hover", false);
+            state.armor = "regen";
+            body->SetInnerRML(aimval::buy_menu_html(state, data, "regen", icon, "regen"));
+            frame("buy-000ms");
+            wait(60);
+            frame("buy-060ms");
+            wait(100);
+            frame("buy-160ms");
+            wait(350);
+            state.notice = "Cannot buy that right now";
+            body->SetInnerRML(aimval::buy_menu_html(state, data, {}, icon, {}, "ares"));
+            frame("refused");
+            wait(550);
+            frame("refused-done");
+        }
+        document->Close();
+        for (const auto& [path, pixels] : kept) {
+            CHECK(stbi_write_png(path.c_str(), static_cast<int>(width), static_cast<int>(height), 4,
+                                 pixels.data(), static_cast<int>(width * 4)));
+        }
+    }
+}
+
+TEST_CASE("buy menu hover sounds once per tile, not on open or redraw")
+{
+    const auto root = fs::path(AV_TEST_SOURCE_ROOT);
+    nlohmann::json data;
+    data["armor"] = av::read_json(root / "data/rulesets/upstream-drills.json").at("combat").at("armor");
+    const auto weapons = av::read_json(root / "data/rulesets/upstream-weapons.json");
+    for (const auto& weapon : weapons.at("weapons")) data["weapons"][weapon.at("id").get<std::string>()] = weapon;
+    struct State {
+        std::string gun{"vandal"}, armor{"heavy"};
+        av::sim::BuyOriginal original{"classic", "light"};
+        std::string carry, notice;
+        bool deathmatch = false;
+    } state;
+    auto rt = make_target(1920, 1080);
+    const auto staged = stage_screens_data("buy-menu-hover");
+    av::RmlContext ui(rt.device.Get(), rt.gpu.Get(), staged);
+    ui.context().SetDensityIndependentPixelRatio(aimval::buy_menu_ratio(1920, 1080));
+    auto* document = ui.context().LoadDocument("ui/screens/buy_menu.rml");
+    REQUIRE(document);
+    const auto draw = [&] {
+        document->GetElementById("buy-scale")->SetInnerRML(
+            aimval::buy_menu_html(state, data, {}, [](const std::string&) { return std::string{}; }));
+        ui.context().Update();
+    };
+    aimval::BuyHoverSound hover;
+    int sounds{};
+    document->Show();
+    // Animations are still growing the grid right after Show, so let them finish.
+    const auto settle = [&] {
+        const auto end = std::chrono::steady_clock::now() + std::chrono::milliseconds(600);
+        while (std::chrono::steady_clock::now() < end) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(8));
+            ui.context().Update();
+        }
+    };
+    draw();
+    settle();
+    const auto move = [&](const char* item, int nudge = 0) {
+        auto* tile = document->QuerySelector(std::string("[item=") + item + "]");
+        REQUIRE(tile);
+        const auto at = tile->GetAbsoluteOffset(Rml::BoxArea::Border);
+        const int x = int(at.x) + 20 + nudge, y = int(at.y) + 20;
+        hover.pointer(x, y);
+        ui.context().ProcessMouseMove(x, y, 0);
+        sounds += hover.over(ui.context().GetHoverElement());
+        ui.context().Update();
+    };
+    move("vandal");
+    CHECK(sounds == 0); // the pointer was resting there when the menu opened
+    move("vandal", 4);
+    CHECK(sounds == 0);
+    move("phantom");
+    CHECK(sounds == 1);
+    move("phantom", 6);
+    CHECK(sounds == 1);
+    state.armor = "light";
+    draw();
+    move("phantom", 6);
+    CHECK(sounds == 1); // redrawn under a resting pointer
+    hover.pointer(2, 2);
+    ui.context().ProcessMouseMove(2, 2, 0);
+    sounds += hover.over(ui.context().GetHoverElement());
+    move("phantom");
+    CHECK(sounds == 2); // left and entered again
+    document->Close();
+}
+
 TEST_CASE("combat report maps every weapon in the catalog to an available icon")
 {
     const auto catalog = av::read_json(fs::path(AV_TEST_SOURCE_ROOT) / "data/rulesets/upstream-weapons.json");
@@ -726,19 +1172,18 @@ TEST_CASE("combat report maps every weapon in the catalog to an available icon")
     }
 }
 
-TEST_CASE("combat report maps every supported agent to an available portrait")
+TEST_CASE("Scoreboard and combat report share all Duel portrait assets")
 {
     const auto* assets = std::getenv("AIMVAL_ASSETS");
-    for (const std::string_view id : {"kayo", "grenadier", "astra", "bot", "breach", "brimstone",
-             "chamber", "clove", "cypher", "deadlock", "fade", "gekko", "harbor", "iso", "jett",
-             "killjoy", "miks", "neon", "omen", "phoenix", "raze", "reyna", "sage", "skye", "sova",
-             "tejo", "veto", "viper", "vyse", "waylay", "yoru"}) {
-        const auto icon = aimval::combat_report_agent_texture(id);
-        CAPTURE(id);
-        CAPTURE(icon);
-        CHECK_FALSE(icon.empty());
-        if (assets && *assets && !icon.empty()) {
-            CHECK(fs::is_regular_file(fs::path(assets) / icon.substr(1)));
+    for (const auto& agent : aimval::duel_agents) {
+        const std::string_view id = agent.id;
+        for (int color = 0; color < 8; ++color) {
+            const auto expected = id == "vulcan" ? std::format("/ui/kayo_colors/kayo_{}.png", color)
+                                                : std::format("/ui/hud/portraits/{}.png", id);
+            CAPTURE(id);
+            CAPTURE(color);
+            CHECK(aimval::agent_portrait_texture(id, color) == expected);
+            if (assets && *assets) CHECK(fs::is_regular_file(fs::path(assets) / expected.substr(1)));
         }
     }
 }
@@ -778,6 +1223,44 @@ TEST_CASE("duel_lobby_portraits_use_the_vulcan_color_image")
     const auto fallback = aimval::duel_portrait_markup(3, "duel-kayo", false);
     CHECK(fallback.find("<img") == std::string::npos);
     CHECK(fallback.find("#89CA63") != std::string::npos);
+
+    CHECK(aimval::is_valid_duel_agent("vulcan"));
+    CHECK(aimval::is_valid_duel_agent("kayo"));
+    CHECK(aimval::is_valid_duel_agent("miks"));
+    CHECK(aimval::is_valid_duel_agent("hush"));
+    CHECK(aimval::is_valid_duel_agent("veto"));
+    CHECK(aimval::is_valid_duel_agent("waylay"));
+    CHECK_FALSE(aimval::is_valid_duel_agent("unknown"));
+
+    const auto vulcan_icon = aimval::duel_agent_portrait_markup("vulcan", 3, "duel-agent-img", true);
+    CHECK(vulcan_icon.find("/ui/kayo_colors/kayo_3.png") != std::string::npos);
+    const auto kayo_icon = aimval::duel_agent_portrait_markup("kayo", 3, "duel-agent-img", true);
+    CHECK(kayo_icon.find("/ui/hud/portraits/kayo.png") != std::string::npos);
+    const auto jett_icon = aimval::duel_agent_portrait_markup("jett", 3, "duel-agent-img", true);
+    CHECK(jett_icon.find("/ui/hud/portraits/jett.png") != std::string::npos);
+    const auto hush_icon = aimval::duel_agent_portrait_markup("hush", 3, "duel-agent-img", true);
+    CHECK(hush_icon.find("/ui/hud/portraits/hush.png") != std::string::npos);
+    const std::string_view primary = "/ui/hud/portraits/hush.png";
+    const std::string_view loading_face = "/local/loading/faces/hush.png";
+    const auto only_primary = [&](std::string_view path) { return path == primary; };
+    const auto only_fallback = [&](std::string_view path) { return path == loading_face; };
+    CHECK(aimval::resolve_agent_picker_portrait("hush", 3, loading_face, only_primary) == primary);
+    CHECK(aimval::resolve_agent_picker_portrait("hush", 3, loading_face, only_fallback) == loading_face);
+    CHECK(aimval::resolve_agent_picker_portrait("hush", 3, loading_face,
+          [](std::string_view) { return false; }).empty());
+
+
+    CHECK(aimval::agent_portrait_texture("vulcan", -1) == "/ui/kayo_colors/kayo_0.png");
+}
+
+TEST_CASE("Combat report outgoing arrow uses the opponent elimination")
+{
+    const auto root = fs::path(AV_TEST_SOURCE_ROOT);
+    std::ifstream source(root / "game" / "screens" / "player_screens.cpp");
+    REQUIRE(source.is_open());
+    const std::string code((std::istreambuf_iterator<char>(source)), std::istreambuf_iterator<char>());
+    CHECK(code.find("side_cls(opp.eliminated, opp.damage_dealt)") != code.npos);
+    CHECK(code.find("arrow_rml(opp.eliminated, opp.damage_dealt)") != code.npos);
 }
 
 TEST_CASE("combat_report_layout_matches_export")
@@ -854,7 +1337,7 @@ TEST_CASE("combat_report_layout_matches_export")
     const auto body = rule_for("body");
     CHECK(prop_in(body, "padding-right") == px(L.at("offsetRight").get<int>()));
     const auto panel = rule_for("#combat-report-panel");
-    CHECK(prop_in(panel, "width") == px(L.at("hudWidth").get<int>()));
+    CHECK(prop_in(panel, "width") == px(L.at("widgetWidth").get<int>()));
 
     const auto kb_hdr = rule_for("#killed-by-header");
     CHECK(prop_in(kb_hdr, "height") == px(L.at("killedByHeaderHeight").get<int>()));
@@ -956,7 +1439,7 @@ TEST_CASE("combat_report_layout_matches_export")
     CHECK(prop_in(footer, "color") == C.at("cream50").get<std::string>());
 }
 
-TEST_CASE("settings and crosshair page reveals use the theme timing")
+TEST_CASE("Lab settings open fully visible and preserve control transitions")
 {
     auto rt = make_target(1280, 720);
     const auto data = stage_screens_data("settings-motion");
@@ -978,28 +1461,44 @@ TEST_CASE("settings and crosshair page reveals use the theme timing")
     settings->Show();
     ui.render(1280, 720);
 
-    // port: app/theme-esports.css es-lobby-fade 120ms linear both @ e2f5531.
     auto* shell = settings->QuerySelector(".st-shell");
     REQUIRE(shell);
     const auto* shell_animation = animation_of(shell);
-    REQUIRE(shell_animation);
-    REQUIRE_FALSE(shell_animation->empty());
-    CHECK(shell_animation->front().name == "st-view-in");
-    CHECK(shell_animation->front().duration == doctest::Approx(0.12f));
+    CHECK((shell_animation == nullptr || shell_animation->empty()));
 
-    // A category change mounts the page body with the same fade.
     auto* body = settings->GetElementById("st-body");
     REQUIRE(body);
+    if (const char* folder = std::getenv("AIMVAL_LOADING_CAPTURE")) {
+        // The same markup toggle_row writes, under the page's own styles.
+        const auto row = [](const char* label, const char* on) {
+            return std::format("<div class='st-row'><span class='st-row-label es-text'>{}</span>"
+                "<div class='st-ctrl'><button class='st-toggle es-control'>{}</button></div></div>", label, on);
+        };
+        body->SetInnerRML("<div class='st-page'>" + row("Minimap vision cones", "On")
+                          + row("Show drill enemies on minimap", "Off") + "</div>");
+        rt.gpu->OMSetRenderTargets(1, rt.target.GetAddressOf(), nullptr);
+        ui.render(1280, 720);
+        D3D11_TEXTURE2D_DESC desc{};
+        rt.texture->GetDesc(&desc);
+        desc.Usage = D3D11_USAGE_STAGING;
+        desc.BindFlags = 0;
+        desc.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+        Microsoft::WRL::ComPtr<ID3D11Texture2D> staging;
+        REQUIRE(SUCCEEDED(rt.device->CreateTexture2D(&desc, nullptr, &staging)));
+        rt.gpu->CopyResource(staging.Get(), rt.texture.Get());
+        D3D11_MAPPED_SUBRESOURCE mapped{};
+        REQUIRE(SUCCEEDED(rt.gpu->Map(staging.Get(), 0, D3D11_MAP_READ, 0, &mapped)));
+        const auto path = (fs::path(folder) / "settings-row.png").string();
+        CHECK(stbi_write_png(path.c_str(), 1280, 720, 4, mapped.pData, int(mapped.RowPitch)) != 0);
+        rt.gpu->Unmap(staging.Get(), 0);
+    }
     body->SetInnerRML(
-        "<div class='st-page st-enter'><button class='es-control st-tab'>General</button></div>");
+        "<div class='st-page'><button class='es-control st-tab'>General</button></div>");
     ui.render(1280, 720);
     auto* page = settings->QuerySelector(".st-page");
     REQUIRE(page);
     const auto* page_animation = animation_of(page);
-    REQUIRE(page_animation);
-    REQUIRE_FALSE(page_animation->empty());
-    CHECK(page_animation->front().name == "st-page-in");
-    CHECK(page_animation->front().duration == doctest::Approx(0.12f));
+    CHECK((page_animation == nullptr || page_animation->empty()));
 
     // port: app/theme-esports.css .st-tab 150ms and .hall-root button 100ms linear.
     auto* tab = settings->QuerySelector(".st-tab");
@@ -1046,7 +1545,6 @@ TEST_CASE("VALORANT import panel reveals with the tool animation")
         "<p class='vi-note vi-ask'>Could not read settings.</p>");
     ui.render(1280, 720);
 
-    // port: app/theme-esports.css .es-tool-in 0.32s and .es-tool-shade 0.2s @ e2f5531.
     auto* panel = import->GetElementById("vi-panel");
     REQUIRE(panel);
     const auto animation_of = [](Rml::Element* element) -> const Rml::AnimationList* {
@@ -1063,13 +1561,13 @@ TEST_CASE("VALORANT import panel reveals with the tool animation")
     REQUIRE(panel_animation);
     REQUIRE_FALSE(panel_animation->empty());
     CHECK(panel_animation->front().name == "vi-tool-in");
-    CHECK(panel_animation->front().duration == doctest::Approx(0.32f));
+    CHECK(panel_animation->front().duration == doctest::Approx(0.18f));
 
     const auto* shade_animation = animation_of(import);
     REQUIRE(shade_animation);
     REQUIRE_FALSE(shade_animation->empty());
     CHECK(shade_animation->front().name == "vi-shade-in");
-    CHECK(shade_animation->front().duration == doctest::Approx(0.2f));
+    CHECK(shade_animation->front().duration == doctest::Approx(0.18f));
 
     // port: app/valorant-import.css .valorant-import-drop 0.15s transition.
     auto* drop = import->QuerySelector(".vi-drop");
@@ -1102,4 +1600,620 @@ TEST_CASE("VALORANT import panel reveals with the tool animation")
     const bool no_reduced_drop_transition = reduced_drop == nullptr || reduced_drop->none;
     CHECK(no_reduced_drop_transition);
     import->Close();
+}
+
+TEST_CASE("menu themes recolor stylesheets and the logo")
+{
+    using aimval::resolve_theme;
+    const auto& emerald = resolve_theme("Emerald", true);
+    CHECK(aimval::recolor("a { color: #ff4655; b: #22ffc421; c: rgba(255, 70, 85, 0.14); }", emerald) ==
+          "a { color: #5dde89; b: #22ffc421; c: #5dde8924; }");
+    CHECK(aimval::themed_asset("ui/brand/aimval-logo.svg", "#ff0000 #ffffff", emerald) == "#5dde89 #ffffff");
+    CHECK(resolve_theme("Miku", true).name == "AimVal Red");
+    CHECK(resolve_theme("System", false).name == "Light");
+}
+
+
+TEST_CASE("menu themes resolve hover, pressed and focus styles")
+{
+    const auto staged = stage_screens_data("lab-chrome-states");
+    auto target = make_target(640, 480);
+    av::RmlContext ui(target.device.Get(), target.gpu.Get(), staged);
+    const auto& emerald = aimval::resolve_theme("Emerald", true);
+    ui.set_asset_filter([&](std::string_view name, std::string content) {
+        return aimval::themed_asset(name, std::move(content), emerald);
+    });
+    auto& context = ui.context();
+    auto* screen = context.LoadDocumentFromMemory(
+        "<rml><head><link type='text/rcss' href='/ui/theme.rcss'/>"
+        "<link type='text/rcss' href='/ui/screens/screens.rcss'/></head>"
+        "<body class='es-bg' style='font-family:Roboto;'>"
+        "<div id='lab-header'><button id='test-nav' class='lab-nav-button'><span>Drills</span></button></div>"
+        "<button id='test-card' class='theme-card'>"
+        "<span id='test-preview' class='theme-screen theme-preview-" +
+        std::to_string(&emerald - aimval::themes.data()) + "'>Emerald</span></button></body></rml>");
+    REQUIRE(screen);
+    screen->Show();
+    ui.render(640, 480);
+    auto* nav = screen->GetElementById("test-nav");
+    auto* card = screen->GetElementById("test-card");
+    auto* preview = screen->GetElementById("test-preview");
+    REQUIRE(nav);
+    REQUIRE(card);
+    REQUIRE(preview);
+    const auto idle = preview->GetProperty<Rml::Colourb>("background-color");
+    const auto card_offset = card->GetAbsoluteOffset(Rml::BoxArea::Border);
+    context.ProcessMouseMove(int(card_offset.x + 30), int(card_offset.y + 30), 0);
+    ui.render(640, 480);
+    CHECK(card->IsPseudoClassSet("hover"));
+    const auto hover = preview->GetProperty<Rml::Colourb>("background-color");
+    CHECK(hover == Rml::Colourb(13, 15, 17, 255));
+    CHECK(hover != idle);
+    context.ProcessMouseButtonDown(0, 0);
+    ui.render(640, 480);
+    CHECK(card->IsPseudoClassSet("active"));
+    CHECK(preview->GetProperty<Rml::Colourb>("background-color") == hover);
+    context.ProcessMouseButtonUp(0, 0);
+    context.ProcessMouseMove(0, 0, 0);
+    context.ProcessKeyDown(Rml::Input::KI_TAB, Rml::Input::KM_SHIFT);
+    ui.render(640, 480);
+    CHECK(nav->IsPseudoClassSet("focus-visible"));
+    CHECK(nav->GetProperty<Rml::Colourb>("border-top-color") == Rml::Colourb(93, 222, 137, 255));
+    const auto nav_offset = nav->GetAbsoluteOffset(Rml::BoxArea::Border);
+    context.ProcessMouseMove(int(nav_offset.x + 10), int(nav_offset.y + 10), 0);
+    ui.render(640, 480);
+    CHECK(nav->IsPseudoClassSet("hover"));
+    const auto nav_hover = nav->GetProperty<Rml::Colourb>("background-color");
+    CHECK(nav_hover == Rml::Colourb(238, 240, 242, 38));
+    context.ProcessMouseButtonDown(0, 0);
+    ui.render(640, 480);
+    CHECK(nav->IsPseudoClassSet("active"));
+    CHECK(nav->GetProperty<Rml::Colourb>("background-color") == Rml::Colourb(238, 240, 242, 59));
+    context.ProcessMouseButtonUp(0, 0);
+    screen->Close();
+}
+
+
+TEST_CASE("Lab Home offers the drill shelves and real navigation actions")
+{
+    const auto staged = stage_screens_data("lab-home-actions");
+    auto target = make_target(1280, 720);
+    av::RmlContext ui(target.device.Get(), target.gpu.Get(), staged);
+    auto* document = ui.context().LoadDocument("ui/screens/lobby.rml");
+    REQUIRE(document);
+    CHECK(document->GetElementById("home-recent"));
+    CHECK(document->GetElementById("home-workshop"));
+    auto* home = document->GetElementById("home-screen");
+    REQUIRE(home);
+    CHECK(home->QuerySelector("#home-workshop-title"));
+    CHECK_FALSE(home->QuerySelector(".home-main .home-mode-icon"));
+    CHECK(document->GetElementById("btn-duels-drawer")->GetInnerRML() == "Servers");
+    CHECK_FALSE(document->QuerySelector("[action=host-deathmatch]"));
+    CHECK(home->QuerySelector("[action=home-page][shelf='1'][step='1']"));
+    CHECK(home->QuerySelector(".home-duels #home-standings-rows"));
+    CHECK(home->QuerySelector(".home-duels [action=home-standings]"));
+    CHECK(home->QuerySelector("[action=servers]"));
+    CHECK(home->QuerySelector("[action=online]"));
+    document->Close();
+}
+
+TEST_CASE("Home cards fit the viewport and standings scroll vertically")
+{
+    const auto staged = stage_screens_data("lab-home-layout");
+    const char* shots = std::getenv("AIMVAL_HOME_SHOT");
+    for (const auto [width, height] : {std::pair{1280, 720}, std::pair{1920, 1080},
+                                       std::pair{2560, 1440}, std::pair{3440, 1440}}) {
+        CAPTURE(width);
+        CAPTURE(height);
+        auto rt = make_target(width, height);
+        av::RmlContext ui(rt.device.Get(), rt.gpu.Get(), staged);
+        const auto& theme = aimval::resolve_theme(std::getenv("AIMVAL_HOME_LIGHT") ? "Light" : "AimVal Red", true);
+        ui.set_asset_filter([&](std::string_view name, std::string content) {
+            return aimval::themed_asset(name, std::move(content), theme);
+        });
+        auto* doc = ui.context().LoadDocument("ui/screens/lobby.rml");
+        REQUIRE(doc);
+        doc->SetClass("home-active", true);
+        doc->SetClass("lab-shell", true);
+        doc->QuerySelector(".tb")->SetClass("lab-context", true);
+        auto header = doc->CreateElement("div");
+        header->SetId("lab-header");
+        header->SetInnerRML("<div id='lab-brand' class='lab-brand'>AimVal</div><div class='lab-nav'>"
+                            "<button class='lab-nav-button on'><span>Home</span></button><button class='lab-nav-button'><span>Drills</span></button>"
+                            "<button class='lab-nav-button'><span>Practice</span></button><button class='lab-nav-button'><span>Playlists</span></button>"
+                            "<button class='lab-nav-button'><span>Collection</span></button><button class='lab-nav-button'><span>Creator</span></button>"
+                            "<button class='lab-nav-button'><span>Workshop</span></button><button class='lab-nav-button'><span>Calibration</span></button></div>");
+        auto* installed = doc->InsertBefore(std::move(header), doc->GetChild(0));
+        aimval::apply_title_brand(ui, installed->GetElementById("lab-brand"));
+        auto backdrop = doc->CreateElement("div");
+        backdrop->SetClass("lab-backdrop", true);
+        backdrop->SetInnerRML("<div class='lab-backdrop-art' style='decorator: image(/ui/menu/lab-home-poster.jpg cover)'/>"
+                              "<div class='lab-backdrop-shade'/>");
+        doc->InsertBefore(std::move(backdrop), doc->GetChild(0));
+        const auto find = [&](const char* id) { return doc->GetElementById(id); };
+        const bool vertical = doc->QuerySelector(".home-standings-card");
+        for (const char* id : {"home-recent", "home-workshop"}) {
+            const bool workshop = std::string_view(id) == "home-workshop";
+            auto* track = find(id);
+            track->SetClass("home-track-full", true);
+            const int columns = (width - 48 - (width < 1440 ? 365 : 415) + 15) / 250;
+            std::string cards;
+            for (int i = 0; i < columns; ++i) {
+                const auto map = i % 2 == 0 ? "ascent" : "bonsai";
+                cards += std::format(
+                    "<div class='home-drill'><button class='home-drill-hit' action='{}' code='0123456789abcdef' ranked='1'>"
+                    "<menu-clip class='home-photo home-shelf-photo' still='/ui/menu/maps/{}-large.jpg'/>"
+                    "<menu-clip class='home-drill-shade' still='/ui/menu/home/{}.png' stretch=''/>"
+                    "{}<div class='home-drill-copy'><strong title='{}'>{}</strong><span>{}</span></div></button></div>",
+                    workshop ? "home-workshop-play" : "home-start", map,
+                    workshop && vertical ? "tile-shade" : "drill-shade",
+                    workshop ? "" : "<menu-clip class='home-minimap' still='/ui/menu/maps/ascent-minimap.png' stretch=''/>",
+                    i == 0 && workshop ? "A Workshop practice map with an unusually long name" :
+                    workshop ? "Workshop practice" : "Recent practice",
+                    i == 0 && workshop ? "A Workshop practice map&#8230;" :
+                    workshop ? "Workshop practice" : "Recent practice", i % 2 == 0 ? "Ascent" : "Split");
+            }
+            track->SetInnerRML(cards);
+        }
+        find("home-training-detail")->SetInnerRML("<strong>Recent practice</strong><span class='es-muted'>Ascent</span>"
+            "<div class='home-tools'><button class='es-primary' action='home-start'>Play again</button>"
+            "<button class='es-control' action='nav-drills'>Browse drills</button></div>");
+        find("home-playlists-detail")->SetInnerRML("<strong>Practice playlist</strong><span class='es-muted'>4 drills</span>"
+            "<div class='home-tools'><button class='es-control' action='home-playlist'>Start playlist</button>"
+            "<button class='es-control' action='nav-playlists'>Manage</button></div>");
+        find("home-loadout-art")->SetInnerRML("<div class='home-skin-image' style='decorator: image(/ui/menu/collection/guardian--default.webp contain)'/>");
+        find("home-loadout-detail")->SetInnerRML("<div class='home-skin-details'><div class='home-skin-name'>"
+            "<strong>Guardian</strong><span class='es-muted'>Default</span></div></div>"
+            "<div class='home-tools'><button class='es-control' action='collection'>Open collection</button>"
+            "<button class='es-control home-arrow' disabled='' aria-label='Previous skin'/><button class='es-control home-arrow' disabled='' aria-label='Next skin'/></div>");
+        auto* list = find("home-standings-rows");
+        std::string rows;
+        const int count = vertical ? 12 : 3;
+        for (int rank = 1; rank <= count; ++rank) {
+            rows += std::format("<div class='home-standing'><span class='home-standing-rank es-muted'>{}</span>"
+                "<menu-clip class='home-standing-avatar' still='/ui/kayo_colors/kayo_0.png'/>"
+                "<div class='home-standing-copy'><strong title='{}'>{}</strong><span class='es-muted'>{} wins</span></div></div>",
+                rank, rank == 1 ? "A very long player display name to exercise overflow" : "Player",
+                rank == 1 ? "A very long player&#8230;" : "Player", count - rank + 1);
+        }
+        list->SetInnerRML(rows);
+        find("home-rooms")->SetInnerRML("<button class='home-room' action='join-server' code='local-room'>"
+            "<menu-clip class='home-photo' still='/ui/menu/maps/ascent-large.jpg'/>"
+            "<div class='home-room-shade'/><div class='home-room-shade-bottom'/>"
+            "<div class='home-room-line'><strong>Practice room</strong><span>1 / 2</span></div>"
+            "<div class='home-room-line'><span>Ascent</span><span class='home-server-join'>Join</span></div></button>");
+        doc->SetClass("es-ui-performance", true);
+        doc->Show();
+        ui.context().SetDimensions({width, height});
+        ui.context().Update();
+        ui.render(width, height);
+        if (shots) {
+            D3D11_TEXTURE2D_DESC desc{};
+            rt.texture->GetDesc(&desc);
+            desc.Usage = D3D11_USAGE_STAGING;
+            desc.BindFlags = 0;
+            desc.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+            Microsoft::WRL::ComPtr<ID3D11Texture2D> copy;
+            REQUIRE(SUCCEEDED(rt.device->CreateTexture2D(&desc, nullptr, &copy)));
+            rt.gpu->CopyResource(copy.Get(), rt.texture.Get());
+            D3D11_MAPPED_SUBRESOURCE mapped{};
+            REQUIRE(SUCCEEDED(rt.gpu->Map(copy.Get(), 0, D3D11_MAP_READ, 0, &mapped)));
+            const auto path = (fs::path(shots) / std::format("home-{}x{}.png", width, height)).string();
+            CHECK(stbi_write_png(path.c_str(), width, height, 4, mapped.pData, int(mapped.RowPitch)));
+            rt.gpu->Unmap(copy.Get(), 0);
+        }
+        const auto y = [](Rml::Element* el) { return el->GetAbsoluteOffset(Rml::BoxArea::Border).y; };
+        const auto bottom = [&](Rml::Element* el) { return y(el) + el->GetOffsetHeight(); };
+        auto* tiles = doc->QuerySelector(".home-tiles");
+        CHECK(bottom(tiles) <= float(height));
+        CHECK(tiles->GetOffsetHeight() > (height <= 800 ? 152.f : 192.f));
+        CHECK(find("home-loadout-art")->GetOffsetHeight() >= (height <= 800 ? 70.f : 120.f));
+        CHECK(y(list->GetChild(1)) >= bottom(list->GetChild(0)));
+        CHECK(list->GetClientHeight() == doctest::Approx((height <= 800 ? 3 : height >= 1250 ? 7 : 5) * 48.f));
+        CHECK(list->GetScrollHeight() > list->GetClientHeight());
+        const auto at = list->GetAbsoluteOffset(Rml::BoxArea::Border);
+        ui.context().ProcessMouseMove(int(at.x + 30), int(at.y + 30), 0);
+        ui.context().ProcessMouseWheel(Rml::Vector2f(0, 3), 0);
+        for (int frame = 0; frame < 5 && list->GetScrollTop() == 0.f; ++frame) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(16));
+            ui.render(width, height);
+        }
+        CHECK(list->GetScrollTop() > 0.f);
+        CHECK(find("home-rooms")->QuerySelector("button[action=join-server]"));
+        auto* workshop_card = doc->QuerySelector("#home-workshop [action=home-workshop-play][code='0123456789abcdef'][ranked='1']");
+        REQUIRE(workshop_card);
+        CHECK(workshop_card->QuerySelector("strong")->GetAttribute<Rml::String>("title", "") ==
+              "A Workshop practice map with an unusually long name");
+        CHECK(doc->QuerySelector(".home-standings-card [action=home-standings]"));
+        const float list_height = list->GetClientHeight();
+        for (const char* state : {"Loading standings...", "Top players will show up here.", "Standings unavailable."}) {
+            list->SetInnerRML(std::format("<span class='es-muted'>{}</span>", state));
+            ui.render(width, height);
+            CHECK(list->GetClientHeight() == list_height);
+        }
+        if (width == 1280) {
+            doc->SetClass("home-chat-open", true);
+            auto* chat = find("home-chat-body");
+            chat->SetClass("hidden", false);
+            ui.render(width, height);
+            auto* rail = doc->QuerySelector(".home-duels");
+            CHECK(bottom(rail) <= y(chat));
+            CHECK(rail->GetScrollHeight() > rail->GetClientHeight());
+            rail->SetScrollTop(rail->GetScrollHeight());
+            CHECK(bottom(list) <= bottom(rail));
+        }
+        doc->Close();
+    }
+}
+
+
+TEST_CASE("Home presence and chat dock are Home-only and chat fits a small window")
+{
+    const auto staged = stage_screens_data("lab-home-social");
+    auto target = make_target(640, 480);
+    av::RmlContext ui(target.device.Get(), target.gpu.Get(), staged);
+    auto* document = ui.context().LoadDocument("ui/screens/lobby.rml");
+    REQUIRE(document);
+    auto* count = document->GetElementById("home-online-count");
+    auto* dock = document->GetElementById("home-global-chat");
+    auto* toggle = document->GetElementById("home-chat-toggle");
+    auto* body = document->GetElementById("home-chat-body");
+    auto* log = document->GetElementById("home-chat-log");
+    REQUIRE(count);
+    REQUIRE(dock);
+    REQUIRE(toggle);
+    REQUIRE(body);
+    REQUIRE(log);
+    REQUIRE(document->GetElementById("home-chat-global"));
+    auto* private_tab = document->GetElementById("home-chat-private");
+    REQUIRE(private_tab);
+    CHECK(private_tab->IsClassSet("hidden"));
+    REQUIRE(document->GetElementById("home-chat-show-global"));
+    REQUIRE(document->QuerySelector("[action=home-chat-settings]"));
+    document->Show();
+    ui.render(640, 480);
+    CHECK_FALSE(dock->IsVisible(true));
+    document->SetClass("home-active", true);
+    ui.render(640, 480);
+    CHECK(count->IsVisible(true));
+    CHECK(dock->IsVisible(true));
+    CHECK_FALSE(body->IsVisible(true));
+    CHECK(toggle->GetAttribute<Rml::String>("aria-expanded", "") == "false");
+    body->SetClass("hidden", false);
+    std::string rows;
+    for (int i = 0; i < 50; ++i) rows += "<div class='home-chat-line'>Test message</div>";
+    log->SetInnerRML(rows);
+    ui.render(640, 480);
+    CHECK(body->IsVisible(true));
+    const auto at = body->GetAbsoluteOffset(Rml::BoxArea::Border);
+    CHECK(at.x >= 0.f);
+    CHECK(at.y >= 0.f);
+    CHECK(at.x + body->GetOffsetWidth() <= 640.f);
+    CHECK(at.y + body->GetOffsetHeight() <= 480.f);
+    CHECK(log->GetScrollHeight() > log->GetClientHeight());
+    document->SetClass("updates-open", true);
+    ui.render(640, 480);
+    CHECK_FALSE(dock->IsVisible(true));
+    document->SetClass("updates-open", false);
+    body->SetClass("hidden", true);
+    for (const auto [width, height] : {std::pair{1280, 720}, std::pair{1920, 1080}}) {
+        ui.render(width, height);
+        auto* label = toggle->GetFirstChild();
+        REQUIRE(label);
+        CHECK(label->GetOffsetWidth() > 20.f);
+        auto* main = document->QuerySelector(".home-main");
+        REQUIRE(main);
+        CHECK(dock->GetAbsoluteOffset(Rml::BoxArea::Border).x >=
+              main->GetAbsoluteOffset(Rml::BoxArea::Border).x + main->GetOffsetWidth());
+    }
+    document->Close();
+}
+
+TEST_CASE("Home clip loops its video frames and rejects unavailable files")
+{
+    constexpr int side = 64;
+    const auto folder = fs::path(AV_TEST_SCRATCH) / "home-clip-loop";
+    fs::create_directories(folder);
+    // Two SDR frames (gray then silver), generated with ffmpeg for this test.
+    const auto valid = fs::path(AV_TEST_SOURCE_ROOT) / "apps/tests/fixtures/home-clip.mp4";
+    const auto broken = folder / "broken.mp4";
+    const auto missing = folder / "missing.mp4";
+    std::ofstream(broken, std::ios::binary) << "unreadable clip";
+    std::vector<av::MenuClipFrame> frames;
+    std::stop_source stopped;
+    av::play_menu_clip(valid, stopped.get_token(), {}, [&](av::MenuClipFrame frame) {
+        frames.push_back(std::move(frame));
+        if (frames.size() == 3) stopped.request_stop();
+    });
+    REQUIRE(frames.size() == 3);
+    for (const auto& frame : frames) {
+        CHECK(frame.width == side);
+        CHECK(frame.height == side);
+        REQUIRE(frame.bgrx.size() == side * side * 4);
+        CHECK(frame.bgrx.front() > 0);
+    }
+    CHECK(frames[0].bgrx.front() < frames[1].bgrx.front());
+    CHECK(frames[0].bgrx.front() == frames[2].bgrx.front());
+    for (const auto& bad : {missing, broken}) {
+        av::play_menu_clip(bad, {}, {}, [](av::MenuClipFrame) { FAIL("Invalid clip produced a frame"); });
+    }
+
+    auto target = make_target(side, side);
+    av::RmlD3D11 renderer(target.device.Get(), target.gpu.Get());
+    struct DrawResources {
+        av::RmlD3D11& renderer;
+        Rml::TextureHandle texture{};
+        Rml::CompiledGeometryHandle geometry{};
+        ~DrawResources()
+        {
+            renderer.ReleaseTexture(texture);
+            renderer.ReleaseGeometry(geometry);
+        }
+    } draw{renderer};
+    Rml::Mesh quad;
+    Rml::MeshUtilities::GenerateQuad(quad, {}, {side, side}, {255, 255, 255, 255});
+    draw.geometry = renderer.CompileGeometry(quad.vertices, quad.indices);
+    REQUIRE(draw.geometry);
+    D3D11_TEXTURE2D_DESC desc{};
+    target.texture->GetDesc(&desc);
+    desc.Usage = D3D11_USAGE_STAGING;
+    desc.BindFlags = 0;
+    desc.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+    Microsoft::WRL::ComPtr<ID3D11Texture2D> copy;
+    REQUIRE(SUCCEEDED(target.device->CreateTexture2D(&desc, nullptr, &copy)));
+    // Playback can overwrite an unconsumed frame, so submit the decoded sequence directly.
+    for (const auto& frame : frames) {
+        REQUIRE(renderer.update_video_texture(draw.texture, frame.bgrx.data(), {side, side}));
+        const float black[]{0, 0, 0, 1};
+        target.gpu->ClearRenderTargetView(target.target.Get(), black);
+        renderer.begin(side, side);
+        renderer.RenderGeometry(draw.geometry, {}, draw.texture);
+        renderer.end();
+        target.gpu->CopyResource(copy.Get(), target.texture.Get());
+        D3D11_MAPPED_SUBRESOURCE mapped{};
+        REQUIRE(SUCCEEDED(target.gpu->Map(copy.Get(), 0, D3D11_MAP_READ, 0, &mapped)));
+        const auto red = static_cast<const unsigned char*>(mapped.pData)[mapped.RowPitch * 32 + 32 * 4];
+        target.gpu->Unmap(copy.Get(), 0);
+        CHECK(std::abs(int(red) - frame.bgrx[2]) <= 2);
+    }
+}
+
+TEST_CASE("RmlUi file textures upload a full mip chain")
+{
+    const auto folder = fs::path(AV_TEST_SCRATCH) / "menu-mips";
+    fs::create_directories(folder);
+    constexpr unsigned width = 320;
+    constexpr unsigned height = 181;
+    const std::vector<Rml::byte> pixels(width * height * 4, 255);
+    REQUIRE(stbi_write_png((folder / "mips.png").string().c_str(), width, height,
+                           4, pixels.data(), width * 4) != 0);
+    auto rt = make_target(64, 64);
+    av::RmlContext ui(rt.device.Get(), rt.gpu.Get(), folder);
+    av::RmlD3D11 renderer(rt.device.Get(), rt.gpu.Get());
+    const auto describe = [](Rml::TextureHandle handle) {
+        REQUIRE(handle);
+        Microsoft::WRL::ComPtr<ID3D11Resource> resource;
+        reinterpret_cast<ID3D11ShaderResourceView*>(handle)->GetResource(&resource);
+        Microsoft::WRL::ComPtr<ID3D11Texture2D> texture;
+        REQUIRE(SUCCEEDED(resource.As(&texture)));
+        D3D11_TEXTURE2D_DESC description{};
+        texture->GetDesc(&description);
+        return description;
+    };
+    Rml::Vector2i dimensions;
+    const auto file = renderer.LoadTexture(dimensions, "/mips.png");
+    const auto file_desc = describe(file);
+    CHECK(file_desc.Width == width);
+    CHECK(file_desc.Height == height);
+    CHECK(file_desc.MipLevels == std::bit_width(width));
+    renderer.ReleaseTexture(file);
+
+    const auto generated = renderer.GenerateTexture(pixels, dimensions);
+    CHECK(describe(generated).MipLevels == 1);
+    renderer.ReleaseTexture(generated);
+
+    if (std::getenv("AIMVAL_BENCH_MENU_TEXTURES")) {
+        const auto assets = fs::path(AV_TEST_SOURCE_ROOT) / "assets-local/ui";
+        constexpr const char* paths[]{"menu/collection/vandal--vct-2025-vandal.webp",
+            "menu/collection/vandal--prime-vandal.webp", "menu/maps/ascent-large.jpg",
+            "menu/maps/ascent-minimap.png", "kayo_colors/kayo_0.png"};
+        for (const auto* path : paths) {
+            fs::copy_file(assets / path, folder / fs::path(path).filename(),
+                          fs::copy_options::overwrite_existing);
+        }
+        const D3D11_QUERY_DESC fence_desc{D3D11_QUERY_EVENT, 0};
+        Microsoft::WRL::ComPtr<ID3D11Query> fence;
+        REQUIRE(SUCCEEDED(rt.device->CreateQuery(&fence_desc, &fence)));
+        std::vector<Rml::TextureHandle> loaded;
+        uint64_t bytes = 0;
+        const auto start = std::chrono::steady_clock::now();
+        for (const auto* path : paths) {
+            const auto handle = renderer.LoadTexture(dimensions, "/" + fs::path(path).filename().string());
+            loaded.push_back(handle);
+            auto desc = describe(handle);
+            for (unsigned level = 0; level < desc.MipLevels; ++level) {
+                bytes += uint64_t(desc.Width) * desc.Height * 4;
+                desc.Width = (std::max)(1u, desc.Width / 2);
+                desc.Height = (std::max)(1u, desc.Height / 2);
+            }
+        }
+        rt.gpu->End(fence.Get());
+        rt.gpu->Flush();
+        auto state = rt.gpu->GetData(fence.Get(), nullptr, 0, 0);
+        while (state == S_FALSE && std::chrono::steady_clock::now() - start < std::chrono::seconds(5)) {
+            std::this_thread::yield();
+            state = rt.gpu->GetData(fence.Get(), nullptr, 0, 0);
+        }
+        REQUIRE(state == S_OK);
+        const auto elapsed = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start);
+        MESSAGE("Menu texture batch: ", bytes, " bytes, ", elapsed.count(), " ms");
+        for (const auto handle : loaded) renderer.ReleaseTexture(handle);
+    }
+}
+
+TEST_CASE("Loading minimap sits below the left map title without a card")
+{
+    const auto staged = stage_screens_data("loading-map-layout");
+    auto target = make_target(1280, 720);
+    av::RmlContext ui(target.device.Get(), target.gpu.Get(), staged);
+    auto* document = ui.context().LoadDocument("ui/screens/loading.rml");
+    REQUIRE(document);
+    auto* title = document->GetElementById("loading-map-title");
+    auto* subtitle = document->GetElementById("drill-name");
+    auto* map = document->GetElementById("minimap");
+    auto* status = document->GetElementById("loading-status");
+    REQUIRE(title);
+    REQUIRE(subtitle);
+    REQUIRE(map);
+    REQUIRE(status);
+    CHECK(map->GetParentNode() == title->GetParentNode());
+    CHECK_FALSE(document->GetElementById("loading-map-card"));
+    CHECK_FALSE(document->GetElementById("loading-plan-heading"));
+    CHECK_FALSE(document->GetElementById("loading-plan-hint"));
+    title->SetInnerRML("ASCENT");
+    subtitle->SetInnerRML("A Main Pre-Aim");
+    status->SetInnerRML("Loading map");
+    document->Show();
+    ui.render(1280, 720);
+    CHECK_FALSE(map->IsVisible());
+    map->RemoveProperty("display");
+    for (const auto& dimensions : {Rml::Vector2i(1280, 720), Rml::Vector2i(800, 450)}) {
+        ui.render(dimensions.x, dimensions.y);
+        const auto title_pos = title->GetAbsoluteOffset(Rml::BoxArea::Border);
+        const auto subtitle_pos = subtitle->GetAbsoluteOffset(Rml::BoxArea::Border);
+        const auto map_pos = map->GetAbsoluteOffset(Rml::BoxArea::Border);
+        const auto map_size = map->GetBox().GetSize(Rml::BoxArea::Border);
+        CHECK(map->IsVisible());
+        CHECK(map_pos.x == doctest::Approx(title_pos.x));
+        CHECK(map_pos.x + map_size.x < dimensions.x * .5f);
+        CHECK(map_pos.y >= subtitle_pos.y + subtitle->GetBox().GetSize(Rml::BoxArea::Border).y);
+        CHECK(map_size.x == doctest::Approx(map_size.y));
+        CHECK(map_size.x > 0.f);
+        CHECK(map_pos.y + map_size.y < status->GetAbsoluteOffset(Rml::BoxArea::Border).y);
+        CHECK(map->GetProperty<Rml::Colourb>("background-color").alpha == 0);
+    }
+    if (const char* folder = std::getenv("AIMVAL_LOADING_CAPTURE")) {
+        for (const auto& size : {Rml::Vector2i(1280, 720), Rml::Vector2i(1920, 1080), Rml::Vector2i(2560, 1440)}) {
+            D3D11_TEXTURE2D_DESC td{UINT(size.x), UINT(size.y), 1, 1, DXGI_FORMAT_R8G8B8A8_UNORM, {1, 0},
+                                    D3D11_USAGE_DEFAULT, D3D11_BIND_RENDER_TARGET};
+            Microsoft::WRL::ComPtr<ID3D11Texture2D> texture;
+            Microsoft::WRL::ComPtr<ID3D11RenderTargetView> rtv;
+            REQUIRE(SUCCEEDED(target.device->CreateTexture2D(&td, nullptr, &texture)));
+            REQUIRE(SUCCEEDED(target.device->CreateRenderTargetView(texture.Get(), nullptr, &rtv)));
+            const float clear[4]{0.06f, 0.08f, 0.12f, 1};
+            target.gpu->ClearRenderTargetView(rtv.Get(), clear);
+            target.gpu->OMSetRenderTargets(1, rtv.GetAddressOf(), nullptr);
+            // A solid square shows the space the map takes.
+            map->SetProperty("background-color", "#3a4a5c");
+            ui.render(size.x, size.y);
+            D3D11_TEXTURE2D_DESC desc{};
+            texture->GetDesc(&desc);
+            desc.Usage = D3D11_USAGE_STAGING;
+            desc.BindFlags = 0;
+            desc.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+            Microsoft::WRL::ComPtr<ID3D11Texture2D> staging;
+            REQUIRE(SUCCEEDED(target.device->CreateTexture2D(&desc, nullptr, &staging)));
+            target.gpu->CopyResource(staging.Get(), texture.Get());
+            D3D11_MAPPED_SUBRESOURCE mapped{};
+            REQUIRE(SUCCEEDED(target.gpu->Map(staging.Get(), 0, D3D11_MAP_READ, 0, &mapped)));
+            const auto path = (fs::path(folder) / std::format("loading-{}p.png", size.y)).string();
+            CHECK(stbi_write_png(path.c_str(), size.x, size.y, 4, mapped.pData, int(mapped.RowPitch)) != 0);
+            target.gpu->Unmap(staging.Get(), 0);
+        }
+    }
+    document->Close();
+}
+
+TEST_CASE("Lab results lay out replay beside rank records on wide screens")
+{
+    const auto staged = stage_screens_data("lab-replay-layout");
+    auto target = make_target(1280, 720);
+    av::RmlContext ui(target.device.Get(), target.gpu.Get(), staged);
+    auto* document = ui.context().LoadDocument("ui/screens/results.rml");
+    REQUIRE(document);
+    auto* records = document->GetElementById("recap-records");
+    auto* replay = document->GetElementById("replay-panel");
+    REQUIRE(records);
+    REQUIRE(replay);
+    document->Show();
+    ui.render(1280, 720);
+    CHECK_FALSE(replay->IsVisible());
+    const auto closed_width = records->GetBox().GetSize(Rml::BoxArea::Border).x;
+
+    replay->SetClass("is-hidden", false);
+    ui.render(1280, 720);
+    const auto wide_records = records->GetAbsoluteOffset(Rml::BoxArea::Border);
+    const auto wide_replay = replay->GetAbsoluteOffset(Rml::BoxArea::Border);
+    const auto open_width = records->GetBox().GetSize(Rml::BoxArea::Border).x;
+    CHECK(open_width < closed_width);
+    CHECK(open_width == doctest::Approx(replay->GetBox().GetSize(Rml::BoxArea::Border).x));
+    CHECK(wide_replay.x > wide_records.x + open_width);
+    CHECK(wide_replay.y == doctest::Approx(wide_records.y));
+
+    ui.render(700, 720);
+    const auto narrow_records = records->GetAbsoluteOffset(Rml::BoxArea::Border);
+    const auto narrow_replay = replay->GetAbsoluteOffset(Rml::BoxArea::Border);
+    CHECK(narrow_replay.x == doctest::Approx(narrow_records.x));
+    CHECK(narrow_replay.y > narrow_records.y);
+    document->Close();
+}
+
+TEST_CASE("Lab pause menu preserves actions, layout and keyboard interaction")
+{
+    const auto staged = stage_screens_data("lab-pause-states");
+    auto target = make_target(1280, 720);
+    av::RmlContext ui(target.device.Get(), target.gpu.Get(), staged);
+    const auto& emerald = aimval::resolve_theme("Emerald", true);
+    ui.set_asset_filter([&](std::string_view name, std::string content) {
+        return aimval::themed_asset(name, std::move(content), emerald);
+    });
+    auto& context = ui.context();
+    auto* screen = context.LoadDocument("ui/screens/pause.rml");
+    REQUIRE(screen);
+    screen->Show();
+    ui.render(1280, 720);
+    auto* panel = screen->QuerySelector(".pause-panel");
+    auto* resume = screen->GetElementById("btn-resume");
+    auto* settings = screen->GetElementById("btn-settings");
+    auto* leave = screen->GetElementById("btn-leave");
+    auto* change_skin = screen->GetElementById("btn-change-skin");
+    REQUIRE(panel);
+    REQUIRE(resume);
+    REQUIRE(settings);
+    REQUIRE(leave);
+    REQUIRE(change_skin);
+    const auto panel_size = panel->GetBox().GetSize(Rml::BoxArea::Border);
+    CHECK(panel_size.x == doctest::Approx(392.f));
+    CHECK(panel_size.y <= 720.f);
+    CHECK(resume->GetBox().GetSize(Rml::BoxArea::Border).y == doctest::Approx(54.f));
+    CHECK(resume->GetBox().GetSize(Rml::BoxArea::Border).x == settings->GetBox().GetSize(Rml::BoxArea::Border).x);
+    CHECK(settings->GetAbsoluteOffset(Rml::BoxArea::Border).y > resume->GetAbsoluteOffset(Rml::BoxArea::Border).y);
+    CHECK(leave->GetAbsoluteOffset(Rml::BoxArea::Border).y > settings->GetAbsoluteOffset(Rml::BoxArea::Border).y);
+    CHECK(resume->GetAttribute<Rml::String>("action", {}) == "resume");
+    CHECK(settings->GetAttribute<Rml::String>("action", {}) == "settings");
+    CHECK(leave->GetAttribute<Rml::String>("action", {}) == "leave");
+    const auto* transition = resume->GetProperty("transition");
+    REQUIRE(transition);
+    REQUIRE(transition->value.GetType() == Rml::Variant::TRANSITIONLIST);
+    const auto& animated = transition->value.GetReference<Rml::TransitionList>();
+    REQUIRE_FALSE(animated.transitions.empty());
+    CHECK(animated.transitions.front().duration == doctest::Approx(0.16f));
+    resume->SetProperty("transition", "none");
+    change_skin->SetProperty("transition", "none");
+    const auto idle = resume->GetProperty<Rml::Colourb>("background-color");
+    const auto offset = resume->GetAbsoluteOffset(Rml::BoxArea::Border);
+    context.ProcessMouseMove(int(offset.x + 40), int(offset.y + 20), 0);
+    ui.render(1280, 720);
+    CHECK(resume->IsPseudoClassSet("hover"));
+    CHECK(resume->GetProperty<Rml::Colourb>("background-color") != idle);
+    context.ProcessMouseButtonDown(0, 0);
+    ui.render(1280, 720);
+    CHECK(resume->IsPseudoClassSet("active"));
+    context.ProcessMouseButtonUp(0, 0);
+    context.ProcessMouseMove(0, 0, 0);
+    context.ProcessKeyDown(Rml::Input::KI_TAB, 0);
+    ui.render(1280, 720);
+    CHECK(change_skin->IsPseudoClassSet("focus-visible"));
+    CHECK(change_skin->GetProperty<Rml::Colourb>("border-top-color") == Rml::Colourb(93, 222, 137, 255));
+    screen->Close();
 }

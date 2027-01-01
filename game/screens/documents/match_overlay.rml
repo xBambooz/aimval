@@ -3,47 +3,62 @@
     <title>Match</title>
     <link type="text/rcss" href="/ui/theme.rcss"/>
     <link type="text/rcss" href="player.rcss"/>
+    <link type="text/rcss" href="/ui/pause.rcss"/>
     <style>
-        body {
-            width: 100%;
-            height: 100%;
-            background-color: rgba(4,7,10,0.62);
-        }
-        #match-overlay-panel {
-            width: 340px;
-        }
+        #btn-overlay-spectate, #overlay-practice.hidden { display: none; }
     </style>
 </head>
-<body class="center es-text es-head">
-    <div id="match-overlay-panel" class="round-panel es-panel es-line es-red-top">
-        <div class="panel-head">
-            <h1 id="match-overlay-title">Match</h1>
+<body class="center es-text pause-screen match-pause">
+    <div class="pause-surface">
+        <div class="pause-shadow" aria-hidden="true"></div>
+        <div id="match-overlay-panel" class="round-panel pause-panel es-panel es-line">
+            <div class="panel-head">
+                <h1 id="match-overlay-title">Match</h1>
+                <span id="overlay-scene-line" class="es-muted"></span>
+                <span id="overlay-status" class="es-muted"></span>
+            </div>
+            <div id="overlay-main" class="pause-actions pause-row">
+                <button id="btn-overlay-resume" action="overlay-resume" class="es-primary">Resume</button>
+                <button id="btn-overlay-spectate" action="overlay-spectate" class="es-control">Spectate</button>
+                <button id="btn-overlay-settings" action="overlay-settings" class="es-control">Settings</button>
+                <button action="open-discord" class="es-control pause-discord"><svg src="/ui/screens/chrome/discord.svg" aria-hidden="true"/>Discord</button>
+                <button id="btn-overlay-leave" action="overlay-leave" class="es-exit">Leave</button>
+            </div>
+            <div id="overlay-practice" class="pause-actions pause-row hidden">
+                <button id="overlay-practice-code" action="overlay-copy-practice" class="es-control"></button>
+                <label for="overlay-practice-agent">Agent</label>
+                <select id="overlay-practice-agent" class="es-control"></select>
+            </div>
+            <div id="overlay-scene" class="pause-actions pause-row">
+                <button action="overlay-skip" class="es-control">Vote to skip</button>
+                <select id="overlay-flag" class="es-control">
+                    <option value="stuck">Stuck spawn</option>
+                    <option value="seen">Seen at spawn</option>
+                    <option value="angle">Unfair angle</option>
+                    <option value="other">Other</option>
+                </select>
+                <button action="overlay-flag" class="es-control">Flag scene</button>
+            </div>
+            <div id="overlay-map-controls" class="pause-actions pause-row">
+                <div id="overlay-map-art" class="pause-map">
+                    <select id="overlay-map" class="es-control" aria-label="Map"></select>
+                </div>
+                <button id="btn-overlay-map" action="overlay-map" class="es-control">Switch map</button>
+            </div>
+            <div id="overlay-host" class="pause-actions pause-row">
+                <button id="overlay-pause" action="overlay-pause" class="es-control">Pause match</button>
+                <button action="overlay-lobby" class="es-control">Back to lobby</button>
+                <button action="overlay-end" class="es-exit">End session</button>
+                <button id="btn-host-map" action="host-map-open" class="es-control">Change map</button>
+            </div>
         </div>
-        <div class="pause-actions">
-            <button id="btn-overlay-resume" action="overlay-resume" class="es-primary">Resume</button>
-            <button id="btn-overlay-settings" action="overlay-settings" class="es-control">Settings</button>
-            <button id="btn-overlay-leave" action="overlay-leave" class="es-exit">Leave</button>
+        <div id="host-map-picker" class="round-panel pause-panel es-panel es-line hidden">
+            <div class="panel-head"><h1>Change map</h1></div>
+            <div id="host-map-list" class="pause-actions pause-grid"></div>
+            <div class="pause-actions pause-row">
+                <button id="btn-host-map-cancel" action="host-map-cancel" class="es-control">Cancel</button>
+            </div>
         </div>
-        <div id="overlay-scene" class="pause-actions">
-            <button action="overlay-skip" class="es-control">Vote to skip</button>
-            <select id="overlay-flag" class="es-control">
-                <option value="stuck">Stuck spawn</option>
-                <option value="seen">Seen at spawn</option>
-                <option value="angle">Unfair angle</option>
-                <option value="other">Other</option>
-            </select>
-            <button action="overlay-flag" class="es-control">Flag scene</button>
-        </div>
-        <div id="overlay-map-controls" class="pause-actions">
-            <select id="overlay-map" class="es-control"></select>
-            <button id="btn-overlay-map" action="overlay-map" class="es-control">Switch map</button>
-        </div>
-        <div id="overlay-host" class="pause-actions">
-            <button id="overlay-pause" action="overlay-pause" class="es-control">Pause match</button>
-            <button action="overlay-lobby" class="es-control">Back to lobby</button>
-            <button action="overlay-end" class="es-exit">End session</button>
-        </div>
-        <div id="overlay-status" class="error-banner es-soft"></div>
     </div>
 </body>
 </rml>

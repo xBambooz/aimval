@@ -2,6 +2,19 @@
    Port: open-aim/app/match-lobby.css @ 91eb5be.
    All colors come from /ui/theme.rcss (.es-*) utility classes. */
 
+.lobby-screen.lab-shell { font-family: Roboto; }
+
+.updates-page { display: none; padding: 0 24px; }
+.updates-open .updates-page { display: block; }
+.updates-open .tb.lab-context, .updates-open .ml-shell, .updates-open #home-screen { display: none; }
+.updates-open .lab-nav-button.on:not(:hover):not(:focus-visible) {
+    color: #9aa1ae; background-color: transparent; border-color: transparent;
+}
+.updates-page h1 { margin: 0 0 16px; font-size: 26px; }
+.updates-row { display: flex; align-items: center; justify-content: space-between; gap: 15px; }
+.updates-row p { margin: 0; }
+#updates-error:empty { display: none; }
+
 .hidden {
     display: none;
 }
@@ -108,12 +121,11 @@
     line-height: 1.05;
     white-space: nowrap;
     overflow: hidden;
-    text-overflow: ellipsis;
 }
 
 .ml-banner-count {
-    font-size: 15px;
-    font-weight: normal;
+    font-size: 13px;
+    font-weight: bold;
     margin-left: auto;
     white-space: nowrap;
     flex-shrink: 0;
@@ -178,7 +190,6 @@
     line-height: 1.15;
     white-space: nowrap;
     overflow: hidden;
-    text-overflow: ellipsis;
 }
 
 .ml-row-sub {
@@ -277,11 +288,12 @@
     bottom: 42px;
     z-index: 30;
     min-width: 196px;
-    padding: 6px;
+    padding: 8px;
     border-width: 1px;
+    border-radius: 14px;
     display: flex;
     flex-direction: column;
-    gap: 2px;
+    gap: 6px;
 }
 
 .ml-sort-menu.hidden {
@@ -290,13 +302,19 @@
 
 .ml-sort-opt {
     width: 100%;
-    padding: 7px 10px;
-    border-width: 0;
+    box-sizing: border-box;
+    min-height: 44px;
+    line-height: 42px;
+    padding: 0 10px;
+    border: 1px transparent;
+    border-radius: 8px;
     text-align: left;
     font-size: 13px;
     font-weight: normal;
     background-color: transparent;
 }
+.ml-sort-opt:hover { background-color: rgba(244, 245, 247, 0.15); }
+.ml-sort-opt[aria-pressed=true] { background-color: rgba(255, 70, 85, 0.13); border-color: #ff4655; color: #ff4655; }
 
 .ml-menu-sep {
     height: 1px;
@@ -349,6 +367,7 @@
     border-color: #161a21;
 }
 .playlist-row.is-gone { opacity: 0.5; }
+button.playlist-row { text-align: left; }
 .playlist-grip {
     width: 22px;
     height: 34px;
@@ -403,7 +422,6 @@
     color: #ffffff;
     white-space: nowrap;
     overflow: hidden;
-    text-overflow: ellipsis;
     line-height: 1.08;
 }
 .playlist-sub {
@@ -412,11 +430,11 @@
     color: #8b919d;
     white-space: nowrap;
     overflow: hidden;
-    text-overflow: ellipsis;
 }
 .playlist-picks {
     display: flex;
     flex-wrap: wrap;
+    align-items: center;
     gap: 12px;
     margin-top: 6px;
 }
@@ -490,31 +508,21 @@
     position: relative;
     box-sizing: border-box;
     width: 100%;
-    padding: 14px;
+    padding: 13px;
     margin: 0;
-    border-width: 0;
-    background-color: #0e1117;
+    border: 1px transparent;
+    border-radius: 8px;
+    background-color: rgba(244, 245, 247, 0.09);
     color: #8b919d;
     text-align: center;
     font-size: 15px;
     font-weight: normal;
 }
 .playlist-addrow:hover {
-    background-color: #12161d;
+    background-color: rgba(244, 245, 247, 0.15);
     color: #ffffff;
 }
-.playlist-addrow-border {
-    position: absolute;
-    left: 0;
-    top: 0;
-    right: 0;
-    bottom: 0;
-    color: #2b3240;
-    pointer-events: none;
-}
-.playlist-addrow:hover .playlist-addrow-border {
-    color: #ff4655;
-}
+.playlist-addrow:focus-visible { border-color: #ff4655; }
 .playlist-best {
     display: flex;
     align-items: center;
@@ -584,16 +592,17 @@
     line-height: 1.08;
     white-space: nowrap;
     overflow: hidden;
-    text-overflow: ellipsis;
 }
 
-.ml-rename-input {
+input.ml-rename-input {
     width: 420px;
     max-width: 100%;
-    height: 40px;
+    height: 44px;
+    line-height: 40px;
     padding: 0 10px;
     font-size: 20px;
     border-width: 2px;
+    border-color: #ff4655;
 }
 
 .ml-facts {
@@ -609,6 +618,7 @@
     align-items: center;
     gap: 4px;
 }
+#ml-tools:empty { display: none; }
 
 .ml-tool-btn {
     width: 30px;
@@ -763,7 +773,7 @@
     z-index: 25;
     padding: 18px 20px 12px;
     border-width: 1px;
-    border-top-width: 3px;
+    border-radius: 14px;
     display: flex;
     flex-direction: column;
     gap: 10px;
@@ -823,8 +833,8 @@
 }
 
 .ml-gun-reset {
-    padding: 4px 10px;
-    border-width: 0;
+    padding: 3px 9px;
+    border: 1px transparent;
     font-size: 13px;
     background-color: transparent;
 }
@@ -1025,7 +1035,6 @@
     font-weight: bold;
     white-space: nowrap;
     overflow: hidden;
-    text-overflow: ellipsis;
 }
 
 .ml-stats-meta {
@@ -1139,14 +1148,15 @@
 .account-panel {
     position: absolute;
     top: 44px;
-    right: 0;
+    right: -82px;
     width: 344px;
+    border-radius: 14px;
     z-index: 110;
 }
 .account-panel-card {
     width: 100%;
     box-sizing: border-box;
-    padding: 16px;
+    padding: 24px;
 }
 .account-panel-head {
     display: flex;
@@ -1180,8 +1190,9 @@
 }
 .account-close {
     flex-shrink: 0;
-    height: 28px;
-    line-height: 26px;
+    box-sizing: border-box;
+    height: 36px;
+    line-height: 34px;
     padding: 0 10px;
     font-size: 13px;
 }
@@ -1195,17 +1206,21 @@
     align-items: center;
     gap: 8px;
 }
+.account-name-field { position: relative; flex: 1 1 0; min-width: 0; }
+.account-name-hint { position: absolute; top: 0; left: 10px; line-height: 36px; pointer-events: none; }
+.account-name-field input:focus + .account-name-hint { display: none; }
 .account-row input {
-    flex: 1 1 0;
+    display: block;
+    width: 100%;
     min-width: 0;
-    height: 34px;
+    height: 36px;
     box-sizing: border-box;
     padding: 0 9px;
 }
 .account-row button {
     box-sizing: border-box;
-    height: 34px;
-    line-height: 32px;
+    height: 36px;
+    line-height: 34px;
     padding: 0 12px;
     white-space: nowrap;
 }
@@ -1215,8 +1230,8 @@
     margin-top: 16px;
 }
 .account-panel-footer button {
-    height: 34px;
-    line-height: 32px;
+    height: 36px;
+    line-height: 34px;
     padding: 0 14px;
 }
 .account-panel-copy {
@@ -1228,6 +1243,7 @@
     margin-top: 8px;
     font-size: 13px;
 }
+.account-status:empty { display: none; }
 .account-modal.hidden, .account-panel.hidden, .dh-signin.hidden,
 .account-panel-body.hidden {
     display: none;
@@ -1244,6 +1260,7 @@
     justify-content: center;
 }
 .account-modal-scrim {
+    background-color: #0c0e13ba;
     position: absolute;
     top: 0;
     left: 0;
@@ -1255,6 +1272,7 @@
     width: 440px;
     box-sizing: border-box;
     padding: 24px;
+    border-radius: 14px;
     z-index: 1;
 }
 .account-modal-card h2 {
@@ -1274,8 +1292,8 @@
 }
 .account-modal-actions button {
     box-sizing: border-box;
-    height: 38px;
-    line-height: 36px;
+    height: 36px;
+    line-height: 34px;
     padding: 0 16px;
 }
 .dh-signin {
@@ -1283,8 +1301,7 @@
     align-items: center;
     justify-content: space-between;
     gap: 8px;
-    padding: 8px 10px;
-    border-width: 1px;
+    padding: 8px 0;
     font-size: 13px;
 }
 .dh-signin span {
@@ -1298,9 +1315,4 @@
     line-height: 26px;
     padding: 0 10px;
     font-size: 13px;
-}
-#duels button[disabled],
-#duels button[disabled]:hover {
-    opacity: 0.45;
-    cursor: default;
 }

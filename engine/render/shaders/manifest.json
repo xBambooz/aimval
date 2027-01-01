@@ -141,12 +141,13 @@
           "profile": "vs_5_0",
           "expected_bindings": {
             "inputs": ["POSITION", "NORMAL", "TEXCOORD0", "BLENDINDICES", "BLENDWEIGHT"],
-            "cbuffers": [{ "name": "Model", "slot": 0 }]
+            "cbuffers": [{ "name": "Model", "slot": 0 }, { "name": "Pose", "slot": 2 }]
           }
         },
         { "entry": "ps_main", "profile": "ps_5_0" },
         { "entry": "ps_low_candidate", "profile": "ps_5_0" },
         { "entry": "ps_emissive", "profile": "ps_5_0" },
+        { "entry": "ps_emissive_hdr", "profile": "ps_5_0" },
         { "entry": "ps_ads_ring", "profile": "ps_5_0" },
         { "entry": "ps_gaia_sight", "profile": "ps_5_0" },
         { "entry": "ps_gaia_projector", "profile": "ps_5_0" },

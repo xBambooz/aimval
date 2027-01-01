@@ -33,12 +33,68 @@ enum class MapPass : unsigned {
     map_lit,
     map_blend,
     map_post,
+    // Appended diagnostic children of the legacy map_post aggregate.
+    map_post_opaque,
+    map_post_vfx,
+    map_post_cues,
+    map_post_resolve,
 };
 
-inline constexpr unsigned map_pass_count = 13;
+inline constexpr unsigned map_pass_count = 17;
 inline constexpr unsigned map_first_detail_pass = static_cast<unsigned>(MapPass::map_sky);
 
 [[nodiscard]] const char* map_pass_name(MapPass pass);
+
+namespace map_profiler_detail {
+// Every rejected/overflowed begin still owns a matching end. A discarded
+// child must never close its measured parent.
+class PassStack {
+public:
+    constexpr bool push(int pass) noexcept
+    {
+        if (depth_ == entries_.size() || overflow_depth_) {
+            ++overflow_depth_;
+            invalid_ = true;
+            return false;
+        }
+        entries_[depth_++] = pass;
+        return true;
+    }
+    constexpr int pop() noexcept
+    {
+        if (overflow_depth_) {
+            --overflow_depth_;
+            return -1;
+        }
+        if (!depth_) {
+            invalid_ = true;
+            return -1;
+        }
+        return entries_[--depth_];
+    }
+    [[nodiscard]] constexpr bool complete() const noexcept
+    {
+        return !invalid_ && depth_ == 0 && overflow_depth_ == 0;
+    }
+    constexpr void clear() noexcept { *this = {}; }
+private:
+    std::array<int, 4> entries_{};
+    std::size_t depth_{};
+    std::size_t overflow_depth_{};
+    bool invalid_{};
+};
+
+// A failed query is not retried indefinitely or treated as reusable. The
+// caller supplies one common deadline for all slots and retains pending state.
+template<class Slots, class Collect>
+bool drain_pending(Slots& slots, Collect collect)
+{
+    for (auto& slot : slots) {
+        if (slot.pending && !collect(slot)) return false;
+    }
+    return true;
+}
+} // namespace map_profiler_detail
 
 // One frame of map GPU timings in milliseconds. A negative pass value means the pass did not run
 // that frame, for example a cached cascade or shadows disabled.
@@ -69,7 +125,8 @@ public:
 
     // Harvest finished frames. Returns the number of samples added; wait false never blocks.
     unsigned collect(ID3D11DeviceContext* context, bool wait);
-    // Wait for every pending frame, then drop the samples and counters.
+    // Wait for every pending frame within one bounded diagnostic deadline, then
+    // drop samples/counters. Failure throws and preserves pending query state.
     void reset(ID3D11DeviceContext* context);
 
     [[nodiscard]] const std::vector<MapPassSample>& samples() const;
@@ -78,6 +135,7 @@ public:
     [[nodiscard]] unsigned begun_frames() const;
     [[nodiscard]] unsigned recorded_frames() const;
     [[nodiscard]] unsigned wait_failures() const;
+    [[nodiscard]] unsigned incomplete_frames() const;
 
 private:
     struct Impl;
@@ -540,13 +598,61 @@ private:
             {{MapPass::map_draw, true}, {MapPass::map_blend, false}},
         });
         r.add_pass({
+            MapPass::map_post_opaque,
+            "map_post_opaque",
+            PassScope::map_detail,
+            true,
+            true,
+            MapPass::map_post,
+            12,
+            {{PassResource::scene_color, PassAccess::read_write},
+             {PassResource::scene_depth, PassAccess::read_write}},
+            {{MapPass::map_post, true}},
+        });
+        r.add_pass({
+            MapPass::map_post_vfx,
+            "map_post_vfx",
+            PassScope::map_detail,
+            true,
+            true,
+            MapPass::map_post,
+            13,
+            {{PassResource::scene_color, PassAccess::read_write},
+             {PassResource::scene_depth, PassAccess::read}},
+            {{MapPass::map_post, true}, {MapPass::map_post_opaque, false}},
+        });
+        r.add_pass({
+            MapPass::map_post_cues,
+            "map_post_cues",
+            PassScope::map_detail,
+            true,
+            true,
+            MapPass::map_post,
+            14,
+            {{PassResource::scene_color, PassAccess::read_write},
+             {PassResource::scene_depth, PassAccess::read_write}},
+            {{MapPass::map_post, true}, {MapPass::map_post_vfx, false}},
+        });
+        r.add_pass({
+            MapPass::map_post_resolve,
+            "map_post_resolve",
+            PassScope::map_detail,
+            true,
+            true,
+            MapPass::map_post,
+            15,
+            {{PassResource::scene_color, PassAccess::read},
+             {PassResource::back_buffer, PassAccess::write}},
+            {{MapPass::map_post, true}, {MapPass::map_post_cues, false}},
+        });
+        r.add_pass({
             MapPass::viewmodel,
             "viewmodel",
             PassScope::client,
             true,
             false,
             {},
-            12,
+            16,
             {{PassResource::scene_depth, PassAccess::read},
              {PassResource::scene_color, PassAccess::read_write}},
             {{MapPass::map_draw, false}, {MapPass::map_post, false}},
@@ -558,7 +664,7 @@ private:
             false,
             false,
             {},
-            13,
+            17,
             {{PassResource::scene_color, PassAccess::read},
              {PassResource::hud_target, PassAccess::write}},
             {{MapPass::map_draw, false}, {MapPass::viewmodel, false}},
@@ -570,7 +676,7 @@ private:
             false,
             false,
             {},
-            14,
+            18,
             {{PassResource::hud_target, PassAccess::read},
              {PassResource::back_buffer, PassAccess::write}},
             {{MapPass::finish, true}},

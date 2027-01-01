@@ -85,4 +85,26 @@ struct Resolution {
         return {request, {}, Fallback::stage_unavailable};
     return {request, request, Fallback::none};
 }
+// Live selection is separate from the generic prototype contract: only
+// integrated CPU stages are eligible, and deferred mode remains unavailable.
+[[nodiscard]] constexpr Resolution resolve_live(std::optional<Config> request, bool threaded,
+                                                 StageMask installed) noexcept {
+    const auto supported = installed & cpu_stages;
+    const auto chosen = request.value_or(supported
+        ? Config{Mode::cpu_parallel, supported} : Config{});
+    if (threaded && valid(chosen) && chosen.mode == Mode::deferred_experimental)
+        return {chosen, {}, Fallback::stage_unavailable};
+    return resolve(chosen, threaded, supported);
+}
+
+[[nodiscard]] constexpr std::string_view fallback_name(Fallback reason) noexcept {
+    switch (reason) {
+    case Fallback::none: return "none";
+    case Fallback::invalid_request: return "invalid_request";
+    case Fallback::serial_pipeline: return "serial_pipeline";
+    case Fallback::stage_unavailable: return "stage_unavailable";
+    }
+    return "unknown";
+}
+
 } // namespace av::render_mt

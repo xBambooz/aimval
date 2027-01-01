@@ -133,7 +133,9 @@ typedef struct AvPack {
 
 bool av_pack_read(const char* path, AvPack* out_pack, AvError* out_err);
 bool av_pack_is_current(const char* path, uint64_t source_key);
+void av_pack_use_legacy_output(void);
 bool av_pack_write(const char* path, const AvPack* pack, AvError* out_err);
+void av_pack_drop_mips(const AvPack* pack, size_t index, bool image);
 void av_pack_free(AvPack* pack);
 bool av_skin_plan_validate(const uint8_t* json_ptr, size_t json_len, AvPack* out_plan, AvError* out_err);
 void av_error_free(AvError* err);

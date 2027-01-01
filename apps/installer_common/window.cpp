@@ -1,8 +1,10 @@
 #include "distribution.hpp"
+#include "discord_login.hpp"
 #include "notes_history.hpp"
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
 #include <windows.h>
+#include <windowsx.h>
 #include <commctrl.h>
 #include <dwmapi.h>
 #include <uxtheme.h>
@@ -10,6 +12,9 @@
 #include <shellapi.h>
 #include <shobjidl.h>
 #include <wrl/client.h>
+#include "channel_style.hpp"
+#include "diagnostics.hpp"
+#include "progress_display.hpp"
 #include "theme.hpp"
 
 #include <algorithm>
@@ -21,6 +26,8 @@ using std::min;
 }
 #include <gdiplus.h>
 #include <fstream>
+#include <future>
+#include <nlohmann/json.hpp>
 #include <iterator>
 #include <memory>
 #include <stdexcept>
@@ -31,16 +38,80 @@ namespace av::installer {
 namespace {
 constexpr UINT refresh = WM_APP + 1;
 constexpr UINT complete = WM_APP + 2;
+constexpr UINT_PTR update_tick = 1;
+constexpr UINT_PTR copy_feedback = 2;
+constexpr UINT_PTR progress_frame = 3;
+constexpr UINT_PTR account_tick = 4;
+constexpr UINT_PTR play_after_compression = 5;
+
+bool motion_enabled() {
+    BOOL enabled = FALSE;
+    SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, &enabled, 0);
+    return enabled != FALSE;
+}
+
+const theme::LauncherPalette& launcher_palette() {
+    std::string name;
+    if (const auto* appdata = _wgetenv(L"APPDATA"); appdata && *appdata) {
+        std::ifstream input(std::filesystem::path(appdata) / L"AimVal/settings.ui.json");
+        if (input) {
+            const auto prefs = nlohmann::json::parse(input, nullptr, false);
+            if (const auto it = prefs.find("theme"); it != prefs.end() && it->is_string()) {
+                name = it->get<std::string>();
+            }
+        }
+    }
+    if (name == "System") {
+        DWORD light{}, size = sizeof light;
+        RegGetValueW(HKEY_CURRENT_USER, L"Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize",
+                     L"AppsUseLightTheme", RRF_RT_REG_DWORD, nullptr, &light, &size);
+        name = light ? "Light" : "AimVal Red";
+    }
+    for (const auto& palette : theme::launcher_palettes) {
+        if (palette.name == name) return palette;
+    }
+    return theme::launcher_palettes[0];
+}
+
+struct LauncherFonts {
+    HANDLE fonts[2]{};
+    LauncherFonts() {
+        const auto module = GetModuleHandleW(nullptr);
+        for (int i = 0; i < 2; ++i) {
+            const auto resource = FindResourceW(module, MAKEINTRESOURCEW(201 + i), RT_RCDATA);
+            if (const auto bytes = LoadResource(module, resource)) {
+                DWORD count = 0;
+                fonts[i] = AddFontMemResourceEx(LockResource(bytes), SizeofResource(module, resource),
+                                               nullptr, &count);
+            }
+        }
+    }
+    ~LauncherFonts() {
+        for (const auto font : fonts) if (font) RemoveFontMemResourceEx(font);
+    }
+};
 enum Id { channel = 101, primary, repair, folder, browse, desktop, notes, version, status, check_on_play,
-          discord_icon = 111, dev_hide, dev_cancel, dev_continue };
+          discord_icon = 111, dev_hide, dev_cancel, dev_continue, copy_logs, account_button };
 constexpr wchar_t discord_url[] = L"https://discord.bambooz.dev";
 constexpr wchar_t notes_class[] = L"AimValNotes";
+constexpr wchar_t update_ready_text[] = L"Update installed. AimVal is ready to play.";
 constexpr wchar_t dev_warning_text[] =
     L"Dev is the latest development build. Expect bugs, crashes and unfinished features.";
+
+struct EditCommand {
+    PCWSTR label;
+    UINT message;
+};
+
+constexpr EditCommand folder_commands[]{
+    {L"Undo", EM_UNDO}, {L"Cut", WM_CUT}, {L"Copy", WM_COPY},
+    {L"Paste", WM_PASTE}, {L"Delete", WM_CLEAR}, {L"Select all", EM_SETSEL},
+};
 
 struct Result {
     std::wstring error;
     bool restart{};
+    bool dev_denied{};
 };
 
 struct Update {
@@ -212,7 +283,8 @@ void draw_discord(HDC dc, const RECT& box, COLORREF color) {
 
 // Draws the red reticle with white V mark at (x, y), size px square, then the white wordmark
 // beside it with letters letter px tall. Returns the right edge of the wordmark.
-int draw_logo(HDC dc, int x, int y, int size, int letter, int gap) {
+void draw_logo(HDC dc, int x, int y, int size, int letter, int gap,
+               const theme::LauncherPalette& palette) {
     Gdiplus::Graphics graphics(dc);
     graphics.SetSmoothingMode(Gdiplus::SmoothingModeAntiAlias);
     graphics.SetPixelOffsetMode(Gdiplus::PixelOffsetModeHalf);
@@ -227,8 +299,8 @@ int draw_logo(HDC dc, int x, int y, int size, int letter, int gap) {
         place.Translate(-40, -40);
         reticle.Transform(&place);
         v_shape.Transform(&place);
-        const Gdiplus::SolidBrush red(gdi_color(theme::accent));
-        const Gdiplus::SolidBrush white(gdi_color(theme::text));
+        const Gdiplus::SolidBrush red(gdi_color(palette.accent));
+        const Gdiplus::SolidBrush white(Gdiplus::Color::White);
         graphics.FillPath(&red, &reticle);
         graphics.FillPath(&white, &v_shape);
     }
@@ -245,11 +317,10 @@ int draw_logo(HDC dc, int x, int y, int size, int letter, int gap) {
         {{496, 20}, {518, 20}, {518, 98}, {568, 98}, {568, 120}, {496, 120}},
     };
     const float slant = std::tan(14.0f / 57.29578f);
-    float left = 1e9f, right = -1e9f;
+    float left = 1e9f;
     for (const auto& points : letters) {
         for (const auto& point : points) {
             left = std::min(left, point.X - slant * point.Y);
-            right = std::max(right, point.X - slant * point.Y);
         }
     }
     const float scale = letter / 100.0f;
@@ -264,9 +335,8 @@ int draw_logo(HDC dc, int x, int y, int size, int letter, int gap) {
         }
         word.AddPolygon(placed.data(), static_cast<INT>(placed.size()));
     }
-    const Gdiplus::SolidBrush white(gdi_color(theme::text));
+    const Gdiplus::SolidBrush white(gdi_color(palette.text));
     graphics.FillPath(&white, &word);
-    return static_cast<int>(origin_x + (right - left) * scale + 0.5f);
 }
 
 // Focus rings follow the keyboard: Windows hides them after mouse input until Tab is used.
@@ -275,18 +345,41 @@ bool focus_visible(HWND item) {
            (SendMessageW(item, WM_QUERYUISTATE, 0, 0) & UISF_HIDEFOCUS) == 0;
 }
 
+LRESULT CALLBACK child(HWND, UINT, WPARAM, LPARAM, UINT_PTR, DWORD_PTR);
+LRESULT CALLBACK channel_popup(HWND, UINT, WPARAM, LPARAM, UINT_PTR, DWORD_PTR);
+
 struct Window {
     Options options;
     bool setup;
     std::string_view verification_key;
+    std::wstring_view startup_error;
+    bool dev_available;
+    std::optional<DiscordLogin> account;
+    std::future<bool> checking_access;
+    struct DevSelection { bool fix; bool play_after; };
+    std::optional<DevSelection> selecting_dev;
+    bool checking_selection{};
+    ULONGLONG checked_access_at{};
     HWND hwnd{};
-    HWND controls[dev_continue - channel + 1]{};
+    HWND controls[account_button - channel + 1]{};
+    HWND hovered_control{};
+    HWND channel_list{};
+    int channel_hot_row{-1};
+    int channel_selection{};
+    bool channel_open{};
+    bool channel_pressed{};
+    bool folder_pressed{};
+    const theme::LauncherPalette& palette{launcher_palette()};
     HFONT body{}, heading{};
-    HBRUSH panel{CreateSolidBrush(theme::panel)};
-    HBRUSH raised{CreateSolidBrush(theme::raised)};
-    HBRUSH background{CreateSolidBrush(theme::background)};
+    HBRUSH panel{CreateSolidBrush(palette.panel)};
+    HBRUSH button{CreateSolidBrush(palette.button)};
+    HBRUSH hover{CreateSolidBrush(palette.hover)};
+    HBRUSH pressed{CreateSolidBrush(palette.border)};
+    HBRUSH background{CreateSolidBrush(palette.background)};
     UINT dpi{96};
-    int percent{-1};
+    ProgressDisplay progress;
+    bool animate = motion_enabled();
+    bool waiting_for_aimval{};
     bool busy{};
     bool waiting{};
     bool closing{};
@@ -294,6 +387,8 @@ struct Window {
     bool reopen{};
     UpdateControl update_control;
     bool error{};
+    bool remove_confirmed{};
+    std::wstring last_error;
     bool pending_join{};
     bool shortcut{true};
     bool play_check{true};
@@ -304,11 +399,15 @@ struct Window {
     bool notes_thumb_hot{};
     static constexpr std::size_t notes_page = 2;
     std::vector<NotesVersion> notes_history;
-    std::size_t notes_shown{};
+    std::vector<std::string> remaining_notes;
     std::wstring notes_text;
+    std::string installed_version;
     std::thread worker;
+    std::atomic<bool> saving_pack_space{};
+    std::jthread pack_worker;
     // The Dev warning replaces the notes panel and bottom row until the player answers.
     bool dev_warning{};
+    bool leaving_hidden_dev{};
     bool dev_hide_checked{};
     bool dev_confirmed{};
     bool pending_fix{};
@@ -321,16 +420,18 @@ struct Window {
         if (heading) DeleteObject(heading);
         if (strong) DeleteObject(strong);
         DeleteObject(panel);
-        DeleteObject(raised);
+        DeleteObject(button);
+        DeleteObject(hover);
+        DeleteObject(pressed);
         DeleteObject(background);
     }
 
     HWND control(Id id) const { return controls[id - channel]; }
     int px(int number) const { return MulDiv(number, dpi, 96); }
-    static constexpr int label_to_panel = 23;
-    static constexpr int folder_top = 78 + label_to_panel;
-    static constexpr int field_height = 38;
-    static constexpr int notes_pad = 14;
+    static constexpr int field_height = theme::launcher_control;
+    static constexpr int folder_top = 121;
+    static constexpr int footer_top = 329;
+    static constexpr int notes_pad = 10;
 
     void add(Id id, PCWSTR kind, PCWSTR caption, DWORD style) {
         controls[id - channel] = CreateWindowExW(0, kind, caption, WS_CHILD | WS_VISIBLE | style,
@@ -342,24 +443,59 @@ struct Window {
         MoveWindow(control(id), px(x), px(y), px(width), px(height), TRUE);
     }
 
+    void tile(HDC dc, RECT box, COLORREF color, bool focused = false) const {
+        const int radius = px(theme::launcher_radius);
+        if (focused) {
+            fill_round(dc, box, radius, palette.active_text);
+            InflateRect(&box, -px(2), -px(2));
+            fill_round(dc, box, radius - px(2), palette.background);
+            InflateRect(&box, -px(1), -px(1));
+        }
+        fill_round(dc, box, radius - (focused ? px(3) : 0), color);
+    }
+
+    bool channel_picker() const {
+        return dev_available || (!setup && options.channel == "dev");
+    }
+
+    LauncherHeaderLayout header_layout() const {
+        return launcher_header_layout(channel_picker(), !setup && !options.uninstall && startup_error.empty());
+    }
+
     void layout() {
         const auto previous_body = body;
         const auto previous_heading = heading;
-        body = CreateFontW(-px(theme::body), 0, 0, 0, FW_NORMAL, 0, 0, 0,
-                           DEFAULT_CHARSET, 0, 0, CLEARTYPE_QUALITY, 0, theme::face);
-        heading = CreateFontW(-px(theme::heading), 0, 0, 0, FW_BOLD, 0, 0, 0,
-                              DEFAULT_CHARSET, 0, 0, CLEARTYPE_QUALITY, 0, theme::face);
+        body = CreateFontW(-px(theme::launcher_body), 0, 0, 0, FW_NORMAL, 0, 0, 0,
+                           DEFAULT_CHARSET, 0, 0, CLEARTYPE_QUALITY, 0, theme::launcher_face);
+        heading = CreateFontW(-px(theme::launcher_heading), 0, 0, 0, FW_BOLD, 0, 0, 0,
+                              DEFAULT_CHARSET, 0, 0, CLEARTYPE_QUALITY, 0, theme::launcher_face);
         const auto previous_strong = strong;
-        strong = CreateFontW(-px(theme::body), 0, 0, 0, FW_SEMIBOLD, 0, 0, 0,
-                             DEFAULT_CHARSET, 0, 0, CLEARTYPE_QUALITY, 0, theme::face);
+        strong = CreateFontW(-px(theme::launcher_body), 0, 0, 0, FW_BOLD, 0, 0, 0,
+                             DEFAULT_CHARSET, 0, 0, CLEARTYPE_QUALITY, 0, theme::launcher_face);
         for (const auto item : controls) if (item) SendMessageW(item, WM_SETFONT, WPARAM(body), 1);
         if (previous_body) DeleteObject(previous_body);
         if (previous_heading) DeleteObject(previous_heading);
         if (previous_strong) DeleteObject(previous_strong);
-        SendMessageW(control(channel), CB_SETITEMHEIGHT, -1, px(28));
-        SendMessageW(control(channel), CB_SETITEMHEIGHT, 0, px(28));
-        place(channel, 388, 28, 118, 114);
-        if (setup) {
+        if (const auto combo = control(channel); combo && channel_picker()) {
+            SendMessageW(combo, CB_SETITEMHEIGHT, -1, px(30));
+            SendMessageW(combo, CB_SETITEMHEIGHT, 0, px(44));
+            place(channel, 410, 20, 96, 144);
+            size_launcher_combo(combo, px(field_height));
+        }
+        const auto header = header_layout();
+        place(copy_logs, header.logs_left, 20, 96, field_height);
+        const int account_width = channel_picker() ? 80 : 160;
+        const int account_right = (setup || channel_picker() ? header.logs_left : header.discord_left) - 8;
+        place(account_button, account_right - account_width, 20, account_width, field_height);
+        if (!startup_error.empty()) {
+            place(dev_cancel, 374, footer_top, 132, field_height);
+            return;
+        }
+        if (options.uninstall_complete) {
+            place(dev_cancel, 374, footer_top, 132, field_height);
+            return;
+        }
+        if (!options.uninstall && setup) {
             const auto dc = GetDC(hwnd);
             const auto previous = SelectObject(dc, body);
             TEXTMETRICW metrics{};
@@ -370,19 +506,19 @@ struct Window {
             MoveWindow(control(folder), px(35), px(folder_top) + inset, px(340),
                        metrics.tmHeight, TRUE);
             place(browse, 398, folder_top, 108, field_height);
-            place(desktop, 24, 145, 156, 34);
-            place(primary, 374, 316, 132, 38);
-        } else {
-            place(version, 230, 102, 276, 20);
-            place(notes, 24, 102 + label_to_panel, 482, 244 - 102 - label_to_panel);
-            place(check_on_play, 24, 316, 218, 38);
-            place(repair, 254, 316, 108, 38);
-            place(primary, 374, 316, 132, 38);
-            place(discord_icon, 346, 30, 30, 30);
+            place(desktop, 24, 169, 180, field_height);
+            place(primary, 374, footer_top, 132, field_height);
+        } else if (!options.uninstall) {
+            place(version, 230, 91, 276, 20);
+            place(notes, 24 - notes_pad, 117, 482 + 2 * notes_pad, 133);
+            place(check_on_play, 24, footer_top, 218, field_height);
+            place(repair, 254, footer_top, 108, field_height);
+            place(primary, 374, footer_top, 132, field_height);
+            place(discord_icon, header.discord_left, 20, field_height, field_height);
         }
-        place(dev_hide, 24, 316, 218, 38);
-        place(dev_cancel, 254, 316, 108, 38);
-        place(dev_continue, 374, 316, 132, 38);
+        place(dev_hide, 24, footer_top, 218, field_height);
+        place(dev_cancel, 254, footer_top, 108, field_height);
+        place(dev_continue, 374, footer_top, 132, field_height);
         InvalidateRect(hwnd, nullptr, TRUE);
     }
 
@@ -394,6 +530,61 @@ struct Window {
         std::error_code error_code;
         play_check = !std::filesystem::exists(play_marker(), error_code);
         InvalidateRect(control(check_on_play), nullptr, FALSE);
+    }
+
+    COLORREF folder_color() const {
+        if (!IsWindowEnabled(control(folder))) return palette.panel;
+        if (folder_pressed) return palette.border;
+        return hovered_control == control(folder) ? palette.hover : palette.button;
+    }
+
+    HBRUSH folder_brush() const {
+        const auto edit = control(folder);
+        if (!IsWindowEnabled(edit)) return panel;
+        if (folder_pressed) return pressed;
+        return hovered_control == edit ? hover : button;
+    }
+
+    void invalidate_folder() const {
+        const RECT tile{px(24), px(folder_top), px(386), px(folder_top + field_height)};
+        InvalidateRect(hwnd, &tile, FALSE);
+        InvalidateRect(control(folder), nullptr, FALSE);
+    }
+
+    void folder_menu(HWND edit, LPARAM point) const {
+        if (!IsWindowEnabled(edit)) return;
+        POINT anchor{GET_X_LPARAM(point), GET_Y_LPARAM(point)};
+        if (point == -1) {
+            RECT bounds{};
+            GetWindowRect(edit, &bounds);
+            anchor = {bounds.left, bounds.bottom};
+        }
+        DWORD start{}, end{};
+        SendMessageW(edit, EM_GETSEL, WPARAM(&start), LPARAM(&end));
+        const bool selected = start != end;
+        const bool enabled[]{SendMessageW(edit, EM_CANUNDO, 0, 0) != FALSE,
+            selected, selected, IsClipboardFormatAvailable(CF_UNICODETEXT) != FALSE,
+            selected, GetWindowTextLengthW(edit) > 0};
+        const auto menu = CreatePopupMenu();
+        if (!menu) return;
+        MENUINFO panel_fill{sizeof(panel_fill), MIM_BACKGROUND};
+        panel_fill.hbrBack = panel;
+        SetMenuInfo(menu, &panel_fill);
+        for (UINT i = 0; i < std::size(folder_commands); ++i) {
+            MENUITEMINFOW item{sizeof(item), MIIM_FTYPE | MIIM_ID | MIIM_STATE | MIIM_STRING};
+            item.fType = MFT_OWNERDRAW;
+            item.fState = enabled[i] ? MFS_ENABLED : MFS_DISABLED;
+            item.wID = i + 1;
+            item.dwTypeData = const_cast<PWSTR>(folder_commands[i].label);
+            InsertMenuItemW(menu, i, TRUE, &item);
+        }
+        const auto id = TrackPopupMenu(menu, TPM_RETURNCMD | TPM_NONOTIFY | TPM_RIGHTBUTTON,
+                                       anchor.x, anchor.y, 0, hwnd, nullptr);
+        DestroyMenu(menu);
+        if (id == std::size(folder_commands)) SendMessageW(edit, EM_SETSEL, 0, -1);
+        else if (id > 0 && id < std::size(folder_commands)) {
+            SendMessageW(edit, folder_commands[id - 1].message, 0, 0);
+        }
     }
 
     void choose_folder() {
@@ -419,16 +610,17 @@ struct Window {
     }
 
     void display() {
-        const auto state = installed(options);
+        Installed state;
+        try {
+            state = installed(options);
+        } catch (const std::exception& problem) {
+            show_error(wide(problem.what()));
+        }
         if (!setup) {
             load_play_check();
             auto shown = state.version;
-            std::string primary = options.notes_requested && options.updates.empty()
-                ? saved_notes(options, options.updates) : saved_notes(options, shown);
-            if (options.notes_requested) {
-                if (!options.updates.empty()) shown = options.updates;
-                primary = saved_notes(options, options.updates);
-            }
+            if (options.notes_requested && !options.updates.empty()) shown = options.updates;
+            auto primary = saved_notes(options, options.notes_requested ? options.updates : shown);
             SetWindowTextW(control(version), shown.empty() ? L"No installed version" :
                            (L"Version " + wide(shown)).c_str());
             notes_history.clear();
@@ -437,52 +629,205 @@ struct Window {
                 primary = "No patch notes are saved for version " + shown + ".";
             }
             if (!shown.empty() && !primary.empty()) notes_history.push_back({shown, primary});
-            for (auto& entry : load_notes_history(options.root / L"notes")) {
-                if (entry.version == shown) continue;
-                if (!shown.empty() && compare_versions(entry.version, shown) > 0) continue;
-                notes_history.push_back(std::move(entry));
-            }
-            notes_shown = std::min(notes_history.size(), notes_page);
+            remaining_notes = pending_notes(options.root / L"notes", shown);
             notes_scroll = 0;
-            notes_text = wide(notes_history_text(notes_history, 0, notes_shown));
-            InvalidateRect(control(notes), nullptr, FALSE);
+            load_more_notes(control(notes), notes_page);
         }
-        playable = !state.slot.empty();
+        installed_version = state.version;
+        playable = !state.slot.empty() && state.channel == options.channel;
         if (setup) EnableWindow(control(primary), !busy || waiting);
         else enable_play();
     }
 
     void enable_play() const {
-        EnableWindow(control(primary), playable && !(busy && update_control.shared_import));
+        EnableWindow(control(primary), playable && !waiting_for_aimval &&
+                     !(busy && update_control.shared_import));
     }
 
-    // Starts the game for the invite stored in options and clears it on success. Returns the
-    // error text so the caller can show it without losing its own status update.
-    std::wstring play_invite() {
-        if (options.invite.empty()) return {};
+    void show_error(std::wstring problem, bool use_install_log = true) {
+        last_error = std::move(problem);
+        auto log_options = options;
+        if (!use_install_log) log_options.root.clear();
+        setup_log(log_options, "Error: " + utf8(last_error));
+        auto message = player_error(last_error);
+        if (!setup && playable && last_error != wide(dev_access_unavailable_message) &&
+            !last_error.starts_with(L"Installed release signature") &&
+            !last_error.starts_with(L"Installed game integrity check failed"))
+            message += L"\nPlay opens your installed version.";
+        error = true;
+        SetWindowTextW(control(status), message.c_str());
+        SetWindowTextW(control(setup ? primary : repair), L"Retry");
+        InvalidateRect(hwnd, nullptr, FALSE);
+    }
+
+    void lose_dev_access() {
+        dev_available = false;
+        options.channel = "live";
+        if (dev_warning) show_dev_warning(false);
+        SendMessageW(control(channel), CB_SHOWDROPDOWN, FALSE, 0);
+        channel_open = false;
+        channel_pressed = false;
+        channel_hot_row = -1;
+        update_channel_picker();
+        display();
+    }
+
+    void init_channel() {
+        if (!control(channel)) {
+            add(channel, L"COMBOBOX", L"Channel",
+                WS_TABSTOP | CBS_DROPDOWNLIST | CBS_OWNERDRAWFIXED | CBS_HASSTRINGS);
+            add(dev_hide, L"BUTTON", L"Don't show again", WS_TABSTOP | BS_OWNERDRAW);
+            add(dev_cancel, L"BUTTON", L"Cancel", WS_TABSTOP | BS_OWNERDRAW);
+            add(dev_continue, L"BUTTON", L"Continue", WS_TABSTOP | BS_OWNERDRAW);
+            for (const auto id : {dev_hide, dev_cancel, dev_continue}) ShowWindow(control(id), SW_HIDE);
+            for (const auto id : {channel, dev_hide, dev_cancel, dev_continue})
+                SetWindowSubclass(control(id), child, 1, reinterpret_cast<DWORD_PTR>(this));
+            COMBOBOXINFO info{sizeof(info)};
+            if (GetComboBoxInfo(control(channel), &info) && info.hwndList) {
+                channel_list = info.hwndList;
+                SetWindowSubclass(channel_list, channel_popup, 1, reinterpret_cast<DWORD_PTR>(this));
+                SetWindowPos(channel_list, nullptr, 0, 0, 0, 0,
+                             SWP_FRAMECHANGED | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+            }
+        }
+        SendMessageW(control(channel), CB_RESETCONTENT, 0, 0);
+        SendMessageW(control(channel), CB_ADDSTRING, 0, LPARAM(L"Live"));
+        if (dev_available) SendMessageW(control(channel), CB_ADDSTRING, 0, LPARAM(L"Dev"));
+        SendMessageW(control(channel), CB_SETCURSEL, options.channel == "dev" ? (dev_available ? 1 : -1) : 0, 0);
+        EnableWindow(control(channel), !busy);
+        ShowWindow(control(channel), SW_SHOW);
+    }
+
+    void update_channel_picker() {
+        if (channel_picker()) init_channel();
+        else ShowWindow(control(channel), SW_HIDE);
+        layout();
+        InvalidateRect(hwnd, nullptr, FALSE);
+    }
+
+    void start_visibility_check() {
+        if (checking_access.valid()) return;
+        checking_selection = selecting_dev.has_value();
+        checked_access_at = GetTickCount64();
         try {
-            play(options);
-            options.invite.clear();
-            return {};
-        } catch (const std::exception& problem) {
-            return wide(problem.what());
+            checking_access = std::async(std::launch::async, [] { return !verified_dev_session(true).empty(); });
+            SetTimer(hwnd, account_tick, 100, nullptr);
+        } catch (const std::system_error&) {
+            selecting_dev.reset();
+            dev_available = false;
+            update_channel_picker();
         }
     }
 
-    void play_current() {
-        try {
-            if (options.invite.empty()) play(options);
-            else {
-                if (const auto problem = play_invite(); !problem.empty()) {
-                    throw std::runtime_error(utf8(problem));
+    void refresh_dev_visibility(bool force = false) {
+        if (!account || !account->signed_in() || dev_warning ||
+            (!force && checked_access_at && GetTickCount64() - checked_access_at < 3000)) return;
+        start_visibility_check();
+    }
+
+    void refresh_account_button() {
+        if (!account) return;
+        const auto button = control(account_button);
+        const auto caption = account->signing_in() ? L"Cancel sign-in" :
+            account->signed_in() ? L"Sign out" : L"Sign in with Discord";
+        if (value(button) != caption) SetWindowTextW(button, caption);
+        EnableWindow(button, account->signing_in() ||
+                     (!busy && !dev_warning && !account->busy() && !checking_access.valid()));
+    }
+
+    void account_action() {
+        if (!account || !IsWindowEnabled(control(account_button))) return;
+        if (account->signing_in()) account->cancel();
+        else if (account->signed_in()) {
+            account->logout();
+            const bool return_to_live = options.channel == "dev";
+            lose_dev_access();
+            if (return_to_live && !setup) start(false);
+        } else account->start();
+        refresh_account_button();
+        invalidate_progress(true);
+        if (account->busy()) SetTimer(hwnd, account_tick, 100, nullptr);
+    }
+
+    void poll_account() {
+        const auto previous_status = account->status();
+        const bool signed_in = account->signed_in();
+        account->tick();
+        if (!signed_in && account->signed_in()) refresh_dev_visibility(true);
+        if (checking_access.valid() && checking_access.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
+            const bool visible = checking_access.get() && account->signed_in();
+            if (selecting_dev && !checking_selection) {
+                start_visibility_check();
+            } else if (selecting_dev) {
+                const auto selection = *selecting_dev;
+                selecting_dev.reset();
+                if (visible) {
+                    EnableWindow(control(channel), TRUE);
+                    SetWindowTextW(control(status), L"");
+                    start(selection.fix, selection.play_after, true, true);
+                } else {
+                    dev_available = false;
+                    update_channel_picker();
+                    SetWindowTextW(control(status), L"Dev is currently unavailable.");
+                    invalidate_progress(true);
                 }
+            } else if (!dev_warning && visible != dev_available) {
+                if (channel_open) {
+                    channel_selection = static_cast<int>(SendMessageW(control(channel), CB_GETCURSEL, 0, 0));
+                    SendMessageW(control(channel), CB_SHOWDROPDOWN, FALSE, 0);
+                }
+                dev_available = visible;
+                update_channel_picker();
             }
+        }
+        refresh_account_button();
+        if (previous_status != account->status()) invalidate_progress(true);
+        if (!account->busy() && !checking_access.valid()) KillTimer(hwnd, account_tick);
+    }
+
+    void start_pack_maintenance() {
+        if (setup || options.test || saving_pack_space) return;
+        saving_pack_space = true;
+        try {
+            pack_worker = std::jthread([this, installed_options = options](std::stop_token stop) {
+                try {
+                    save_pack_space(installed_options, stop);
+                } catch (const std::exception&) {
+                    // The next launcher session can retry optional maintenance.
+                }
+                saving_pack_space = false;
+            });
+        } catch (const std::system_error&) {
+            saving_pack_space = false;
+        }
+    }
+
+    bool confirm_unverified_dlls(const std::wstring& warning) const {
+        const auto message = warning + L"\nPlay anyway?";
+        return MessageBoxW(hwnd, message.c_str(), L"Unverified extra DLLs",
+                           MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2) == IDYES;
+    }
+
+    void play_current() {
+        if (saving_pack_space) {
+            // Let the active WOF call finish without blocking the window.
+            pack_worker.request_stop();
+            SetTimer(hwnd, play_after_compression, 100, nullptr);
+            return;
+        }
+        try {
+            play(options, verification_key, [this](const std::wstring& warning) {
+                return confirm_unverified_dlls(warning);
+            });
+            options.invite.clear();
             options.play = false;
             pending_join = false;
+            if (!busy) start_pack_maintenance();
+        } catch (const HttpAccessDenied&) {
+            lose_dev_access();
+            if (!busy) start(false, true);
         } catch (const std::exception& problem) {
-            error = true;
-            SetWindowTextW(control(status), wide(problem.what()).c_str());
-            InvalidateRect(hwnd, nullptr, FALSE);
+            show_error(wide(problem.what()));
         }
     }
 
@@ -531,11 +876,15 @@ struct Window {
     }
 
     void init() {
-        add(channel, L"COMBOBOX", L"Channel",
-            WS_TABSTOP | CBS_DROPDOWNLIST | CBS_OWNERDRAWFIXED | CBS_HASSTRINGS);
-        SendMessageW(control(channel), CB_ADDSTRING, 0, LPARAM(L"Live"));
-        SendMessageW(control(channel), CB_ADDSTRING, 0, LPARAM(L"Dev"));
-        SendMessageW(control(channel), CB_SETCURSEL, options.channel == "dev", 0);
+        if (options.uninstall || !startup_error.empty()) {
+            const bool confirm = options.uninstall && !options.uninstall_complete;
+            add(dev_cancel, L"BUTTON", confirm ? L"Cancel" : L"Close", WS_TABSTOP | BS_OWNERDRAW);
+            if (confirm) add(dev_continue, L"BUTTON", L"Uninstall", WS_TABSTOP | BS_OWNERDRAW);
+            if (!options.uninstall_complete) add(copy_logs, L"BUTTON", L"Copy logs", WS_TABSTOP | BS_OWNERDRAW);
+            layout();
+            return;
+        }
+        if (channel_picker()) init_channel();
         if (setup) {
             add(browse, L"BUTTON", L"Browse...", WS_TABSTOP | BS_OWNERDRAW);
             add(folder, L"EDIT", options.root.c_str(), WS_TABSTOP | ES_AUTOHSCROLL);
@@ -551,10 +900,18 @@ struct Window {
         add(primary, L"BUTTON", setup ? L"Install" : L"Play", WS_TABSTOP | BS_OWNERDRAW);
         add(status, L"STATIC", L"", SS_NOPREFIX);
         ShowWindow(control(status), SW_HIDE);
-        add(dev_hide, L"BUTTON", L"Don't show again", WS_TABSTOP | BS_OWNERDRAW);
-        add(dev_cancel, L"BUTTON", L"Cancel", WS_TABSTOP | BS_OWNERDRAW);
-        add(dev_continue, L"BUTTON", L"Continue", WS_TABSTOP | BS_OWNERDRAW);
-        for (const auto id : {dev_hide, dev_cancel, dev_continue}) ShowWindow(control(id), SW_HIDE);
+        add(copy_logs, L"BUTTON", L"Copy logs", WS_TABSTOP | BS_OWNERDRAW);
+        if (account) {
+            add(account_button, L"BUTTON", L"Sign in with Discord", WS_TABSTOP | BS_OWNERDRAW);
+            refresh_account_button();
+        }
+#ifdef AIMVAL_DISTRIBUTION_TEST
+        else if (options.test && (options.capture == L"player" || options.capture == L"player-signed-in" ||
+                                  options.capture == L"access-outage")) {
+            const bool signed_in = dev_available || options.capture != L"player";
+            add(account_button, L"BUTTON", signed_in ? L"Sign out" : L"Sign in with Discord", WS_TABSTOP | BS_OWNERDRAW);
+        }
+#endif
         layout();
         display();
         SendMessageW(hwnd, WM_CHANGEUISTATE, MAKEWPARAM(UIS_SET, UISF_HIDEFOCUS | UISF_HIDEACCEL), 0);
@@ -591,17 +948,17 @@ struct Window {
                 if (bullet) {
                     const int dot = px(5);
                     const int top = y + (metrics.tmHeight - dot) / 2;
-                    fill_round(dc, {pad + px(2), top, pad + px(2) + dot, top + dot}, dot, theme::accent);
+                    fill_round(dc, {pad + px(2), top, pad + px(2) + dot, top + dot}, dot, palette.accent);
                 }
                 RECT target{box.left, y, width - pad, box.bottom};
-                SetTextColor(dc, theme::text);
+                SetTextColor(dc, palette.text);
                 DrawTextW(dc, line.c_str(), -1, &target, DT_WORDBREAK | DT_NOPREFIX | DT_EDITCONTROL);
             }
             y = box.bottom;
         }
         if (first && draw) {
             RECT target{pad, y, width - pad, y + metrics.tmHeight};
-            SetTextColor(dc, theme::muted);
+            SetTextColor(dc, palette.muted);
             DrawTextW(dc, L"No patch notes for this version.", -1, &target, DT_SINGLELINE | DT_NOPREFIX);
         }
         return y + offset + px(12);
@@ -627,19 +984,18 @@ struct Window {
         return bar;
     }
 
-    void load_more_notes(HWND item) {
-        if (notes_shown >= notes_history.size()) return;
-        notes_shown = std::min(notes_history.size(), notes_shown + notes_page);
-        notes_text = wide(notes_history_text(notes_history, 0, notes_shown));
+    void load_more_notes(HWND item, std::size_t limit) {
+        load_notes_page(options.root / L"notes", remaining_notes, notes_history, limit);
+        notes_text = wide(notes_history_text(notes_history));
         InvalidateRect(item, nullptr, FALSE);
     }
 
     void scroll_notes(HWND item, int to) {
         auto bar = notes_bar(item);
         int clamped = std::clamp(to, 0, bar.max_scroll);
-        if (notes_shown < notes_history.size() &&
+        if (!remaining_notes.empty() &&
             bar.max_scroll - clamped <= px(90)) {
-            load_more_notes(item);
+            load_more_notes(item, notes_history.size() + notes_page);
             bar = notes_bar(item);
             clamped = std::clamp(to, 0, bar.max_scroll);
         }
@@ -656,15 +1012,16 @@ struct Window {
         const auto buffer = CreateCompatibleDC(target);
         const auto bitmap = CreateCompatibleBitmap(target, client.right, client.bottom);
         const auto old = SelectObject(buffer, bitmap);
-        fill(buffer, client, theme::panel);
+        fill(buffer, client, palette.background);
         render_notes(buffer, client.right, notes_scroll, true);
         if (bar.max_scroll) {
-            fill_round(buffer, bar.track, px(2), theme::raised);
-            fill_round(buffer, bar.thumb, px(2), notes_drag >= 0 ? theme::muted :
-                       notes_thumb_hot ? theme::dim : theme::border);
+            fill_round(buffer, bar.track, px(2), palette.raised);
+            const auto thumb_fill = notes_drag >= 0 ? palette.active_text :
+                notes_thumb_hot ? palette.muted : palette.border;
+            fill_round(buffer, bar.thumb, px(2), thumb_fill);
         }
         if (focus_visible(item)) {
-            const auto frame = CreateSolidBrush(theme::accent_hover);
+            const auto frame = CreateSolidBrush(palette.accent_hover);
             FrameRect(buffer, &client, frame);
             DeleteObject(frame);
         }
@@ -674,18 +1031,37 @@ struct Window {
         DeleteDC(buffer);
     }
 
-    void start(bool fix, bool play_after = false) {
-        if (busy || dev_warning) return;
+    void start(bool fix, bool play_after = false, bool choose_channel = false, bool dev_checked = false) {
+        if (busy || dev_warning || selecting_dev) return;
         const auto previous_channel = options.channel;
-        options.channel = SendMessageW(control(channel), CB_GETCURSEL, 0, 0) == 1 ? "dev" : "live";
+        if ((setup || choose_channel) && channel_picker()) {
+            const auto selected = SendMessageW(control(channel), CB_GETCURSEL, 0, 0);
+            if (selected == 1 && (setup || previous_channel != "dev") && !dev_checked && !options.test) {
+                selecting_dev = DevSelection{fix, play_after};
+                EnableWindow(control(channel), FALSE);
+                SetWindowTextW(control(status), L"Checking Dev availability");
+                start_visibility_check();
+                refresh_account_button();
+                invalidate_progress(true);
+                return;
+            }
+            if (selected == 0 && !dev_available && previous_channel == "dev" && !leaving_hidden_dev) {
+                pending_channel = previous_channel;
+                pending_fix = fix;
+                pending_play = play_after;
+                leaving_hidden_dev = true;
+                show_dev_warning(true);
+                return;
+            }
+            if (selected == 0) options.channel = "live";
+            else if (selected == 1) options.channel = "dev";
+        }
         options.repair = fix;
         options.play = play_after;
         if (setup && !options.test) {
             const auto path = value(control(folder));
             if (path.empty() || !std::filesystem::path(path).is_absolute()) {
-                error = true;
-                SetWindowTextW(control(status), L"Enter an absolute path for the install folder.");
-                InvalidateRect(hwnd, nullptr, FALSE);
+                show_error(L"Enter a full install path, such as C:\\Games\\AimVal.", false);
                 return;
             }
             options.root = std::filesystem::path(path).lexically_normal();
@@ -702,27 +1078,47 @@ struct Window {
         }
         if (worker.joinable()) worker.join();
         busy = true;
+        refresh_account_button();
         pending_join = !options.invite.empty();
         update_control.override_wait = false;
+        pack_worker.request_stop();
         update_control.cancelled = false;
         update_control.waiting = false;
         update_control.coexistence_watch = options.coexistence_watch;
         error = false;
-        percent = -1;
+        progress = {};
+        waiting_for_aimval = false;
+        if (previous_channel != options.channel) {
+            if (!channel_picker()) update_channel_picker();
+            display();
+        }
+        SetWindowTextW(control(setup ? primary : repair), setup ? L"Install" : L"Repair");
         if (!setup) load_play_check();
         if (setup) EnableWindow(control(primary), FALSE);
         for (const auto id : {repair, channel, folder, browse, desktop, check_on_play}) {
             if (const auto item = control(id)) EnableWindow(item, FALSE);
         }
         SetWindowTextW(control(status), L"Checking for updates");
-        SetTimer(hwnd, 1, 90, nullptr);
+        SetTimer(hwnd, update_tick, 90, nullptr);
+        if (animate) SetTimer(hwnd, progress_frame, 16, nullptr);
+        InvalidateRect(hwnd, nullptr, FALSE);
         worker = std::thread([this, update_options = options] {
             auto result = std::make_unique<Result>();
+            const auto report = [&](std::wstring text, int amount) {
+                auto update = std::make_unique<Update>(std::move(text), amount);
+                if (PostMessageW(hwnd, refresh, 0, LPARAM(update.get()))) update.release();
+            };
             try {
-                result->restart = apply_release(update_options, [&](std::wstring text, int amount) {
-                    auto update = std::make_unique<Update>(std::move(text), amount);
-                    if (PostMessageW(hwnd, refresh, 0, LPARAM(update.get()))) update.release();
-                }, &update_control, verification_key);
+                result->restart = apply_release(update_options, report, &update_control, verification_key);
+                if (setup && !update_options.test && !update_control.cancelled) {
+                    const auto com = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
+                    if (FAILED(com)) throw std::runtime_error("Could not finish setting up AimVal.");
+                    struct Apartment { ~Apartment() { CoUninitialize(); } } apartment;
+                    finish_setup(update_options, report);
+                }
+            } catch (const HttpAccessDenied& problem) {
+                result->dev_denied = update_options.channel == "dev";
+                result->error = wide(problem.what());
             } catch (const std::exception& problem) {
                 result->error = wide(problem.what());
             }
@@ -730,25 +1126,62 @@ struct Window {
         });
     }
 
+    bool show_capture_state() {
+#ifdef AIMVAL_DISTRIBUTION_TEST
+        if (!options.test) return false;
+        if (options.capture == L"player" || options.capture == L"player-signed-in" ||
+            (options.capture == L"dev-warning" && !dev_available)) return true;
+        if (options.capture == L"dev-warning") {
+            SendMessageW(control(channel), CB_SETCURSEL, 1, 0);
+            show_dev_warning(true);
+        } else if (options.capture == L"waiting-for-aimval") {
+            busy = true;
+            waiting_for_aimval = true;
+            for (const auto id : {repair, channel, folder, browse, desktop, check_on_play}) {
+                if (const auto item = control(id)) EnableWindow(item, FALSE);
+            }
+            if (setup) EnableWindow(control(primary), FALSE);
+            else enable_play();
+        } else if (options.capture == L"update-ready") {
+            SetWindowTextW(control(status), update_ready_text);
+        } else {
+            return false;
+        }
+        return true;
+#else
+        return false;
+#endif
+    }
+
     void show_dev_warning(bool shown) {
         dev_warning = shown;
         const auto covered = setup ? std::initializer_list<Id>{folder, browse, desktop, primary} :
                                      std::initializer_list<Id>{notes, version, check_on_play, repair, primary};
         for (const auto id : covered) ShowWindow(control(id), shown ? SW_HIDE : SW_SHOW);
-        for (const auto id : {dev_hide, dev_cancel, dev_continue}) {
+        for (const auto id : {dev_cancel, dev_continue}) {
             ShowWindow(control(id), shown ? SW_SHOW : SW_HIDE);
         }
+        ShowWindow(control(dev_hide), shown && !leaving_hidden_dev ? SW_SHOW : SW_HIDE);
+        SetWindowTextW(control(dev_continue), leaving_hidden_dev ? L"Switch to Live" : L"Continue");
         EnableWindow(control(channel), !shown);
-        if (shown) SetFocus(control(dev_continue));
-        InvalidateRect(hwnd, nullptr, TRUE);
+        refresh_account_button();
+        if (shown && !options.test) SetFocus(control(dev_continue));
+        InvalidateRect(hwnd, nullptr, FALSE);
     }
 
     void finish_dev_warning(bool accepted) {
         show_dev_warning(false);
         if (!accepted) {
+            leaving_hidden_dev = false;
             options.channel = pending_channel;
-            SendMessageW(control(channel), CB_SETCURSEL, pending_channel == "dev" ? 1 : 0, 0);
+            SendMessageW(control(channel), CB_SETCURSEL,
+                         pending_channel == "dev" ? (dev_available ? 1 : -1) : 0, 0);
             if (!setup) load_play_check();
+            return;
+        }
+        if (leaving_hidden_dev) {
+            start(pending_fix, pending_play, true);
+            leaving_hidden_dev = false;
             return;
         }
         dev_confirmed = true;
@@ -757,7 +1190,8 @@ struct Window {
         if (dev_hide_checked && std::filesystem::is_directory(options.root, ignored)) {
             std::ofstream(options.root / L".skip-dev-warning").close();
         }
-        start(pending_fix, pending_play);
+        options.channel = pending_channel;
+        start(pending_fix, pending_play, true);
     }
 
     void show_waiting(bool value) {
@@ -771,100 +1205,140 @@ struct Window {
     void done(Result& result) {
         worker.join();
         busy = false;
+        refresh_account_button();
         if (closing) {
             DestroyWindow(hwnd);
             return;
         }
         show_waiting(false);
-        KillTimer(hwnd, 1);
-        if (result.error.empty()) {
-            try {
-                if (setup) finish_setup(options);
-                if ((setup || result.restart) && options.capture.empty()) {
-                    reopen = true;
-                    DestroyWindow(hwnd);
-                    return;
-                }
-            } catch (const std::exception& problem) {
-                result.error = wide(problem.what());
-            }
+        waiting_for_aimval = false;
+        KillTimer(hwnd, update_tick);
+        KillTimer(hwnd, progress_frame);
+        if (result.dev_denied && options.channel == "dev") {
+            lose_dev_access();
+            start(false, options.play || pending_join);
+            return;
         }
-        if (!setup && (pending_join || options.play)) {
+        if (result.error.empty() && (setup || result.restart) && options.capture.empty()) {
+            reopen = true;
+            DestroyWindow(hwnd);
+            return;
+        }
+        if (!setup && result.error.empty() && (pending_join || options.play)) {
             try {
-                if (!options.invite.empty()) {
-                    const auto problem = play_invite();
-                    if (result.error.empty()) result.error = problem;
-                } else if (result.error.empty() || playable) {
-                    play(options);
-                }
+                play(options, verification_key, [this](const std::wstring& warning) {
+                    return confirm_unverified_dlls(warning);
+                });
+                options.invite.clear();
+            } catch (const HttpAccessDenied&) {
+                lose_dev_access();
+                start(false, true);
+                return;
             } catch (const std::exception& problem) {
                 if (result.error.empty()) result.error = wide(problem.what());
             }
         }
         pending_join = false;
         options.play = false;
-        error = !result.error.empty();
-        SetWindowTextW(control(status), result.error.c_str());
+        SetWindowTextW(control(status), L"");
         for (const auto id : {repair, channel, folder, browse, desktop, check_on_play}) {
             if (const auto item = control(id)) EnableWindow(item, TRUE);
         }
+        const auto previous_version = installed_version;
         display();
-        InvalidateRect(hwnd, nullptr, TRUE);
+        if (!result.error.empty()) show_error(std::move(result.error));
+        else if (!setup && !installed_version.empty() && previous_version != installed_version) {
+            SetWindowTextW(control(status), update_ready_text);
+        }
+        if (result.error.empty() && !error) start_pack_maintenance();
+        InvalidateRect(hwnd, nullptr, FALSE);
+    }
+
+    void invalidate_progress(bool with_status) const {
+        const RECT area{px(24), px(263), px(506), px(with_status ? 326 : 281)};
+        InvalidateRect(hwnd, &area, FALSE);
     }
 
     void paint(HDC dc) const {
         RECT rect{};
         GetClientRect(hwnd, &rect);
-        fill(dc, rect, theme::background);
-        fill(dc, {0, 0, rect.right, px(3)}, theme::accent);
+        fill(dc, rect, palette.background);
         SetBkMode(dc, TRANSPARENT);
-        const auto label = [&](int x, int y, PCWSTR text, COLORREF color) {
+        const auto label = [&](int x, int y, PCWSTR text, HFONT font, COLORREF color) {
+            SelectObject(dc, font);
             SetTextColor(dc, color);
             TextOutW(dc, px(x), px(y), text, lstrlenW(text));
         };
-        // Mark centred on the channel box row (28 to 62), wordmark letters 24 px tall.
-        const int word_right = draw_logo(dc, px(24), px(25), px(40), px(24), px(12));
-        SelectObject(dc, body);
-        if (setup) {
-            TEXTMETRICW metrics{};
-            GetTextMetricsW(dc, &metrics);
-            SetTextColor(dc, theme::muted);
-            // Baseline on the wordmark's bottom edge (25 + 8 + 24).
-            TextOutW(dc, word_right + px(10), px(57) - metrics.tmAscent, L"Setup", 5);
+        if (palette.light) fill_round(dc, {px(24), px(22), px(57), px(55)}, px(4), theme::launcher_palettes[0].panel);
+        draw_logo(dc, px(24), px(22), px(33), px(17), px(8), palette);
+        fill(dc, {px(24), px(71), px(506), px(72)}, palette.border);
+        if (!startup_error.empty()) {
+            label(24, 87, L"AimVal could not continue", heading, palette.text);
+            RECT message{px(24), px(121), px(506), px(300)};
+            SelectObject(dc, body);
+            SetTextColor(dc, palette.danger);
+            const auto details = player_error(std::wstring(startup_error));
+            DrawTextW(dc, details.c_str(), -1, &message, DT_WORDBREAK | DT_NOPREFIX);
+            return;
         }
-        if (dev_warning) {
-            const int top = setup ? 78 : 102;
-            label(24, top, L"Dev channel", theme::muted);
-            RECT card{px(24), px(top + label_to_panel), px(506), px(244)};
-            fill(dc, card, theme::panel);
-            InflateRect(&card, -px(notes_pad), -px(notes_pad));
-            SetTextColor(dc, theme::text);
-            DrawTextW(dc, dev_warning_text, -1, &card, DT_WORDBREAK | DT_NOPREFIX);
+        if (options.uninstall_complete) {
+            label(24, 87, L"AimVal uninstalled", heading, palette.text);
+        } else if (options.uninstall || dev_warning) {
+            label(24, 87, options.uninstall ? L"Uninstall AimVal" : L"Dev channel", heading, palette.text);
+            RECT message{px(24), px(121), px(506), px(245)};
+            SelectObject(dc, body);
+            SetTextColor(dc, palette.text);
+            DrawTextW(dc, options.uninstall ? L"Remove AimVal from this PC?" :
+                      leaving_hidden_dev ? L"Dev is currently hidden. If you switch to Live, you can return when Dev is visible again." :
+                      dev_warning_text,
+                      -1, &message, DT_WORDBREAK | DT_NOPREFIX);
         } else if (setup) {
-            label(24, 78, L"Install folder", theme::muted);
-            fill(dc, {px(24), px(folder_top), px(386), px(folder_top + field_height)},
-                 GetFocus() == control(folder) ? theme::accent_hover : theme::border);
-            fill(dc, {px(25), px(folder_top + 1), px(385), px(folder_top + field_height - 1)},
-                 theme::raised);
+            label(24, 87, L"Install folder", heading, palette.text);
+            tile(dc, {px(24), px(folder_top), px(386), px(folder_top + field_height)}, folder_color(),
+                 focus_visible(control(folder)));
         } else {
-            label(24, 102, L"Patch notes", theme::muted);
-            fill(dc, {px(24), px(102 + label_to_panel), px(506), px(244)}, theme::panel);
+            label(24, 87, L"Patch notes", heading, palette.text);
         }
-        if (busy && !waiting) {
-            fill(dc, {px(24), px(256), px(506), px(260)}, theme::border);
-            const int left = percent < 0 ? (GetTickCount64() / 8) % 385 : 0;
-            const int width = percent < 0 ? 96 : 482 * std::clamp(percent, 0, 100) / 100;
-            fill(dc, {px(24 + left), px(256), px(24 + left + width), px(260)}, theme::accent);
+        fill(dc, {px(24), px(258), px(506), px(259)}, palette.border);
+        SelectObject(dc, body);
+        if (busy && !waiting && !waiting_for_aimval) {
+            const auto now = GetTickCount64();
+            const int amount = progress.sample(now);
+            const RECT track{px(24), px(274), px(506), px(280)};
+            fill_round(dc, track, px(3), palette.button);
+            if (amount < 0) {
+                const int phase = animate ? static_cast<int>((now / 6) % 772) : 0;
+                const int left = std::min(phase, 772 - phase);
+                fill_round(dc, {px(24 + left), track.top, px(120 + left), track.bottom}, px(3), palette.accent);
+            } else if (amount > 0) {
+                const int width = MulDiv(track.right - track.left, amount, 10000);
+                fill_round(dc, {track.left, track.top, track.left + width, track.bottom}, px(3), palette.accent);
+            }
         }
-        const auto message = waiting ? std::wstring(update_wait_message) :
-            update_control.waiting_for_aimval ? std::wstring(aimval_wait_message) :
-            !setup && update_control.shared_import ? std::wstring(import_wait_message) :
-            value(control(status));
+        const auto message = current_status();
         if (!message.empty()) {
-            RECT line{px(24), px(266), px(506), px(310)};
-            SetTextColor(dc, error ? theme::accent_hover : theme::text);
-            DrawTextW(dc, message.c_str(), -1, &line, DT_WORDBREAK | DT_NOPREFIX);
+            RECT line{px(24), px(error ? 264 : 287), px(506), px(326)};
+            SetTextColor(dc, error ? palette.danger : palette.text);
+            if (error && message.find(L'\n') != message.npos) {
+                // Keep the action and log visible even when Windows includes a long file path.
+                const auto split = message.find(L'\n');
+                RECT cause = line;
+                cause.bottom -= px(message.find(L'\n', split + 1) == message.npos ? 20 : 40);
+                const auto height = DrawTextW(dc, message.data(), static_cast<int>(split), &cause,
+                    DT_NOPREFIX | DT_END_ELLIPSIS | DT_SINGLELINE);
+                line.top = std::min(cause.bottom, cause.top + height + px(4));
+                DrawTextW(dc, message.c_str() + split + 1, -1, &line, DT_NOPREFIX);
+            } else {
+                DrawTextW(dc, message.c_str(), -1, &line, DT_WORDBREAK | DT_NOPREFIX);
+            }
         }
+    }
+
+    std::wstring current_status() const {
+        if (waiting) return update_wait_message;
+        if (waiting_for_aimval) return aimval_wait_message;
+        if (!busy && !error && !dev_warning && account && !account->status().empty()) return account->status();
+        return value(control(status));
     }
 
     void draw(const DRAWITEMSTRUCT& item) const {
@@ -873,54 +1347,43 @@ struct Window {
         const bool focused = (item.itemState & ODS_FOCUS) != 0 &&
                              (item.itemState & ODS_NOFOCUSRECT) == 0;
         const bool disabled = !IsWindowEnabled(item.hwndItem);
-        bool hovered = (item.itemState & ODS_HOTLIGHT) != 0;
-        if (item.CtlType == ODT_BUTTON) {
-            POINT cursor{};
-            if (GetCursorPos(&cursor)) {
-                ScreenToClient(item.hwndItem, &cursor);
-                hovered = PtInRect(&rect, cursor) && WindowFromPoint([&] {
-                    auto screen = cursor;
-                    ClientToScreen(item.hwndItem, &screen);
-                    return screen;
-                }()) == item.hwndItem;
-            }
-        }
+        const bool hovered = item.hwndItem == hovered_control || (item.itemState & ODS_HOTLIGHT) != 0;
         const bool pressed = (item.itemState & ODS_SELECTED) != 0;
+        if (item.CtlType == ODT_MENU && item.itemID > 0 && item.itemID <= std::size(folder_commands)) {
+            fill(dc, rect, palette.panel);
+            InflateRect(&rect, -px(5), -px(2));
+            if (pressed) fill_round(dc, rect, px(theme::launcher_radius), palette.hover);
+            rect.left += px(10);
+            SetBkMode(dc, TRANSPARENT);
+            SelectObject(dc, body);
+            SetTextColor(dc, item.itemState & ODS_DISABLED ? palette.muted : palette.text);
+            DrawTextW(dc, folder_commands[item.itemID - 1].label, -1, &rect, DT_SINGLELINE | DT_VCENTER);
+            return;
+        }
+        fill(dc, rect, palette.background);
         if (item.CtlID == discord_icon) {
-            const auto color = disabled ? theme::panel :
-                (pressed ? theme::border : hovered ? theme::hover : theme::raised);
-            fill(dc, rect, focused ? theme::accent_hover : theme::border);
-            InflateRect(&rect, -1, -1);
-            fill(dc, rect, color);
+            tile(dc, rect, disabled ? palette.panel : pressed ? palette.border :
+                 hovered ? palette.hover : palette.background, focused);
             const int size = px(17);
             RECT glyph{rect.left + (rect.right - rect.left - size) / 2,
                        rect.top + (rect.bottom - rect.top - size) / 2,
                        rect.left + (rect.right - rect.left - size) / 2 + size,
                        rect.top + (rect.bottom - rect.top - size) / 2 + size};
-            draw_discord(dc, glyph, disabled ? theme::muted : theme::text);
+            draw_discord(dc, glyph, hovered && !disabled ? palette.text : palette.muted);
             return;
         }
-        const bool accent = (item.CtlID == primary || item.CtlID == dev_continue) && !disabled;
-        const auto color = disabled ? theme::panel : accent ?
-            (pressed ? theme::pressed : hovered ? theme::accent_hover : theme::accent) :
-            (pressed ? theme::border : hovered ? theme::hover : theme::raised);
+        const bool accent = (item.CtlID == primary || item.CtlID == dev_continue ||
+            (options.uninstall_complete && item.CtlID == dev_cancel)) && !disabled;
+        const auto color = disabled ? palette.panel : accent ?
+            (pressed ? palette.pressed : hovered ? palette.accent_hover : palette.accent) :
+            (pressed ? palette.border : hovered ? palette.hover : palette.button);
         const bool box = item.CtlID == desktop || item.CtlID == check_on_play || item.CtlID == dev_hide;
-        if (box) {
-            fill(dc, rect, theme::background);
-        } else {
-            fill(dc, rect, focused ? theme::accent_hover : theme::border);
-            InflateRect(&rect, -1, -1);
-            fill(dc, rect, color);
-        }
+        if (!box) tile(dc, rect, color, focused);
         SetBkMode(dc, TRANSPARENT);
-        SelectObject(dc, body);
-        SetTextColor(dc, disabled ? theme::muted :
-                     accent && !pressed ? theme::background : theme::text);
+        SelectObject(dc, accent ? strong : body);
+        SetTextColor(dc, disabled ? palette.muted : accent ? palette.on_accent : palette.text);
         std::wstring caption;
-        if (item.CtlID == channel) {
-            caption = item.itemID == 1 ? L"Dev" : L"Live";
-        } else if (box) {
-            // One checkbox style for both options: an 18 px square, red when checked.
+        if (box) {
             const bool checked = item.CtlID == desktop ? shortcut :
                                  item.CtlID == dev_hide ? dev_hide_checked : play_check;
             caption = value(item.hwndItem);
@@ -930,16 +1393,16 @@ struct Window {
             if (focused) {
                 RECT ring = check;
                 InflateRect(&ring, px(2), px(2));
-                fill_round(dc, ring, px(5), theme::accent_hover);
+                fill_round(dc, ring, px(5), palette.accent_hover);
                 InflateRect(&ring, -px(1), -px(1));
-                fill_round(dc, ring, px(4), theme::background);
+                fill_round(dc, ring, px(4), palette.background);
             }
             if (checked) {
-                fill_round(dc, check, px(3), disabled ? theme::border :
-                           pressed ? theme::pressed : hovered ? theme::accent_hover : theme::accent);
+                fill_round(dc, check, px(3), disabled ? palette.border :
+                           pressed ? palette.pressed : hovered ? palette.accent_hover : palette.accent);
                 Gdiplus::Graphics graphics(dc);
                 graphics.SetSmoothingMode(Gdiplus::SmoothingModeAntiAlias);
-                Gdiplus::Pen pen(gdi_color(disabled ? theme::muted : theme::background),
+                Gdiplus::Pen pen(gdi_color(disabled ? palette.muted : palette.on_accent),
                                  static_cast<Gdiplus::REAL>(px(2)));
                 pen.SetStartCap(Gdiplus::LineCapRound);
                 pen.SetEndCap(Gdiplus::LineCapRound);
@@ -952,10 +1415,10 @@ struct Window {
                                                 {x + 13.5f * s, y + 5.5f * s}};
                 graphics.DrawLines(&pen, tick, 3);
             } else {
-                fill_round(dc, check, px(3), hovered && !disabled ? theme::dim : theme::border);
+                fill_round(dc, check, px(3), hovered && !disabled ? palette.muted : palette.border);
                 InflateRect(&check, -px(1), -px(1));
-                fill_round(dc, check, px(2), disabled ? theme::panel :
-                           hovered ? theme::hover : theme::raised);
+                fill_round(dc, check, px(2), disabled ? palette.panel :
+                           pressed ? palette.border : hovered ? palette.hover : palette.raised);
             }
             rect.left += px(1) + size;
         } else {
@@ -972,31 +1435,59 @@ struct Window {
         RECT rect{};
         GetClientRect(item, &rect);
         const bool enabled = IsWindowEnabled(item);
-        POINT cursor{};
-        GetCursorPos(&cursor);
-        ScreenToClient(item, &cursor);
-        const bool hover = PtInRect(&rect, cursor);
+        const bool hover = hovered_control == item;
         const bool open = SendMessageW(item, CB_GETDROPPEDSTATE, 0, 0) != 0;
-        fill(dc, rect, focus_visible(item) ? theme::accent_hover : theme::border);
-        InflateRect(&rect, -1, -1);
-        fill(dc, rect, !enabled ? theme::panel :
-             open ? theme::border : hover ? theme::hover : theme::raised);
-        const auto ink = enabled ? theme::text : theme::muted;
+        fill(dc, rect, palette.background);
+        tile(dc, rect, !enabled ? palette.panel : channel_pressed ? palette.border :
+             open || hover ? palette.hover : palette.button, enabled && focus_visible(item));
+        const auto ink = !enabled ? palette.muted : open ? palette.active_text : palette.text;
         SetTextColor(dc, ink);
         SetBkMode(dc, TRANSPARENT);
         SelectObject(dc, body);
         rect.left += px(12);
-        const bool dev = SendMessageW(item, CB_GETCURSEL, 0, 0) == 1;
+        const auto selected = open ? channel_selection : SendMessageW(item, CB_GETCURSEL, 0, 0);
+        const bool dev = selected == 1 || (selected == CB_ERR && options.channel == "dev");
         DrawTextW(dc, dev ? L"Dev" : L"Live", -1, &rect, DT_SINGLELINE | DT_VCENTER);
         const auto pen = CreatePen(PS_SOLID, px(1), ink);
         const auto old = SelectObject(dc, pen);
         const auto x = rect.right - px(16);
         const auto y = (rect.top + rect.bottom) / 2;
-        MoveToEx(dc, x - px(4), y - px(2), nullptr);
-        LineTo(dc, x, y + px(2));
-        LineTo(dc, x + px(5), y - px(3));
+        const int tip = open ? -px(2) : px(2);
+        MoveToEx(dc, x - px(4), y - tip, nullptr);
+        LineTo(dc, x, y + tip);
+        LineTo(dc, x + px(4), y - tip);
         SelectObject(dc, old);
         DeleteObject(pen);
+    }
+
+    void draw_channel_list(HWND list, HDC dc) const {
+        RECT bounds{};
+        GetClientRect(list, &bounds);
+        const int radius = px(theme::launcher_radius);
+        const int line = px(1);
+        fill(dc, bounds, palette.background);
+        fill_round(dc, bounds, radius, palette.border);
+        InflateRect(&bounds, -line, -line);
+        fill_round(dc, bounds, radius - line, palette.panel);
+        const auto highlighted = channel_hot_row >= 0 ? channel_hot_row : SendMessageW(list, LB_GETCURSEL, 0, 0);
+        const auto count = SendMessageW(list, LB_GETCOUNT, 0, 0);
+        SetBkMode(dc, TRANSPARENT);
+        SelectObject(dc, body);
+        for (int i = 0; i < count; ++i) {
+            RECT rect{};
+            if (SendMessageW(list, LB_GETITEMRECT, i, LPARAM(&rect)) == LB_ERR) continue;
+            const auto style = channel_row_style(palette, rect, dpi, i == channel_selection, i == highlighted,
+                                                 !IsWindowEnabled(control(channel)));
+            rect = style.bounds;
+            if (style.stroke) {
+                fill_round(dc, rect, radius, palette.accent);
+                InflateRect(&rect, -line, -line);
+            }
+            fill_round(dc, rect, radius - (style.stroke ? line : 0), style.fill);
+            SetTextColor(dc, style.text);
+            rect.left = style.bounds.left + px(14);
+            DrawTextW(dc, i == 1 ? L"Dev" : L"Live", -1, &rect, DT_SINGLELINE | DT_VCENTER);
+        }
     }
 
     void print_client(HDC dc) const {
@@ -1016,12 +1507,103 @@ struct Window {
     }
 };
 
+// Draws off screen first so a repaint never shows a cleared control.
+template <typename Draw>
+void paint_buffered(HDC dc, const RECT& rect, Draw draw) {
+    const int width = rect.right - rect.left;
+    const int height = rect.bottom - rect.top;
+    const auto buffer = CreateCompatibleDC(dc);
+    const auto bitmap = CreateCompatibleBitmap(dc, width, height);
+    if (buffer && bitmap) {
+        const auto old = SelectObject(buffer, bitmap);
+        SetViewportOrgEx(buffer, -rect.left, -rect.top, nullptr);
+        const auto saved = SaveDC(buffer);
+        draw(buffer);
+        RestoreDC(buffer, saved);
+        BitBlt(dc, rect.left, rect.top, width, height, buffer, rect.left, rect.top, SRCCOPY);
+        SelectObject(buffer, old);
+    } else {
+        draw(dc);
+    }
+    if (bitmap) DeleteObject(bitmap);
+    if (buffer) DeleteDC(buffer);
+}
+
+LRESULT CALLBACK channel_popup(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp, UINT_PTR, DWORD_PTR state) {
+    auto& window = *reinterpret_cast<Window*>(state);
+    switch (msg) {
+    case WM_SIZE: {
+        RECT box{};
+        GetWindowRect(hwnd, &box);
+        const int diameter = window.px(2 * theme::launcher_radius);
+        const auto region = CreateRoundRectRgn(0, 0, box.right - box.left + 1, box.bottom - box.top + 1,
+                                               diameter, diameter);
+        if (region && !SetWindowRgn(hwnd, region, FALSE)) DeleteObject(region);
+        break;
+    }
+    case WM_WINDOWPOSCHANGING: {
+        auto& position = *reinterpret_cast<WINDOWPOS*>(lp);
+        if ((position.flags & SWP_NOMOVE) == 0) {
+            RECT anchor{};
+            GetWindowRect(window.control(channel), &anchor);
+            RECT popup{};
+            GetWindowRect(hwnd, &popup);
+            MONITORINFO monitor{sizeof(monitor)};
+            GetMonitorInfoW(MonitorFromWindow(window.control(channel), MONITOR_DEFAULTTONEAREST), &monitor);
+            const int height = (position.flags & SWP_NOSIZE) ? popup.bottom - popup.top : position.cy;
+            const int gap = window.px(6);
+            const int above = anchor.top - height - gap;
+            const int below = anchor.bottom + gap;
+            if (below + height <= monitor.rcWork.bottom) position.y = below;
+            else if (above >= monitor.rcWork.top) position.y = above;
+        }
+        return DefSubclassProc(hwnd, msg, wp, lp);
+    }
+    case WM_NCCALCSIZE:
+    case WM_NCPAINT:
+        return 0;
+    case WM_ERASEBKGND:
+        return 1;
+    case WM_PAINT: {
+        PAINTSTRUCT paint{};
+        const auto dc = BeginPaint(hwnd, &paint);
+        RECT rect{};
+        GetClientRect(hwnd, &rect);
+        paint_buffered(dc, rect, [&](HDC target) { window.draw_channel_list(hwnd, target); });
+        EndPaint(hwnd, &paint);
+        return 0;
+    }
+    case WM_PRINTCLIENT:
+        window.draw_channel_list(hwnd, reinterpret_cast<HDC>(wp));
+        return 0;
+    case WM_MOUSEMOVE: {
+        const auto hit = SendMessageW(hwnd, LB_ITEMFROMPOINT, 0, lp);
+        const int item = HIWORD(hit) ? -1 : LOWORD(hit);
+        if (window.channel_hot_row != item) {
+            window.channel_hot_row = item;
+            TRACKMOUSEEVENT tracking{sizeof(tracking), TME_LEAVE, hwnd};
+            TrackMouseEvent(&tracking);
+            InvalidateRect(hwnd, nullptr, FALSE);
+        }
+        break;
+    }
+    case WM_MOUSELEAVE:
+        window.channel_hot_row = -1;
+        InvalidateRect(hwnd, nullptr, FALSE);
+        break;
+    }
+    return DefSubclassProc(hwnd, msg, wp, lp);
+}
+
 LRESULT CALLBACK child(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp, UINT_PTR, DWORD_PTR state) {
     auto& window = *reinterpret_cast<Window*>(state);
     if (hwnd == window.control(channel)) {
         if (msg == WM_PAINT) {
             PAINTSTRUCT paint{};
-            window.draw_channel(hwnd, BeginPaint(hwnd, &paint));
+            const auto dc = BeginPaint(hwnd, &paint);
+            RECT rect{};
+            GetClientRect(hwnd, &rect);
+            paint_buffered(dc, rect, [&](HDC target) { window.draw_channel(hwnd, target); });
             EndPaint(hwnd, &paint);
             return 0;
         }
@@ -1030,15 +1612,37 @@ LRESULT CALLBACK child(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp, UINT_PTR, DWOR
             return 0;
         }
         if (msg == WM_NCPAINT) return 0;
+        if (msg == WM_LBUTTONDOWN || msg == WM_LBUTTONUP || msg == WM_CAPTURECHANGED) {
+            window.channel_pressed = msg == WM_LBUTTONDOWN;
+            InvalidateRect(hwnd, nullptr, FALSE);
+        }
+        if (msg == WM_ENABLE || msg == CB_SETCURSEL || msg == WM_UPDATEUISTATE ||
+            msg == WM_SETFOCUS || msg == WM_KILLFOCUS) InvalidateRect(hwnd, nullptr, FALSE);
+    }
+    const bool edit = hwnd == window.control(folder);
+    if (edit && msg == WM_CONTEXTMENU) {
+        window.folder_menu(hwnd, lp);
+        return 0;
+    }
+    if (edit && (msg == WM_LBUTTONDOWN || msg == WM_LBUTTONUP || msg == WM_CAPTURECHANGED)) {
+        window.folder_pressed = msg == WM_LBUTTONDOWN;
+        window.invalidate_folder();
     }
     if (msg == WM_MOUSEMOVE) {
-        TRACKMOUSEEVENT tracking{sizeof(tracking), TME_LEAVE, hwnd};
-        TrackMouseEvent(&tracking);
-        InvalidateRect(hwnd, nullptr, FALSE);
+        if (window.hovered_control != hwnd) {
+            window.hovered_control = hwnd;
+            TRACKMOUSEEVENT tracking{sizeof(tracking), TME_LEAVE, hwnd};
+            TrackMouseEvent(&tracking);
+            if (edit) window.invalidate_folder();
+            else InvalidateRect(hwnd, nullptr, FALSE);
+        }
     } else if (msg == WM_MOUSELEAVE) {
-        InvalidateRect(hwnd, nullptr, FALSE);
-    } else if (msg == WM_SETFOCUS || msg == WM_KILLFOCUS) {
-        InvalidateRect(GetParent(hwnd), nullptr, FALSE);
+        if (window.hovered_control == hwnd) window.hovered_control = nullptr;
+        if (edit) window.invalidate_folder();
+        else InvalidateRect(hwnd, nullptr, FALSE);
+    } else if (msg == WM_SETFOCUS || msg == WM_KILLFOCUS || msg == WM_ENABLE || msg == WM_UPDATEUISTATE) {
+        if (edit) window.invalidate_folder();
+        else InvalidateRect(hwnd, nullptr, FALSE);
     }
     return DefSubclassProc(hwnd, msg, wp, lp);
 }
@@ -1160,18 +1764,7 @@ LRESULT CALLBACK dispatch(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         const auto dc = BeginPaint(hwnd, &paint);
         RECT rect{};
         GetClientRect(hwnd, &rect);
-        const auto buffer = CreateCompatibleDC(dc);
-        const auto bitmap = CreateCompatibleBitmap(dc, rect.right, rect.bottom);
-        if (buffer && bitmap) {
-            const auto old = SelectObject(buffer, bitmap);
-            window->paint(buffer);
-            BitBlt(dc, 0, 0, rect.right, rect.bottom, buffer, 0, 0, SRCCOPY);
-            SelectObject(buffer, old);
-        } else {
-            window->paint(dc);
-        }
-        if (bitmap) DeleteObject(bitmap);
-        if (buffer) DeleteDC(buffer);
+        paint_buffered(dc, rect, [&](HDC target) { window->paint(target); });
         EndPaint(hwnd, &paint);
         return 0;
     }
@@ -1184,39 +1777,102 @@ LRESULT CALLBACK dispatch(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             return 0;
         }
         break;
-    case WM_DRAWITEM:
-        window->draw(*reinterpret_cast<DRAWITEMSTRUCT*>(lp));
+    case WM_MEASUREITEM: {
+        auto& item = *reinterpret_cast<MEASUREITEMSTRUCT*>(lp);
+        if (item.CtlType != ODT_MENU) break;
+        item.itemWidth = window->px(136);
+        item.itemHeight = window->px(31);
         return TRUE;
+    }
+    case WM_DRAWITEM: {
+        auto item = *reinterpret_cast<DRAWITEMSTRUCT*>(lp);
+        if (item.CtlType == ODT_COMBOBOX) {
+            if (window->channel_list) InvalidateRect(window->channel_list, nullptr, FALSE);
+            return TRUE;
+        }
+        paint_buffered(item.hDC, item.rcItem, [&](HDC target) {
+            item.hDC = target;
+            window->draw(item);
+        });
+        return TRUE;
+    }
+    case WM_CTLCOLORLISTBOX:
+        SetBkColor(reinterpret_cast<HDC>(wp), window->palette.panel);
+        return reinterpret_cast<LRESULT>(window->panel);
     case WM_CTLCOLORBTN:
     case WM_CTLCOLORSTATIC:
     case WM_CTLCOLOREDIT: {
         const auto dc = reinterpret_cast<HDC>(wp);
         const auto item = reinterpret_cast<HWND>(lp);
-        const bool edit = item == window->control(folder);
-        SetBkColor(dc, edit ? theme::raised : theme::background);
-        SetTextColor(dc, item == window->control(status) && window->error ?
-                     theme::accent_hover : theme::text);
-        return reinterpret_cast<LRESULT>(edit ? window->raised : window->background);
+        if (item == window->control(folder)) {
+            SetBkColor(dc, window->folder_color());
+            SetTextColor(dc, IsWindowEnabled(item) ? window->palette.text : window->palette.muted);
+            return reinterpret_cast<LRESULT>(window->folder_brush());
+        }
+        SetBkColor(dc, window->palette.background);
+        SetTextColor(dc, item == window->control(version) ? window->palette.muted : window->palette.text);
+        return reinterpret_cast<LRESULT>(window->background);
     }
     case WM_COMMAND:
-        if (LOWORD(wp) == dev_hide && HIWORD(wp) == BN_CLICKED) {
+        if (LOWORD(wp) == copy_logs && HIWORD(wp) == BN_CLICKED) {
+            auto options = window->options;
+            if (window->control(folder)) options.root = value(window->control(folder));
+            const auto step = !window->startup_error.empty() ? L"Could not start" :
+                              window->error ? L"Update failed" : window->current_status();
+            const auto error = window->startup_error.empty() ? std::wstring_view(window->last_error) : window->startup_error;
+            bool copied = false;
+            try {
+                copied = copy_diagnostics(hwnd, options, step, error);
+            } catch (const std::exception&) {
+                // The report may be unavailable while the installer is changing slots.
+            }
+            SetWindowTextW(window->control(copy_logs), copied ? L"Copied" : L"Copy failed");
+            SetTimer(hwnd, copy_feedback, 2200, nullptr);
+        } else if (window->options.uninstall || !window->startup_error.empty()) {
+            if (LOWORD(wp) == dev_continue || LOWORD(wp) == dev_cancel) {
+                window->remove_confirmed = LOWORD(wp) == dev_continue;
+                DestroyWindow(hwnd);
+            }
+        } else if (LOWORD(wp) == dev_hide && HIWORD(wp) == BN_CLICKED) {
             window->dev_hide_checked = !window->dev_hide_checked;
             InvalidateRect(window->control(dev_hide), nullptr, FALSE);
         } else if ((LOWORD(wp) == dev_continue || LOWORD(wp) == dev_cancel) && HIWORD(wp) == BN_CLICKED &&
                    window->dev_warning) {
             window->finish_dev_warning(LOWORD(wp) == dev_continue);
-        } else if (LOWORD(wp) == channel && HIWORD(wp) == CBN_SELCHANGE && !window->setup) {
-            window->start(false);
+        } else if (LOWORD(wp) == channel && window->channel_picker()) {
+            const auto combo = window->control(channel);
+            const int selected = static_cast<int>(SendMessageW(combo, CB_GETCURSEL, 0, 0));
+            switch (HIWORD(wp)) {
+            case CBN_DROPDOWN:
+                window->refresh_dev_visibility();
+                window->channel_selection = selected;
+                window->channel_open = true;
+                break;
+            case CBN_CLOSEUP:
+                window->channel_open = false;
+                window->channel_pressed = false;
+                window->channel_hot_row = -1;
+                if (!window->setup && selected != window->channel_selection) window->start(false, false, true);
+                break;
+            case CBN_SELCHANGE:
+                if (!window->setup && !window->channel_open) window->start(false, false, true);
+                break;
+            }
+            InvalidateRect(combo, nullptr, FALSE);
+            if (window->channel_list) InvalidateRect(window->channel_list, nullptr, FALSE);
         } else if (window->waiting && LOWORD(wp) == (window->setup ? primary : repair)) {
             window->update_control.override_wait = true;
             window->show_waiting(false);
+            window->invalidate_progress(true);
         } else if (LOWORD(wp) == repair && !window->busy) {
-            window->start(true);
+            window->start(!window->error || window->options.repair);
         } else if (LOWORD(wp) == browse && window->setup && !window->busy) {
             window->choose_folder();
         } else if (LOWORD(wp) == desktop) {
             window->shortcut = !window->shortcut;
             InvalidateRect(window->control(desktop), nullptr, FALSE);
+        } else if (LOWORD(wp) == account_button && HIWORD(wp) == BN_CLICKED) {
+            window->account_action();
         } else if (LOWORD(wp) == discord_icon && HIWORD(wp) == BN_CLICKED) {
             ShellExecuteW(hwnd, L"open", discord_url, nullptr, nullptr, SW_SHOWNORMAL);
         } else if (LOWORD(wp) == check_on_play && HIWORD(wp) == BN_CLICKED && !window->busy) {
@@ -1234,14 +1890,13 @@ LRESULT CALLBACK dispatch(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             if (failure) {
                 window->play_check = !checked;
                 InvalidateRect(item, nullptr, FALSE);
-                window->error = true;
-                SetWindowTextW(window->control(status), L"Could not save the update setting.");
-                InvalidateRect(hwnd, nullptr, FALSE);
+                window->show_error(L"Could not save your update setting. Check your folder permissions.");
             }
         } else if (LOWORD(wp) == primary) {
+            if (window->waiting_for_aimval || window->update_control.waiting_for_aimval) return 0;
             if (window->setup) {
                 if (!window->busy) window->start(false);
-            } else if (!window->busy && window->play_check) {
+            } else if (!window->busy && window->play_check && !window->error) {
                 window->start(false, true);
             }
             else if (window->playable && !window->update_control.shared_import) {
@@ -1259,9 +1914,12 @@ LRESULT CALLBACK dispatch(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     }
     case refresh: {
         const std::unique_ptr<Update> update(reinterpret_cast<Update*>(lp));
-        window->percent = update->percent;
-        SetWindowTextW(window->control(status), update->text.c_str());
-        InvalidateRect(hwnd, nullptr, FALSE);
+        if (update->text == prepare_message) window->progress = {};
+        window->progress.update(update->percent, GetTickCount64(), window->animate);
+        if (value(window->control(status)) != update->text) {
+            SetWindowTextW(window->control(status), update->text.c_str());
+        }
+        window->invalidate_progress(true);
         return 0;
     }
     case complete: {
@@ -1269,13 +1927,60 @@ LRESULT CALLBACK dispatch(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         window->done(*result);
         return 0;
     }
+    case WM_ACTIVATE:
+        if (LOWORD(wp) != WA_INACTIVE) window->refresh_dev_visibility();
+        break;
     case WM_TIMER:
-        window->show_waiting(window->update_control.waiting && !window->update_control.override_wait);
-        if (!window->setup) window->enable_play();
-        InvalidateRect(hwnd, nullptr, FALSE);
-        return 0;
-    case WM_CLOSE:
+        if (wp == play_after_compression) {
+            if (!window->saving_pack_space) {
+                KillTimer(hwnd, play_after_compression);
+                window->play_current();
+            }
+            return 0;
+        }
+        if (wp == account_tick && window->account) {
+            window->poll_account();
+            return 0;
+        }
+        if (wp == copy_feedback) {
+            SetWindowTextW(window->control(copy_logs), L"Copy logs");
+            KillTimer(hwnd, copy_feedback);
+            return 0;
+        }
+        if (wp == progress_frame) {
+            if (!window->waiting && !window->waiting_for_aimval &&
+                (window->progress.target() < 0 ||
+                 window->progress.sample(GetTickCount64() - 16) < window->progress.target())) {
+                window->invalidate_progress(false);
+            }
+            return 0;
+        }
+        if (wp == update_tick) {
+            const bool show_wait = window->update_control.waiting && !window->update_control.override_wait;
+            const bool show_aimval_wait = window->update_control.waiting_for_aimval;
+            if (show_wait != window->waiting || show_aimval_wait != window->waiting_for_aimval) {
+                window->show_waiting(show_wait);
+                window->waiting_for_aimval = show_aimval_wait;
+                window->invalidate_progress(true);
+            }
+            if (!window->setup) window->enable_play();
+            return 0;
+        }
+        break;
+    case WM_SETTINGCHANGE:
+        window->animate = motion_enabled();
         if (window->busy) {
+            if (window->animate) SetTimer(hwnd, progress_frame, 16, nullptr);
+            else {
+                KillTimer(hwnd, progress_frame);
+                window->progress.finish();
+            }
+            window->invalidate_progress(false);
+        }
+        break;
+    case WM_CLOSE:
+        window->pack_worker.request_stop();
+        if (window->busy && window->worker.joinable()) {
             window->closing = true;
             window->update_control.cancelled = true;
             return 0;
@@ -1299,7 +2004,7 @@ BOOL CALLBACK secondary(HMONITOR monitor, HDC, LPRECT, LPARAM output) {
 }
 }
 
-bool run_window(Options& options, bool setup, std::string_view verification_key) {
+bool run_window(Options& options, bool setup, std::string_view verification_key, std::wstring_view startup_error) {
     SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
     // GDI+ draws the logo, checkboxes and scrollbar with anti-aliasing.
     struct GdiPlus {
@@ -1310,7 +2015,14 @@ bool run_window(Options& options, bool setup, std::string_view verification_key)
         }
         ~GdiPlus() { if (token) Gdiplus::GdiplusShutdown(token); }
     } gdiplus;
-    Window window{std::move(options), setup, verification_key};
+    const LauncherFonts fonts;
+    const bool check_visibility = !options.uninstall && startup_error.empty();
+    const bool dev_available = check_visibility && options.test && has_dev_access(options);
+    if (!dev_available && options.channel == "dev" &&
+        (setup || !check_visibility || installed(options).channel != "dev"))
+        options.channel = "live";
+    Window window{options, setup, verification_key, startup_error, dev_available};
+    if (!options.uninstall && startup_error.empty() && !options.test) window.account.emplace();
     const auto instance = GetModuleHandleW(nullptr);
     WNDCLASSW notes_style{};
     if (!GetClassInfoW(instance, notes_class, &notes_style)) {
@@ -1327,7 +2039,10 @@ bool run_window(Options& options, bool setup, std::string_view verification_key)
     style.lpszClassName = setup ? L"AimValDistributionSetup" : L"AimValDistribution";
     style.lpfnWndProc = dispatch;
     style.hCursor = LoadCursorW(nullptr, IDC_ARROW);
-    if (!RegisterClassW(&style)) throw std::runtime_error("Could not register the AimVal window.");
+    WNDCLASSW existing{};
+    if (!GetClassInfoW(instance, style.lpszClassName, &existing) && !RegisterClassW(&style)) {
+        throw std::runtime_error("Could not register the AimVal window.");
+    }
     RECT area{};
     const bool hidden = window.options.test && window.options.capture == L"hidden";
     if (window.options.test && !hidden) {
@@ -1337,7 +2052,7 @@ bool run_window(Options& options, bool setup, std::string_view verification_key)
     constexpr DWORD flags = WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX |
                             WS_CLIPCHILDREN;
     const auto hwnd = CreateWindowExW(window.options.test ? WS_EX_NOACTIVATE : 0,
-        style.lpszClassName, setup ? L"AimVal Setup" : L"AimVal", flags,
+        style.lpszClassName, window.options.uninstall ? L"AimVal Uninstall" : setup ? L"AimVal Setup" : L"AimVal", flags,
         window.options.test ? area.left + 36 : CW_USEDEFAULT,
         window.options.test ? area.top + 36 : CW_USEDEFAULT, 560, 405,
         nullptr, nullptr, instance, &window);
@@ -1347,14 +2062,18 @@ bool run_window(Options& options, bool setup, std::string_view verification_key)
         const auto icon = LoadImageW(instance, L"IDI_AIMVAL", IMAGE_ICON, cx, cx, LR_DEFAULTCOLOR);
         if (icon) SendMessageW(hwnd, WM_SETICON, tiny ? ICON_SMALL : ICON_BIG, reinterpret_cast<LPARAM>(icon));
     }
-    const BOOL dark = TRUE;
+    const BOOL dark = !window.palette.light;
     DwmSetWindowAttribute(hwnd, DWMWA_USE_IMMERSIVE_DARK_MODE, &dark, sizeof dark);
-    window.dpi = GetDpiForWindow(hwnd);
+    DwmSetWindowAttribute(hwnd, DWMWA_CAPTION_COLOR, &window.palette.background, sizeof(COLORREF));
+    DwmSetWindowAttribute(hwnd, DWMWA_TEXT_COLOR, &window.palette.text, sizeof(COLORREF));
+    window.dpi = window.options.test && window.options.capture_dpi ?
+        window.options.capture_dpi : GetDpiForWindow(hwnd);
     RECT size{0, 0, window.px(530), window.px(378)};
-    AdjustWindowRectExForDpi(&size, flags, FALSE, 0, window.dpi);
+    AdjustWindowRectExForDpi(&size, flags, FALSE, 0, GetDpiForWindow(hwnd));
     SetWindowPos(hwnd, nullptr, 0, 0, size.right - size.left, size.bottom - size.top,
                  SWP_NOMOVE | SWP_NOACTIVATE | SWP_NOZORDER);
     window.init();
+    window.refresh_dev_visibility(true);
     for (const auto item : window.controls) {
         if (item) SetWindowSubclass(item, child, 1, reinterpret_cast<DWORD_PTR>(&window));
     }
@@ -1362,10 +2081,17 @@ bool run_window(Options& options, bool setup, std::string_view verification_key)
     // A notes-only protocol launch shows saved notes and must not check for, install or
     // restart an update. Channel changes and Repair still call start() explicitly.
     const bool notes_only = notes_only_launch(window.options, setup);
-    if (!notes_only &&
+    if (!window.show_capture_state() && window.startup_error.empty() && !window.options.uninstall && !notes_only &&
         ((!setup && window.options.capture != L"idle") ||
          (setup && !window.options.capture.empty() && window.options.capture != L"idle"))) {
-        window.start(false, window.options.play);
+        const auto slot = _wgetenv(L"AIMVAL_UPDATED_SLOT");
+        if (!setup && window.playable && slot && can_reuse_install(window.options, installed(window.options), utf8(slot), verification_key)) {
+            window.update_control.verified_slot = utf8(slot);
+            SetEnvironmentVariableW(L"AIMVAL_UPDATED_SLOT", nullptr);
+            if (window.options.play || !window.options.invite.empty()) window.play_current();
+        } else {
+            window.start(false, window.options.play);
+        }
     }
     MSG message{};
     while (GetMessageW(&message, nullptr, 0, 0) > 0) {
@@ -1374,6 +2100,7 @@ bool run_window(Options& options, bool setup, std::string_view verification_key)
             DispatchMessageW(&message);
         }
     }
+    if (window.options.uninstall) return window.remove_confirmed;
     if (window.reopen) options = std::move(window.options);
     return window.reopen;
 }

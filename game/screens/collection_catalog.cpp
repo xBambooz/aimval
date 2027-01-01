@@ -3,6 +3,7 @@
 #include "av/core/file_layers.hpp"
 #include "av/core/json.hpp"
 #include "av/core/skin_family.hpp"
+#include "av/sim/buy_menu.hpp"
 
 #include <algorithm>
 #include <format>
@@ -17,21 +18,21 @@ bool has_viewmodel_pack(const fs::path& data_root, std::string_view skin_id)
     if (skin_id.empty()) {
         return false;
     }
-    const fs::path file =
-        fs::path("viewmodels") / (std::string(av::skin::pack_alias(skin_id)) + ".pack");
-    for (auto dir = data_root; !dir.empty(); dir = dir.parent_path()) {
-        std::error_code ec;
-        if (fs::is_regular_file(av::pack_root(dir) / file, ec)) {
-            return true;
+    const auto has_pack = [&](const std::string& stem) {
+        const auto file = fs::path("viewmodels") / (stem + ".pack");
+        for (auto dir = data_root; !dir.empty(); dir = dir.parent_path()) {
+            std::error_code ec;
+            if (fs::is_regular_file(av::pack_root(dir) / file, ec) ||
+                av::FileLayers::from_content(dir).resolve(fs::path("content") / file)) {
+                return true;
+            }
+            if (dir == dir.root_path()) break;
         }
-        if (av::FileLayers::from_content(dir).resolve(fs::path("content") / file)) {
-            return true;
-        }
-        if (dir == dir.root_path()) {
-            break;
-        }
-    }
-    return false;
+        return false;
+    };
+    const auto stem = std::string(av::skin::pack_alias(skin_id));
+    return has_pack(stem) || (av::skin::has_full_standard_pack(stem) &&
+                             has_pack(stem + std::string(av::skin::standard_suffix)));
 }
 
 }
@@ -41,9 +42,15 @@ CollectionCatalog CollectionCatalog::load(const fs::path& data_root)
 {
     CollectionCatalog catalog;
     const auto add_skin = [&](WeaponCollection& weapon, SkinItem item) {
-        const auto asset = "aim-ui/collection/" + weapon.id + "--" + item.id;
+        const auto key = weapon.id + "--" + item.id;
+        const auto asset = "aim-ui/collection/" + key;
+        const auto lab = "ui/menu/collection/" + key + ".webp";
         for (auto dir = data_root; !dir.empty(); dir = dir.parent_path()) {
             const auto layers = av::FileLayers::from_content(dir);
+            if (layers.resolve(lab)) {
+                item.image_asset = "/" + lab;
+                break;
+            }
             if (layers.resolve(asset + ".webp")) {
                 item.image_asset = "/" + asset + ".webp";
                 break;
@@ -129,6 +136,9 @@ CollectionCatalog CollectionCatalog::load(const fs::path& data_root)
         {"smite-ghost", "Smite Ghost", "", "", ""},
         {"phaseguard-ghost", "Phaseguard Ghost", "", "Blue", ""},
     });
+    make_weapon("bandit", "Bandit", "default", {
+        {"default", "Bandit", "", "", ""},
+    });
     make_weapon("melee", "Melee", "default", {
         {"default", "Tactical Knife", "", "", ""},
         {"blackmarket-butterfly", "Black Market Butterfly Knife", "", "", ""},
@@ -201,14 +211,17 @@ CollectionCatalog CollectionCatalog::load(const fs::path& data_root)
                     }
                     auto it = std::ranges::find(catalog.weapons, weapon_id, &WeaponCollection::id);
                     if (it == catalog.weapons.end()) {
-                        continue;
+                        if (!av::sim::buy_is_gun(weapon_id)) continue;
+                        const auto label = av::sim::buy_name(weapon_id);
+                        make_weapon(weapon_id, label, "default", {{"default", label, "", "", ""}});
+                        it = std::prev(catalog.weapons.end());
                     }
                     for (const auto& variant : entry["variants"]) {
                         const std::string id = variant.value("id", "");
                         if (id.empty()) {
                             continue;
                         }
-                        if (std::ranges::any_of(it->skins, [&](const SkinItem& s) { return s.id == id; })) {
+                        if (std::ranges::any_of(it->skins, [&](const SkinItem& s) { return s.matches(id); })) {
                             continue;
                         }
                         if (!has_viewmodel_pack(data_root, id)) {
@@ -221,7 +234,29 @@ CollectionCatalog CollectionCatalog::load(const fs::path& data_root)
                         item.variant = variant.value("label", "");
                         item.swatch = variant.value("swatch", "");
                         item.local_vfx = true;
+                        const auto alias = variant.value("collection_alias", "");
+                        const auto legacy = std::ranges::find(it->skins, alias, &SkinItem::id);
+                        const bool replaces_legacy = !alias.empty() && legacy != it->skins.end() && !legacy->local_vfx;
+                        const std::string legacy_family = replaces_legacy ? legacy->family : "";
+                        for (auto& sibling : it->skins) {
+                            if (!sibling.local_vfx && (sibling.name == name ||
+                                (!legacy_family.empty() && sibling.family == legacy_family))) {
+                                sibling.family = family;
+                            }
+                        }
+                        if (!replaces_legacy) {
+                            add_skin(*it, std::move(item));
+                            continue;
+                        }
+                        item.legacy_id = legacy->id;
+                        if (item.swatch.empty()) item.swatch = legacy->swatch;
+                        const auto old_index = legacy - it->skins.begin();
                         add_skin(*it, std::move(item));
+                        auto& replacement = it->skins[old_index];
+                        if (it->skins.back().image_asset.empty())
+                            it->skins.back().image_asset = std::move(replacement.image_asset);
+                        replacement = std::move(it->skins.back());
+                        it->skins.pop_back();
                     }
                 }
             }
@@ -229,6 +264,10 @@ CollectionCatalog CollectionCatalog::load(const fs::path& data_root)
             // Leave the base catalog intact if registry.json is invalid.
         }
     }
+
+    std::erase_if(catalog.weapons, [](const WeaponCollection& weapon) {
+        return weapon.skins.size() == 1 && weapon.skins.front().id == "default";
+    });
 
     catalog.agents = {
         {"jett", "Jett", "Duelist", "/local/loading/faces/jett.png", {
@@ -249,6 +288,10 @@ CollectionCatalog CollectionCatalog::load(const fs::path& data_root)
         }},
         {"raze", "Raze", "Duelist", "/local/loading/faces/raze.png", {
             {"ability2", "Blast Pack"}, {"ultimate", "Showstopper"},
+        }},
+        {"hush", "Hush", "Duelist", "/local/loading/faces/hush.png", {
+            {"ability1", "Flow"}, {"ability2", "Flashbulb"},
+            {"ability3", "Displacement"}, {"ultimate", "Suspension"},
         }},
     };
     return catalog;

@@ -69,10 +69,10 @@ struct KayoFaceConfig {
 struct FaceRuntime {
     std::uint64_t born{};
     bool initialized{false};
-    bool was_firing{false};
     bool was_hit{false};
     double fire_until{-1.0};
     double hit_until{-1.0};
+    FaceState fire_state{FaceState::fire};
     FaceState state{FaceState::idle};
     double state_start{0.0};
 };
@@ -86,6 +86,8 @@ struct FaceRuntime {
 // stock sheet.
 [[nodiscard]] bool face_glitched_sheet_enabled() noexcept;
 [[nodiscard]] std::optional<std::filesystem::path> find_kayo_local_face_file(
+    const std::filesystem::path& start);
+[[nodiscard]] std::optional<std::filesystem::path> find_kayo_standard_local_face_file(
     const std::filesystem::path& start);
 [[nodiscard]] KayoFaceConfig load_kayo_face_config(const std::filesystem::path& root);
 [[nodiscard]] KayoFaceConfig read_kayo_face_config(const std::filesystem::path& file);

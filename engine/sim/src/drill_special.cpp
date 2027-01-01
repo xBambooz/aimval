@@ -550,7 +550,7 @@ void raze_intercept_update(Bot& bot, const Frame& frame)
         const Vec3 direction = raze.rocketDirection;
         double travel = step;
         bool explode = false;
-        if (const auto wall = frame.projectiles.raycast_solid(origin, direction, step)) {
+        if (const auto wall = frame.projectiles.raycast_ability(origin, direction, step)) {
             travel = std::min(travel, wall->distance);
             explode = true;
         }

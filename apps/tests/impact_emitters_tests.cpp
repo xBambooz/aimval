@@ -1,5 +1,6 @@
 // Upstream app/site/next/js/OkAdunfX.js valHeadshotRenderer, openVaim 1.5.1.
 #include "../client/impact_emitters.hpp"
+#include "../client/predicted_world_spark.hpp"
 #include "sim_drill_fixture.hpp"
 
 #include "av/core/file_layers.hpp"
@@ -61,6 +62,7 @@ bool all_vertex_floats_finite(const EmitterVertex& v)
 }
 
 } // namespace
+
 
 TEST_CASE("ImpactEmitters pick and curve interpolate per component")
 {
@@ -296,7 +298,7 @@ TEST_CASE("Blood follows an actor only for local emitters in the upstream body s
     const Vec3 hit{0.0, 1.2, 0.0};
     constexpr auto directory = "aim-impact/val-bodyshot-blood";
     ImpactEmitters fixed(data, 7, directory), attached(data, 7, directory);
-    const auto key = aimval::blood_anchor_key(3, av::sim::HitZone::body);
+    const auto key = aimval::hit_anchor_key(3, 1);
     REQUIRE(key != 0);
     REQUIRE(fixed.spawn(hit, 0, Vec3{0, 0, -1}, {0.0, 1.6, 5.0}));
     REQUIRE(attached.spawn(hit, 0, Vec3{0, 0, -1}, {0.0, 1.6, 5.0}, key));
@@ -307,12 +309,14 @@ TEST_CASE("Blood follows an actor only for local emitters in the upstream body s
     for (int frame = 0; frame < 6; ++frame) {
         tick += tick_step;
         const Vec3 next{origin.x + 0.5, origin.y, origin.z};
-        attached.follow(key, origin, next, 0.0);
+        attached.follow_pose(key, origin, next, glm::dquat{1, 0, 0, 0}, glm::dquat{1, 0, 0, 0});
         origin = next;
         fixed.update(tick, camera);
         attached.update(tick, camera);
     }
-    CHECK(glm::length(centre(attached, 0) - centre(fixed, 0)) < .001);
+    // The world droplets are not emitted yet at the first move, so they leave from where the
+    // part is when they are born and stay in the world after that.
+    CHECK(glm::length(centre(attached, 0) - centre(fixed, 0) - Vec3{0.5, 0, 0}) < .001);
     CHECK(glm::length(centre(attached, 1) - centre(fixed, 1) - Vec3{3, 0, 0}) < .001);
 }
 
@@ -325,11 +329,12 @@ TEST_CASE("ImpactEmitters move and rotate existing local blood before a new hit"
     ImpactEmitters blood(data, 7);
     const Vec3 origin{0, 1, 0}, next{2, 1, 0}, direction{0, 0, -1}, eye{0, 1.6, 5};
     const auto camera = default_camera(eye);
-    const auto key = aimval::blood_anchor_key(3, av::sim::HitZone::body);
+    const auto key = aimval::hit_anchor_key(3, 1);
     REQUIRE(blood.spawn(origin, 0, direction, eye, key));
     REQUIRE(blood.spawn(origin, 0, direction, eye));
     blood.update(0, camera);
-    blood.follow(key, origin, next, std::numbers::pi / 2);
+    blood.follow_pose(key, origin, next, glm::dquat{1, 0, 0, 0},
+                      glm::angleAxis(std::numbers::pi / 2, Vec3{0, 1, 0}));
     constexpr double tick = 128.0 / 16.0;
     REQUIRE(blood.spawn(next, tick, direction, eye, key));
     blood.update(tick, camera);
@@ -408,23 +413,318 @@ TEST_CASE("Blood legacy birth delays apply only to named emitter sets and allow 
     }
 }
 
-TEST_CASE("Blood anchor pose averages each zone and keys per actor and zone")
+TEST_CASE("Body and leg spark packs spawn non-empty quads across life")
+{
+    const fs::path root = AV_TEST_SOURCE_ROOT;
+    const auto layers = av::FileLayers::from_content(root);
+    const auto cam = default_camera();
+    for (const auto* set : {"val-bodyshot-sparks", "val-legshot-sparks"}) {
+        const auto json_path = layers.resolve(std::string("aim-impact/") + set + "/emitters.json");
+        if (!json_path) continue;
+        CAPTURE(set);
+        ImpactEmitters emitters(av::read_json(*json_path), 11, std::string("aim-impact/") + set);
+        REQUIRE(emitters.textures().size() == 4);
+        REQUIRE(emitters.spawn({0, 1, 0}, 0, Vec3{0, 0, -1}, {0, 1.6, 5}));
+        emitters.update(1.0, cam);
+        CHECK(emitters.live() == 5);
+        CHECK(emitters.vertices().size() == 5);
+    }
+}
+
+
+TEST_CASE("Hits bind only to the current verified life of their own actor")
+{
+    using aimval::ConfirmedHitAttachment;
+    using av::sim::HitShape;
+    using av::sim::HitShapeKind;
+    using av::sim::HitZone;
+    const ConfirmedHitAttachment life{5, 12345, 7, 3};
+    const std::array shapes{
+        HitShape{HitShapeKind::sphere, HitZone::body, {2, 1, 0}, {1, 0, 0, 0}, .25},
+        HitShape{HitShapeKind::sphere, HitZone::head, {2, 2, 0}, {1, 0, 0, 0}, .15},
+    };
+    const std::array poses{aimval::actor_hit_pose(life, shapes)};
+    const Vec3 eye{2, 1, 5}, stale{1.2, 1, 0};
+    const auto bind = [&](std::uint32_t actor, std::optional<ConfirmedHitAttachment> confirmed) {
+        return aimval::bind_hit(poses, actor, confirmed, {}, HitZone::body, stale, eye);
+    };
+    const auto bound = bind(5, life);
+    REQUIRE(bound);
+    CHECK(bound->hold.shape == 0);
+    CHECK(bound->point.x == doctest::Approx(2));
+    CHECK(bound->point.z == doctest::Approx(.25));
+    CHECK_FALSE(bind(0, {}));
+    CHECK_FALSE(bind(6, {}));
+    CHECK_FALSE(bind(5, ConfirmedHitAttachment{5, 999, 7, 3}));
+    CHECK_FALSE(bind(5, ConfirmedHitAttachment{5, 12345, 8, 3}));
+    CHECK_FALSE(bind(5, ConfirmedHitAttachment{5, 12345, 7, 4}));
+    const std::array bot{aimval::actor_hit_pose({5, 0, 40}, shapes)};
+    CHECK(aimval::bind_hit(bot, 5, ConfirmedHitAttachment{5}, {}, HitZone::body, stale, eye));
+    CHECK(aimval::blood_anchor_pose(5, 0.0, shapes).identity == ConfirmedHitAttachment{5});
+    CHECK(aimval::hit_anchor_key(0, 1) == 0);
+    CHECK(aimval::hit_anchor_key(5, 0) != aimval::hit_anchor_key(5, 1));
+    CHECK(aimval::hit_anchor_key(5, 0) != aimval::hit_anchor_key(6, 0));
+
+    CHECK(aimval::current_hit_round(120, 21, 100));
+    CHECK(aimval::current_hit_round(120, 21, 120));
+    CHECK_FALSE(aimval::current_hit_round(120, 21, 99));
+    CHECK_FALSE(aimval::current_hit_round(120, 21, 121));
+    CHECK_FALSE(aimval::current_hit_round(120, 0, 120));
+    CHECK_FALSE(aimval::current_hit_round(120, 122, 120));
+}
+
+TEST_CASE("Hit effects stay on the struck body part of a strafing target in every mode path")
+{
+    using aimval::ConfirmedHitAttachment;
+    using av::sim::HitZone;
+    const auto bodies = av::sim::DrillBodies::load(
+        fs::path(AV_TEST_SOURCE_ROOT) / "data/rulesets/upstream-drills.json");
+    const auto data = nlohmann::json::parse(R"({"emitters":[
+        {"tex":0,"local":true,"life":{"c":[2]}}
+    ]})");
+    const Vec3 eye{0, 1.5, 8};
+    const auto camera = default_camera(eye);
+    const auto at = [&](double x, av::sim::DrillBodies::Shapes& storage) {
+        const auto pose = av::sim::DrillBodies::player_pose({x, 0, 0}, 0.0, 0.0);
+        return bodies.place(av::sim::ActorBody{}, pose, storage);
+    };
+    struct Path { const char* name; ConfirmedHitAttachment life; bool confirmed, exact; double stale; };
+    const Path paths[] = {
+        {"drill bot", {3, 0, 40}, false, false, 0},
+        {"duel family exact", {3, 11, 1, 2, 4}, true, true, .6},
+        {"duel family without anchor", {3, 11, 1, 2, 4}, true, false, .6},
+        {"deathmatch exact", {3, 22, 1, 5, 4}, true, true, .6},
+    };
+    for (const auto& path : paths) {
+        for (const auto zone : {HitZone::head, HitZone::body, HitZone::legs}) {
+            CAPTURE(path.name);
+            CAPTURE(static_cast<int>(zone));
+            av::sim::DrillBodies::Shapes storage, first;
+            const auto start = at(0, first);
+            std::size_t struck = 0;
+            while (start[struck].zone != zone) ++struck;
+            // Where the shot landed on this part; an online target has moved on since.
+            const auto toward = glm::normalize(start[struck].center - eye);
+            const auto distance = av::sim::ray_hit_shape(eye, toward, start[struck]);
+            REQUIRE(distance);
+            const Vec3 server = eye + toward * *distance - Vec3{path.stale, 0, 0};
+            std::optional<av::net::HitAnchorMetadata> exact;
+            if (path.exact) {
+                const auto local = glm::conjugate(start[struck].orientation) *
+                    (eye + toward * *distance - start[struck].center);
+                exact = av::net::HitAnchorMetadata{path.life.player, path.life.round, path.life.map_generation,
+                    static_cast<std::uint8_t>(struck), static_cast<std::uint8_t>(start[struck].kind),
+                    {static_cast<std::int16_t>(std::lround(local.x * 1000)),
+                     static_cast<std::int16_t>(std::lround(local.y * 1000)),
+                     static_cast<std::int16_t>(std::lround(local.z * 1000))}};
+            }
+            std::vector poses{aimval::actor_hit_pose(path.life, start)};
+            const auto bound = aimval::bind_hit(poses, path.life.actor,
+                path.confirmed ? std::optional{path.life} : std::nullopt, exact, zone, server, eye);
+            REQUIRE(bound);
+            CHECK(start[bound->hold.shape].zone == zone);
+
+            ImpactEmitters effect(data, 7);
+            ImpactEmitters* sims[]{&effect};
+            aimval::HitAnchors anchors;
+            REQUIRE(effect.spawn(bound->point, 0, Vec3{0, 0, -1}, eye,
+                                 anchors.anchor(poses, bound->hold)));
+            effect.update(0, camera);
+            REQUIRE_FALSE(effect.vertices().empty());
+            const auto drawn = [&] {
+                const auto& v = effect.vertices().front();
+                return Vec3{v.c[0], v.c[1], v.c[2]};
+            };
+            const auto offset = drawn() - start[bound->hold.shape].center;
+            double x = 0;
+            for (int frame = 1; frame <= 30; ++frame) {
+                x += 5.4 / 60;
+                const auto now = at(x, storage);
+                poses = {aimval::actor_hit_pose(path.life, now)};
+                anchors.follow(poses, sims);
+                effect.update(frame * 128.0 / 60, camera);
+                REQUIRE_FALSE(effect.vertices().empty());
+                CHECK(glm::length(drawn() - now[bound->hold.shape].center - offset) < .02);
+                const auto held = aimval::held_point(poses, bound->hold);
+                REQUIRE(held); // The flipbook burst uses this point.
+                CHECK(glm::length(*held - now[bound->hold.shape].center -
+                                  (bound->point - start[bound->hold.shape].center)) < .02);
+            }
+            // A respawn, then a gone actor: the effect stays put and never re-attaches.
+            const auto left = drawn();
+            auto next = path.life;
+            ++next.generation;
+            poses = {aimval::actor_hit_pose(next, at(20, storage))};
+            anchors.follow(poses, sims);
+            CHECK_FALSE(aimval::held_point(poses, bound->hold));
+            poses.clear();
+            anchors.follow(poses, sims);
+            poses = {aimval::actor_hit_pose(path.life, at(40, storage))};
+            anchors.follow(poses, sims);
+            effect.update(31 * 128.0 / 60, camera);
+            REQUIRE_FALSE(effect.vertices().empty());
+            CHECK(glm::length(drawn() - left) < .001);
+        }
+    }
+}
+
+TEST_CASE("Detaching a completed hit life prevents movement on a reused actor key")
+{
+    const auto data = nlohmann::json::parse(R"({"emitters":[
+        {"tex":0,"local":true,"loc":{"c":[0,100,0]},"vel":{"c":[0,100,0]}}
+    ]})");
+    ImpactEmitters blood(data, 7);
+    const Vec3 origin{0, 1, 0}, next{10, 1, 0}, direction{0, 0, -1}, eye{0, 1.6, 5};
+    const auto camera = default_camera(eye);
+    const auto key = aimval::hit_anchor_key(3, 1);
+    REQUIRE(blood.spawn(origin, 0, direction, eye, key));
+    blood.update(0, camera);
+    REQUIRE_FALSE(blood.vertices().empty());
+    const auto x = blood.vertices().front().c[0];
+    blood.detach(key);
+    blood.follow_pose(key, origin, next, glm::dquat{1, 0, 0, 0}, glm::dquat{1, 0, 0, 0});
+    blood.update(0, camera);
+    REQUIRE_FALSE(blood.vertices().empty());
+    CHECK(blood.vertices().front().c[0] == doctest::Approx(x));
+}
+
+TEST_CASE("Predicted world sparks require exact presented Duel identity")
+{
+    using aimval::ConfirmedHitAttachment;
+    using aimval::DisplayedDuelTarget;
+    const ConfirmedHitAttachment life{7, 123, 4, 2};
+    const av::net::ShotView view{485, 32000, 19, 18};
+    DisplayedDuelTarget displayed;
+    displayed.life = life;
+    displayed.view = view;
+    displayed.viewer = 55;
+    displayed.map_generation = 9;
+    displayed.map_doors = 3;
+    displayed.count = 1;
+    CHECK(displayed.matches(life, 55, 9, 3, view));
+    CHECK_FALSE(displayed.matches({7, 124, 4, 2}, 55, 9, 3, view));
+    CHECK_FALSE(displayed.matches({7, 123, 4, 3}, 55, 9, 3, view));
+    CHECK_FALSE(displayed.matches({7, 123, 5, 2}, 55, 9, 3, view));
+    CHECK_FALSE(displayed.matches(life, 56, 9, 3, view));
+    CHECK_FALSE(displayed.matches(life, 55, 10, 3, view));
+    CHECK_FALSE(displayed.matches(life, 55, 9, 4, view));
+    CHECK_FALSE(displayed.matches(life, 55, 9, 3, av::net::ShotView{485, 32000, 20, 18}));
+    CHECK_FALSE(displayed.matches(life, 55, 9, 3, std::nullopt));
+    displayed.count = displayed.shapes.size() + 1;
+    CHECK_FALSE(displayed.matches(life, 55, 9, 3, view));
+    CHECK(displayed.hit_shapes().empty());
+}
+
+TEST_CASE("Predicted world sparks accept only nearer unobstructed local pellet contacts")
 {
     using av::sim::HitShape;
     using av::sim::HitShapeKind;
     using av::sim::HitZone;
     const std::array shapes{
-        HitShape{HitShapeKind::sphere, HitZone::head, {0, 2, 0}},
-        HitShape{HitShapeKind::sphere, HitZone::head, {0, 1.8, 0}},
-        HitShape{HitShapeKind::sphere, HitZone::body, {0, 1.2, 0}},
-        HitShape{HitShapeKind::sphere, HitZone::legs, {0, 0.4, 0}},
+        HitShape{HitShapeKind::sphere, HitZone::body, {0, 0, 8}, {1, 0, 0, 0}, 1},
+        HitShape{HitShapeKind::sphere, HitZone::head, {0, 0, 5}, {1, 0, 0, 0}, 1},
     };
-    const auto pose = aimval::blood_anchor_pose(5, 1.5, shapes);
-    CHECK(pose.actor == 5);
-    CHECK(pose.zone[0].y == doctest::Approx(1.9));
-    CHECK(pose.zone[1].y == doctest::Approx(1.2));
-    CHECK(pose.zone[2].y == doctest::Approx(0.4));
-    CHECK(aimval::blood_anchor_key(0, HitZone::head) == 0);
-    CHECK(aimval::blood_anchor_key(5, HitZone::head) != aimval::blood_anchor_key(5, HitZone::body));
-    CHECK(aimval::blood_anchor_key(5, HitZone::head) != aimval::blood_anchor_key(6, HitZone::head));
+    av::sim::PelletResult pellet;
+    pellet.origin = {0, 0, 0};
+    pellet.direction = {0, 0, 1};
+    pellet.range = 12;
+    const auto clear = [](Vec3, Vec3, double) { return false; };
+    const auto contact = [&](auto blocked) {
+        return aimval::predicted_world_contact(pellet, shapes, av::sim::ray_hit_shape, blocked);
+    };
+    const auto point = contact(clear);
+    REQUIRE(point);
+    CHECK(point->z == doctest::Approx(4));
+    CHECK_FALSE(contact([](Vec3, Vec3, double) { return true; }));
+    pellet.range = 4; // A range/world tie does not predict a hit.
+    CHECK_FALSE(contact(clear));
+    pellet.range = 12;
+    pellet.first = av::sim::ShotImpact{{0, 0, 3}, 3};
+    CHECK_FALSE(contact(clear));
+    pellet.first.reset();
+    pellet.holes.push_back({{0, 0, 3}, {0, 0, -1}, av::sim::ShotSurface::wood});
+    CHECK_FALSE(contact(clear)); // Even penetrable cover is conservative.
+    pellet.holes.clear();
+    pellet.direction = {0, 1, 0};
+    CHECK_FALSE(contact(clear));
+    pellet.direction = {0, 0, 2};
+    CHECK_FALSE(contact(clear));
+}
+
+TEST_CASE("Predicted world spark state deduplicates retries and expires independently")
+{
+    aimval::PredictedWorldSparks sparks;
+    const aimval::PredictedSparkShot shot{100, 2, 3, 987};
+    CHECK(sparks.begin(shot));
+    CHECK_FALSE(sparks.begin(shot));
+    CHECK(sparks.begin({100, 2, 3, 988}));
+    CHECK(sparks.begin({100, 2, 4, 987}));
+    CHECK_FALSE(sparks.begin(shot));
+    for (std::size_t i = 0; i < aimval::PredictedWorldSparks::capacity + 1; ++i)
+        sparks.push({{double(i), 0, 0}, 1});
+    REQUIRE(sparks.sparks().size() == aimval::PredictedWorldSparks::capacity);
+    CHECK(sparks.sparks().front().point.x == 1);
+    sparks.expire(1.02);
+    CHECK(sparks.sparks().size() == aimval::PredictedWorldSparks::capacity);
+    sparks.expire(1.1);
+    CHECK(sparks.sparks().empty());
+    CHECK_FALSE(sparks.begin(shot)); // Expiry does not forget retry dedup.
+    sparks.stop();
+    CHECK_FALSE(sparks.begin(shot));
+    sparks.clear();
+    CHECK(sparks.begin(shot));
+}
+
+TEST_CASE("Exact hit attachment follows full shape rotation and never aliases zone anchors")
+{
+    const auto data = nlohmann::json::parse(R"({"emitters":[
+        {"tex":0,"local":true,"loc":{"c":[0,100,0]},"vel":{"c":[0,100,0]}}
+    ]})");
+    ImpactEmitters blood(data, 7);
+    const Vec3 origin{0, 1, 0}, next{2, 3, 4}, direction{0, 0, -1}, eye{0, 1.6, 5};
+    const auto camera = default_camera(eye);
+    const auto key = aimval::hit_anchor_key(3, 1);
+    REQUIRE(blood.spawn(origin, 0, direction, eye, key));
+    blood.update(0, camera);
+    REQUIRE_FALSE(blood.vertices().empty());
+    const auto& old = blood.vertices().front();
+    const Vec3 before{old.c[0], old.c[1], old.c[2]};
+    const auto pitch = glm::angleAxis(std::numbers::pi / 2, Vec3{1, 0, 0});
+    const Vec3 expected = next + pitch * (before - origin);
+    blood.follow_pose(key, origin, next, glm::dquat{1, 0, 0, 0}, pitch);
+    blood.update(0, camera);
+    REQUIRE_FALSE(blood.vertices().empty());
+    const auto& after = blood.vertices().front();
+    CHECK(after.c[0] == doctest::Approx(expected.x));
+    CHECK(after.c[1] == doctest::Approx(expected.y));
+    CHECK(after.c[2] == doctest::Approx(expected.z));
+    blood.detach(key);
+    blood.follow_pose(key, next, next + Vec3{100, 0, 0}, pitch, glm::dquat{1, 0, 0, 0});
+    blood.update(0, camera);
+    REQUIRE_FALSE(blood.vertices().empty());
+    CHECK(blood.vertices().front().c[0] == doctest::Approx(expected.x));
+}
+
+TEST_CASE("Exact local hit offset rejects an incompatible current hit shape")
+{
+    av::sim::DrillBodies::Shapes shapes{};
+    shapes[1] = {av::sim::HitShapeKind::sphere, av::sim::HitZone::head,
+                 {2, 1, 6}, {1, 0, 0, 0}, .5};
+    const av::net::HitAnchorMetadata anchor{123456, 3, 4, 1, 0, {0, 0, -500}};
+    REQUIRE(av::net::resolve_hit_anchor(anchor, av::sim::HitZone::head, shapes));
+    shapes[1].radius = 1;
+    CHECK_FALSE(av::net::resolve_hit_anchor(anchor, av::sim::HitZone::head, shapes));
+}
+
+TEST_CASE("Predicted world spark production toggle and visible-age guard")
+{
+    CHECK(aimval::predicted_world_spark_setting(""));
+    CHECK(aimval::predicted_world_spark_setting("1"));
+    CHECK_FALSE(aimval::predicted_world_spark_setting("0"));
+    CHECK(aimval::predicted_spark_view_fresh(100, av::net::ShotView{82, 5243, 2, 1}));
+    CHECK_FALSE(aimval::predicted_spark_view_fresh(100, av::net::ShotView{82, 5242, 2, 1}));
+    CHECK(aimval::predicted_spark_view_fresh(100, av::net::ShotView{100, 0, 2, 1}));
+    CHECK_FALSE(aimval::predicted_spark_view_fresh(100, av::net::ShotView{100, 1, 2, 1}));
+    CHECK_FALSE(aimval::predicted_spark_view_fresh(100, av::net::ShotView{101, 0, 2, 1}));
+    CHECK_FALSE(aimval::predicted_spark_view_fresh(100, av::net::ShotView{0, 0, 2, 1}));
 }

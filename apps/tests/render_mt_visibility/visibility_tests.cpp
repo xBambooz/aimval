@@ -1,4 +1,6 @@
 #include "av/render/render_mt/visibility.hpp"
+#include "../../../engine/render/src/map_lit_runs.hpp"
+#include <limits>
 #if __has_include("av/render/render_mt/render_jobs.hpp")
 #include "av/render/render_mt/render_jobs.hpp"
 #define HAS_PHASE02 1
@@ -107,8 +109,57 @@ Batch batch(float x,float y,float z,std::vector<unsigned> bits,VisibilityMateria
     return {{{x,y,z},{1,1,1}},std::move(bits),m,m};
 }
 
+void lit_runs_fixture() {
+    using namespace av::map_detail;
+    const std::vector<LitBatch> batches{
+        {0,3,1,true}, {3,6,1,true}, {9,3,2,true}, {12,3,2,false},
+        {15,3,2,true}, {21,3,2,true}, {24,4,2,true}, {28,0,2,true},
+        {28,3,2,true}, {31,3,2,true},
+        {(std::numeric_limits<unsigned>::max)()-2,3,2,true}
+    };
+    std::vector<unsigned> order;
+    for (unsigned i=0;i<batches.size();++i) order.push_back(i);
+    std::vector<LitRun> runs;
+    submit_lit_runs(order,[&](unsigned i){return batches[i];},
+        [&](const LitRun& r){runs.push_back(r);});
+    check(runs.size()==9);
+    check(runs[0].start==0 && runs[0].count==9 && runs[0].logical_batches==2);
+    check(runs[1].material==2 && runs[1].logical_batches==1);
+    check(runs[2].first_batch==3 && runs[2].logical_batches==1);
+    check(runs[3].first_batch==4 && runs[4].first_batch==5);
+    check(runs[5].count==4 && runs[6].count==0);
+    check(runs[7].start==28 && runs[7].count==6 && runs[7].logical_batches==2);
+    check(runs[8].first_batch==10 && runs[8].logical_batches==1);
+
+    std::mt19937 rng(7319);
+    // Exact index/material sequence differential: no culling gaps, order changes
+    // or barriers may be crossed by an aggregated DrawIndexed.
+    for (unsigned trial=0;trial<200;++trial) {
+        std::vector<LitBatch> input;
+        std::vector<unsigned> indices;
+        unsigned start=0;
+        for (unsigned i=0;i<512;++i) {
+            const unsigned count=3*(1+rng()%8);
+            input.push_back({start,count,i/16,rng()%7!=0});
+            if (rng()%4!=0) indices.push_back(i);
+            start+=count;
+        }
+        std::vector<std::pair<unsigned,unsigned>> expected,actual;
+        for (auto i:indices)
+            for (unsigned k=0;k<input[i].count;++k)
+                expected.emplace_back(input[i].start+k,input[i].material);
+        unsigned logical=0;
+        submit_lit_runs(indices,[&](unsigned i){return input[i];},[&](const LitRun& run){
+            logical+=run.logical_batches;
+            for (unsigned k=0;k<run.count;++k) actual.emplace_back(run.start+k,run.material);
+        });
+        check(logical==indices.size() && actual==expected);
+    }
+}
+
 int main() {
     try {
+        lit_runs_fixture();
         Ops ops;
         VisibilityWorkspace<Key> serial, parallel;
         ReverseRanges reverse;
@@ -182,6 +233,30 @@ int main() {
             equal(a,parallel.parallel(pool,in,ops));
 #endif
         }
+        // Camera-only live workspace drops duplicate depth lists and transfers
+        // the ordered camera output by swap, with the same classifications.
+        in.shadow_requested=false;
+        in.caster_box=nullptr;
+        in.camera_lists_only=false;
+        a=serial.serial(in,ops);
+        in.camera_lists_only=true;
+        VisibilityWorkspace<Key> compact;
+        compact.reserve(batches.size(), true);
+        std::vector<unsigned> moved_opaque{(std::numeric_limits<unsigned>::max)()};
+        std::vector<std::pair<float,unsigned>> moved_transparent{{0.f,UINT_MAX}};
+        for (unsigned n=0;n<4;++n) {
+            const auto& result=compact.parallel(reverse,in,ops);
+            check(result.complete && result.opaque==a.opaque && result.transparent==a.transparent);
+            check(result.solid_depth.empty() && result.cutout_depth.empty() && result.shadow_all.empty());
+            check(result.counts.color_candidates==a.counts.color_candidates);
+            check(!compact.take_camera(key(9999),moved_opaque,moved_transparent));
+            check(compact.take_camera(in.key,moved_opaque,moved_transparent));
+            check(!result.complete && moved_opaque==a.opaque && moved_transparent==a.transparent);
+            check(!compact.take_camera(in.key,moved_opaque,moved_transparent));
+        }
+        in.shadow_requested=true;
+        check(!compact.serial(in,ops).complete); // camera-only must not drop requested shadows.
+        in.camera_lists_only=false;
         // tiny-cull-v1: hide under 5 px, show again at 6.5 px, never the forced batch.
         {
             TinyOps tiny;

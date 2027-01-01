@@ -8,7 +8,6 @@
 namespace av::workshop {
 namespace {
 constexpr size_t compressed_limit = 4 * 1024 * 1024;
-constexpr size_t expanded_limit = 64 * 1024 * 1024;
 
 std::string base64(std::string_view data) {
     DWORD size = 0;

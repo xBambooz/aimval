@@ -61,10 +61,9 @@ bool primitive_name_contains(const json& primitive, std::string_view filter)
 }
 
 // port: app/site/next/js/BiMsX6Xn.js (beautified 42145-42215) @f74986c
-void expand_set(const json& doc, const std::string& name, auto&& consume,
+void expand_set(const json& doc, const json& set, const std::string& name, auto&& consume,
                 std::string_view name_filter = {})
 {
-    const auto& set = doc.at("sets").at(name);
     const auto prim = set.at("prim").get<std::vector<std::size_t>>();
     const auto matrices = set.at("m").get<std::vector<double>>();
     if (prim.size() != set.at("count").get<std::size_t>()
@@ -85,6 +84,12 @@ void expand_set(const json& doc, const std::string& name, auto&& consume,
     if (count != set.at("tris").get<std::size_t>()) {
         throw std::runtime_error("Collision triangle count mismatch in set " + name);
     }
+}
+
+void expand_set(const json& doc, const std::string& name, auto&& consume,
+                std::string_view name_filter = {})
+{
+    expand_set(doc, doc.at("sets").at(name), name, consume, name_filter);
 }
 
 }
@@ -123,21 +128,23 @@ StudioLevels CollisionWorld::load_studio_levels(const std::filesystem::path& fil
 }
 
 CollisionWorld CollisionWorld::load(const std::filesystem::path& file,
-                                    std::span<const Triangle> blocks)
+                                    std::span<const Triangle> blocks,
+                                    const std::filesystem::path& ropeOverride)
 {
-    return load(file, blocks, false);
+    return load(file, blocks, false, true, ropeOverride);
 }
 
 CollisionWorld CollisionWorld::load_map(const std::filesystem::path& file,
-                                        std::span<const Triangle> blocks, bool decorFilter)
+                                        std::span<const Triangle> blocks, bool decorFilter,
+                                        const std::filesystem::path& ropeOverride)
 {
-    return load(file, blocks, true, decorFilter);
+    return load(file, blocks, true, decorFilter, ropeOverride);
 }
 
 // port: app/site/next/js/BiMsX6Xn.js (beautified 42340-42370) @f74986c
 CollisionWorld CollisionWorld::load(const std::filesystem::path& file,
                                     std::span<const Triangle> blocks, bool withArt,
-                                    bool decorFilter)
+                                    bool decorFilter, const std::filesystem::path& ropeOverride)
 {
     const auto doc = read_json(file);
     if (doc.at("space") != "studio-m") {
@@ -145,36 +152,71 @@ CollisionWorld CollisionWorld::load(const std::filesystem::path& file,
     }
     std::optional<TerrainArt> art;
     if (withArt) {
-        art = load_terrain_art(file, doc, decorFilter);
+        art = load_terrain_art(file, doc, decorFilter, ropeOverride);
     }
-    return load(file, doc, blocks, art ? &*art : nullptr);
+    return load(file, doc, blocks, art ? &*art : nullptr, ropeOverride);
 }
 
 CollisionWorld CollisionWorld::load(const std::filesystem::path& file, const json& doc,
-                                    std::span<const Triangle> blocks, const TerrainArt* art)
+                                    std::span<const Triangle> blocks, const TerrainArt* art,
+                                    const std::filesystem::path& ropeOverride)
 {
     if (doc.at("space") != "studio-m") {
         throw std::runtime_error("Unsupported map collision space in " + file.string());
     }
     CollisionWorld world(blocks);
     std::vector<Triangle> terrain;
+    std::vector<std::uint8_t> unwalkable;
+    const auto pawn = !art || art->decorFilter ? unwalkable_pawn(doc) : std::vector<std::uint8_t>{};
+    std::size_t instance = 0;
     for (const auto& set : doc.value("walkSets", std::vector<std::string>{"pawn"})) {
-        expand_set(doc, set, [&](std::vector<Triangle> triangles, const auto&) {
+        expand_set(doc, set, [&](std::vector<Triangle> triangles, [[maybe_unused]] const auto& primitive) {
+            if (instance < pawn.size()) {
+                unwalkable.insert(unwalkable.end(), triangles.size(), pawn[instance++]);
+            }
             terrain.insert(terrain.end(), triangles.begin(), triangles.end());
         });
     }
+    expand_set(doc, missing_volumes(doc, "pawn"), "added pawn", [&](const auto& triangles, const auto&) {
+        terrain.insert(terrain.end(), triangles.begin(), triangles.end());
+        if (!pawn.empty()) unwalkable.insert(unwalkable.end(), triangles.size(), 0);
+    });
     if (art) {
         const double clearance = std::max(0.2, doc.value("slopeClearanceUp", 0.35));
         const double margin = std::max(0.0, doc.value("slopeEdgeMargin", 0.1));
-        terrain = filter_terrain_art(terrain, art->triangles, art->surfaces,
-                                     clearance, margin, art->ignorePawn);
+        auto solid = filter_terrain_art(terrain, art->triangles, art->surfaces,
+                                        clearance, margin, art->ignorePawn);
+        if (!art->slick.empty()) {
+            // Filtering splits triangles. Filter each group against the same pawn base.
+            auto slick = filter_terrain_art(terrain, art->slick, art->slickSurfaces, clearance, margin);
+            unwalkable.resize(solid.size());
+            solid.insert(solid.end(), slick.begin() + static_cast<std::ptrdiff_t>(terrain.size()), slick.end());
+            unwalkable.resize(solid.size(), 1);
+        }
+        terrain = std::move(solid);
     }
     auto ropePath = file;
     constexpr std::string_view suffix = ".collision.json";
     const auto name = file.filename().string();
-    if (name.ends_with(suffix)) {
+    if (!ropeOverride.empty()) {
+        // Explicit content-layer input has precedence over collision-relative fallback.
+        if (!std::filesystem::is_regular_file(ropeOverride))
+            throw std::runtime_error("Missing configured map rope sidecar: " + ropeOverride.string());
+        ropePath = ropeOverride;
+    } else if (name.ends_with(suffix)) {
         ropePath = file.parent_path()
             / (name.substr(0, name.size() - suffix.size()) + ".ropes.json");
+        // Collision and rope sidecars can come from different content layers.
+        if (file.parent_path().filename() == "aim-maps") {
+            for (auto dir = file.parent_path(); !dir.empty(); dir = dir.parent_path()) {
+                const auto overridePath = dir / "data/overrides/aim-maps" / ropePath.filename();
+                if (std::filesystem::is_regular_file(overridePath)) {
+                    ropePath = overridePath;
+                    break;
+                }
+                if (dir == dir.root_path()) break;
+            }
+        }
     }
     if (std::filesystem::exists(ropePath)) {
         const auto ropeDoc = read_json(ropePath);
@@ -184,6 +226,7 @@ CollisionWorld CollisionWorld::load(const std::filesystem::path& file, const jso
                     continue;
                 }
                 MapRope rope;
+                rope.automatic = entry.value("auto", false);
                 for (const auto& pt : entry["points"]) {
                     if (pt.is_array() && pt.size() >= 3) {
                         rope.points.push_back(
@@ -212,6 +255,22 @@ CollisionWorld CollisionWorld::load(const std::filesystem::path& file, const jso
                     rope.minAttachSeconds = tuning.value("minimumAttachTime", rope.minAttachSeconds);
                     rope.minDetachSeconds = tuning.value("minimumDetachTime", rope.minDetachSeconds);
                     rope.detachAnywhere = tuning.value("allowDetachAnywhere", rope.detachAnywhere);
+                }
+                if (const auto bend = entry.find("bend"); bend != entry.end()) {
+                    const auto offset = bend->at("offset").get<std::array<double, 3>>();
+                    MapRope::Bend visual{
+                        .mesh = bend->at("mesh").get<std::string>(),
+                        .distance = bend->at("distance").get<double>(),
+                        .startTime = bend->at("startTime").get<double>(),
+                        .offset = {offset[0], offset[1], offset[2]},
+                    };
+                    if (visual.mesh.empty() || visual.mesh.find(':') != std::string::npos ||
+                        !std::isfinite(visual.distance) || visual.distance <= 0 ||
+                        !std::isfinite(visual.startTime) || visual.startTime < 0 ||
+                        !std::ranges::all_of(offset, [](double value) { return std::isfinite(value); })) {
+                        throw std::runtime_error("Invalid bend for rope " + rope.label);
+                    }
+                    rope.bend = std::move(visual);
                 }
                 if (entry.contains("attachVolume") && entry["attachVolume"].is_object()) {
                     const auto& volume = entry["attachVolume"];
@@ -247,12 +306,17 @@ CollisionWorld CollisionWorld::load(const std::filesystem::path& file, const jso
         }
     }
     world.terrain_ = std::make_shared<const Tree>(std::move(terrain));
+    world.set_terrain_unwalkable(unwalkable);
     if (art && art->stepSurfaces.size() == art->triangles.size()) {
         auto surfaces = std::make_shared<StepSurfaceMap>(art->triangles, art->stepSurfaces);
         if (!surfaces->empty()) world.stepSurfaces_ = std::move(surfaces);
     }
 
-    for (const auto& set : doc.value("killSets", std::vector<std::string>{})) {
+    // Most exported maps carry a "kill" set without listing it in killSets.
+    std::vector<std::string> killSets;
+    if (doc.contains("killSets")) killSets = doc.at("killSets").get<std::vector<std::string>>();
+    else if (doc.at("sets").contains("kill")) killSets.emplace_back("kill");
+    for (const auto& set : killSets) {
         expand_set(doc, set, [&](std::vector<Triangle> triangles, const auto&) {
             if (triangles.empty()) {
                 return;

@@ -4,7 +4,7 @@ namespace av {
 struct MuzzleFlash::Impl {};
 MuzzleFlash::~MuzzleFlash() = default;
 std::unique_ptr<MuzzleFlash> MuzzleFlash::load(ID3D11Device*, const std::filesystem::path&,
-                                             std::string_view, const vfx::TextureLookup&)
+                                             std::string_view, const vfx::TextureLookup&, bool)
 {
     return nullptr;
 }

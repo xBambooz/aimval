@@ -186,3 +186,15 @@ void apply_scene_shuffle(SceneDoc& doc, Random& rng, const std::string* shareCod
 }
 
 } // namespace av::sim::drill_detail
+
+namespace av::sim {
+
+std::string_view random_drill_agent(std::uint32_t seed, std::uint32_t actor)
+{
+    std::uint32_t h = seed ^ (actor * 0x9e3779b9u);
+    h = (h ^ (h >> 16)) * 0x85ebca6bu;
+    h = (h ^ (h >> 13)) * 0xc2b2ae35u;
+    return drill_detail::kAgents[(h ^ (h >> 16)) % std::size(drill_detail::kAgents)];
+}
+
+} // namespace av::sim

@@ -124,16 +124,20 @@ CorpsePuck::CorpsePuck(ID3D11Device* device, const fs::path& root) {
         d->ring = image(device, resolve(tex / "Mask/BeamGlow_TEX.png"), false);
         const fs::path thumbs = "textures/ShooterGame/Content/UI/Shared/Icons/Character/Thumbnails";
         for (const auto& [id, name] : {
-                 std::pair{"breach", "Breach"}, {"brimstone", "Sarge"}, {"chamber", "Chamber"},
-                 {"clove", "Clove"}, {"cypher", "Gumshoe"}, {"deadlock", "Deadlock"},
-                 {"fade", "Fade"}, {"gekko", "Gekko"}, {"harbor", "Mage"}, {"iso", "Iso"},
-                 {"jett", "Wushu"}, {"kayo", "Grenadier"}, {"killjoy", "Killjoy"},
-                 {"miks", "Miks"}, {"neon", "Neon"}, {"omen", "Wraith"},
-                 {"phoenix", "Phoenix"}, {"raze", "Raze"}, {"reyna", "Reyna"},
-                 {"sage", "Thorne"}, {"skye", "Guide_256"}, {"sova", "Hunter"},
-                 {"vyse", "Vyse"}, {"yoru", "Stealth"}, {"bot", "Bot"}}) {
-            const auto file = layers.resolve(fs::path("vfx/corpse") / thumbs / (std::string("TX_Character_Thumb_") + name + ".png"));
-            if (file) d->portraits.emplace(id, image(device, *file, true));
+                 std::pair{"astra", "Rift"}, {"breach", "Breach"}, {"brimstone", "Sarge"},
+                 {"chamber", "Chamber"}, {"clove", "Clove"}, {"cypher", "Gumshoe"},
+                 {"deadlock", "Deadlock"}, {"fade", "Fade"}, {"gekko", "Gekko"},
+                 {"harbor", "Mage"}, {"iso", "Iso"}, {"jett", "Wushu"}, {"kayo", "Grenadier"},
+                 {"killjoy", "Killjoy"}, {"miks", "Miks"}, {"neon", "Neon"}, {"omen", "Wraith"},
+                 {"phoenix", "Phoenix"}, {"raze", "Raze"}, {"reyna", "Reyna"}, {"sage", "Thorne"},
+                 {"skye", "Guide_256"}, {"sova", "Hunter"}, {"tejo", "Cashew"}, {"veto", "Pine"},
+                 {"viper", "Pandemic"}, {"vyse", "Vyse"}, {"waylay", "Terra"}, {"yoru", "Stealth"},
+                 {"bot", "Bot"}}) {
+            if (const auto file = layers.resolve(fs::path("vfx/corpse") / thumbs / (std::string("TX_Character_Thumb_") + name + ".png"))) {
+                d->portraits.emplace(id, image(device, *file, true));
+            } else if (const auto fallback = layers.resolve(fs::path("ui/hud/portraits") / (std::string(id) + ".png"))) {
+                d->portraits.emplace(id, image(device, *fallback, true));
+            }
         }
         const auto vs = compile("vs", "vs_5_0"), ps = compile("ps", "ps_5_0");
         require(device->CreateVertexShader(vs->GetBufferPointer(), vs->GetBufferSize(), nullptr, &d->vs), "Create corpse VS");
@@ -180,7 +184,9 @@ void CorpsePuck::draw(ID3D11DeviceContext* context, ID3D11RenderTargetView* targ
         XMVectorSet(fwd[0], fwd[1], fwd[2], 0), XMVectorSet(0, 1, 0, 0));
     const auto tan_y = std::tan(camera.fov_16_9 * (std::numbers::pi_v<float> / 360)) * 9 / 16;
     Constants cb{};
-    XMStoreFloat4x4(&cb.projection, view * XMMatrixPerspectiveFovRH(std::atan(tan_y) * 2, float(width) / height, .1f, map_camera_far));
+    const auto projection = XMMatrixPerspectiveFovRH(std::atan(tan_y) * 2, float(width) / height,
+                                                     map_camera_near, map_camera_far);
+    XMStoreFloat4x4(&cb.projection, view * projection);
     cb.eye = {camera.eye[0], camera.eye[1], camera.eye[2], 1};
     context->OMSetRenderTargets(1, &target, depth);
     context->OMSetDepthStencilState(d.depth.Get(), 0);
@@ -219,7 +225,8 @@ void CorpsePuck::draw(ID3D11DeviceContext* context, ID3D11RenderTargetView* targ
             ID3D11ShaderResourceView* images[]{a, b, d.noise.Get()}; context->PSSetShaderResources(0, 3, images);
             context->IASetVertexBuffers(0, 1, d.quad.GetAddressOf(), &stride, &offset); context->Draw(6, 0);
         };
-        const auto it = d.portraits.find(actor.look);
+        const std::string_view portrait_id = actor.look == "vulcan" ? std::string_view("kayo") : actor.look;
+        const auto it = d.portraits.find(portrait_id);
         const auto fallback = d.portraits.find("bot");
         auto* portrait = it != d.portraits.end() ? it->second.Get() : fallback != d.portraits.end() ? fallback->second.Get() : nullptr;
         if (portrait) {

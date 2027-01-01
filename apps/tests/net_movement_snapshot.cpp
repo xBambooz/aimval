@@ -1,4 +1,5 @@
 #include "av/net/snapshots.hpp"
+#include "av/net/hit_attachment.hpp"
 
 #include <doctest/doctest.h>
 
@@ -11,6 +12,68 @@
 #include <random>
 
 using namespace av::net;
+
+TEST_CASE("Deathmatch barrier snapshot round trips and still decodes legacy snapshots")
+{
+    Snapshot view{12, {PlayerState{1, 0, 0}}};
+    view.deathmatchActive = true;
+    view.duel.emplace();
+    view.duel->mapGeneration = 9;
+    view.duel->phase = DuelPhase::fight;
+    const DeathmatchBoundary boundary{9, -7500, 3225, 32900};
+    view.deathmatchBoundary = boundary;
+    SnapshotHistory history;
+    const auto encoded = encode_snapshot(view, 0, history);
+    REQUIRE_FALSE(encoded.empty());
+    Reader body(encoded);
+    const auto decoded = decode_snapshot(body, history);
+    REQUIRE(decoded);
+    CHECK(decoded->deathmatchBoundary == boundary);
+    REQUIRE(decoded->active_deathmatch_boundary());
+    CHECK(body.rest.empty());
+
+    history.save(1, *decoded);
+    auto open_map = view;
+    ++open_map.tick;
+    open_map.deathmatchBoundary = make_deathmatch_boundary(9, 0, 0, std::numeric_limits<double>::infinity());
+    const auto delta = encode_snapshot(open_map, 1, history);
+    REQUIRE_FALSE(delta.empty());
+    Reader delta_body(delta);
+    const auto no_boundary = decode_snapshot(delta_body, history);
+    REQUIRE(no_boundary);
+    CHECK_FALSE(no_boundary->deathmatchBoundary);
+
+    auto stale = *decoded;
+    ++stale.duel->mapGeneration;
+    CHECK_FALSE(stale.active_deathmatch_boundary());
+    CHECK(encode_snapshot(stale, 0, history).empty());
+    stale = *decoded;
+    stale.duel->phase = DuelPhase::loading;
+    CHECK_FALSE(stale.active_deathmatch_boundary());
+    stale = *decoded;
+    stale.deathmatchActive = false;
+    CHECK_FALSE(stale.active_deathmatch_boundary());
+
+    const auto marker = encoded.find("AVDL1");
+    REQUIRE(marker != std::string::npos);
+    auto zero_radius = encoded;
+    zero_radius.replace(marker + 5 + 1 + 3 * sizeof(std::uint32_t), sizeof(std::uint32_t), sizeof(std::uint32_t), '\0');
+    Reader invalid(zero_radius);
+    CHECK_FALSE(decode_snapshot(invalid, history));
+
+    for (const auto protocol : {GameProtocol::previous, GameProtocol::current}) {
+        auto legacy = view;
+        if (protocol == GameProtocol::current) legacy.deathmatchBoundary.reset();
+        const auto bytes = encode_snapshot(legacy, 0, history, 0, {}, nullptr, protocol);
+        REQUIRE_FALSE(bytes.empty());
+        CHECK(bytes.find("AVDL1") == std::string::npos);
+        Reader old_body(bytes);
+        const auto legacyDecoded = decode_snapshot(old_body, history);
+        REQUIRE(legacyDecoded);
+        CHECK(legacyDecoded->deathmatchActive);
+        CHECK_FALSE(legacyDecoded->deathmatchBoundary);
+    }
+}
 
 TEST_CASE("movement snapshots preserve replay fields and one-bit position changes")
 {
@@ -413,6 +476,35 @@ TEST_CASE("decode_snapshot rejects truncated headers, invalid enums and out-of-r
     }
 }
 
+TEST_CASE("Snapshot deltas replace prior duel data and reject invalid baseline enums")
+{
+    Snapshot base{120};
+    base.players[0] = {11, 1.0, 2.0};
+    auto& duel = base.duel.emplace();
+    duel.phase = DuelPhase::fight;
+    duel.map = "ascent";
+    duel.smokes.resize(2);
+    Snapshot next = base;
+    ++next.tick;
+    next.duel->map = "bind";
+    next.duel->smokes.clear();
+
+    SnapshotHistory history;
+    history.save(42, base);
+    const auto full = encode_snapshot(next, 0, history);
+    const auto delta = encode_snapshot(next, 42, history);
+    REQUIRE(delta.size() < full.size());
+    Reader reader(delta);
+    CHECK(decode_snapshot(reader, history) == next);
+
+    SUBCASE("invalid phase") { duel.phase = static_cast<DuelPhase>(255); }
+    SUBCASE("invalid result") { duel.result.reason = static_cast<DuelEnd>(255); }
+    history.save(42, base);
+    CHECK(encode_snapshot(next, 42, history) == full);
+    Reader invalid(delta);
+    CHECK_FALSE(decode_snapshot(invalid, history));
+}
+
 TEST_CASE("decode_snapshot rejects stale baseline generation and accepts matching baseline")
 {
     Snapshot base{120};
@@ -449,4 +541,166 @@ TEST_CASE("decode_snapshot rejects stale baseline generation and accepts matchin
         Reader staleReader(delta);
         CHECK_FALSE(decode_snapshot(staleReader, staleHistory));
     }
+}
+
+TEST_CASE("Negotiated Neon snapshot carries bounded actor- and tick-matched movement baseline")
+{
+    Snapshot state{100};
+    state.players[0] = {79, 1.0, 2.0};
+    state.duel.emplace();
+    state.duel->slot = 0;
+    state.duel->phase = DuelPhase::fight;
+    state.duel->round = 1;
+    state.duel->map = "ascent";
+    state.duel->weapon = "vandal";
+    av::sim::AbilityState ability;
+    ability.agent = av::sim::AgentId::neon;
+    ability.enabled = true;
+    ability.highGear = true;
+    ability.highGearAt = 10;
+    ability.neonFuel = av::sim::NeonFuel(av::sim::NeonFuel::Mode::finite);
+    ability.neonFuel.advance_non_ultimate_tick(true);
+    state.neonPrediction = av::sim::NeonPrediction::capture(79, ability, 4);
+    const SnapshotHistory history;
+    const auto wire = encode_snapshot(state, 0, history, 0, {}, nullptr, GameProtocol::current, false, true);
+    Reader reader(wire);
+    const auto decoded = decode_snapshot(reader, history);
+    REQUIRE(decoded);
+    CHECK(decoded->neonPrediction == state.neonPrediction);
+    auto replay = decoded->neonPrediction->restore();
+    CHECK(replay.highGear);
+    CHECK(replay.neonFuel == ability.neonFuel);
+    const auto legacy = encode_snapshot(state, 0, history);
+    Reader older(legacy);
+    const auto decodedLegacy = decode_snapshot(older, history);
+    REQUIRE(decodedLegacy);
+    CHECK_FALSE(decodedLegacy->neonPrediction);
+    state.neonPrediction->actor = 80;
+    const auto wrong = encode_snapshot(state, 0, history, 0, {}, nullptr, GameProtocol::current, false, true);
+    Reader invalid(wrong);
+    CHECK_FALSE(decode_snapshot(invalid, history));
+}
+
+TEST_CASE("Negotiated hit anchor metadata is per-event and legacy compatible")
+{
+    Snapshot snapshot{55};
+    snapshot.generation = 1;
+    HitEvent hit{4, 0, 1, 0, 2900, 1900};
+    hit.anchor = HitAnchorMetadata{123456, 3, 4, 1, 0, {0, 20, -150}};
+    const std::array<RoomEvent, 2> events{{
+        {3, 50, 0, 1, hit}, {4, 50, 0, 1, HitEvent{4, 0, 1, 1, 200, 100}}
+    }};
+    SnapshotHistory history;
+    EventBatch batch;
+    const auto legacy = encode_snapshot(snapshot, 0, history, 2, events, nullptr,
+                                        GameProtocol::current, false, false);
+    REQUIRE_FALSE(legacy.empty());
+    CHECK(legacy.find("AVHT1") == std::string::npos);
+    Reader reader(legacy);
+    REQUIRE(decode_snapshot(reader, history, &batch));
+    REQUIRE(batch.events.size() == 2);
+    CHECK_FALSE(std::get<HitEvent>(batch.events[0].payload).anchor);
+    CHECK(std::get<HitEvent>(batch.events[0].payload).damage == hit.damage);
+
+    const auto current = encode_snapshot(snapshot, 0, history, 2, events, nullptr,
+                                         GameProtocol::current, false, true);
+    const auto marker = current.find("AVHT1");
+    REQUIRE(marker != std::string::npos);
+    reader = Reader(current);
+    REQUIRE(decode_snapshot(reader, history, &batch));
+    REQUIRE(batch.events.size() == 2);
+    CHECK(batch.events[0] == events[0]);
+    CHECK(batch.events[1] == events[1]);
+    // An invalid event-index row must not be misapplied to another hit.
+    auto malformed = current;
+    malformed[marker + 6] = static_cast<char>(maxEventsPerSnapshot);
+    reader = Reader(malformed);
+    CHECK_FALSE(decode_snapshot(reader, history, &batch));
+}
+
+TEST_CASE("Authoritative hit anchor follows adjudicated zone without changing physical contact")
+{
+    using namespace av::sim;
+    DrillBodies::Shapes shapes{};
+    for (auto& shape : shapes)
+        shape = {HitShapeKind::sphere, HitZone::legs, {50, 50, 50}, {1, 0, 0, 0}, .1};
+    shapes[0] = {HitShapeKind::sphere, HitZone::body, {0, 0, 3}, {1, 0, 0, 0}, .5};
+    shapes[1] = {HitShapeKind::sphere, HitZone::head, {0, 0, 5}, {1, 0, 0, 0}, .5};
+    const ShotTarget target{1, shapes};
+    PelletResult pellet;
+    pellet.origin = {0, 0, 0};
+    pellet.direction = {0, 0, 1};
+    pellet.range = 10;
+    const ShotImpact impact{{0, 0, 2.5}, 2.5, 1, HitZone::head, 100};
+    const auto anchor = make_hit_anchor(impact, pellet, target, 123456, 3, 4);
+    REQUIRE(anchor);
+    CHECK(anchor->shape == 1);
+    CHECK(anchor->localMm[2] == -500);
+    CHECK(impact.distance == 2.5);
+    CHECK(impact.damage == 100);
+    shapes[1].center = {2, 1, 6};
+    const auto point = resolve_hit_anchor(*anchor, HitZone::head, shapes);
+    REQUIRE(point);
+    CHECK(point->x == doctest::Approx(2));
+    CHECK(point->y == doctest::Approx(1));
+    CHECK(point->z == doctest::Approx(5.5));
+    CHECK_FALSE(resolve_hit_anchor(*anchor, HitZone::body, shapes));
+}
+
+
+TEST_CASE("Atomic parity packet preserves nominal phase, Neon baseline, weapon and hit anchor in one snapshot")
+{
+    Snapshot state{100};
+    state.generation = 1;
+    state.players[0] = {79, 1.0, 2.0};
+    state.players[0].weapon.nominalPhase = 123456u;
+    state.duel.emplace();
+    state.duel->slot = 0;
+    state.duel->phase = DuelPhase::fight;
+    state.duel->round = 1;
+    state.duel->map = "ascent";
+    state.duel->weapon = "vandal";
+    av::sim::AbilityState ability;
+    ability.agent = av::sim::AgentId::neon;
+    ability.enabled = true;
+    ability.highGear = true;
+    ability.highGearAt = 10;
+    ability.neonFuel = av::sim::NeonFuel(av::sim::NeonFuel::Mode::finite);
+    ability.neonFuel.advance_non_ultimate_tick(true);
+    state.neonPrediction = av::sim::NeonPrediction::capture(79, ability, 4);
+    HitEvent hit{4, 0, 1, 0, 2900, 1900};
+    hit.weapon = "vandal";
+    hit.anchor = HitAnchorMetadata{123456, 3, 4, 1, 0, {0, 20, -150}};
+    const std::array<RoomEvent, 1> events{{{3, 50, 0, 1, hit}}};
+    SnapshotHistory history;
+    const auto packet = encode_snapshot(state, 0, history, 2, events, nullptr,
+                                        GameProtocol::current, true, true);
+    REQUIRE_FALSE(packet.empty());
+    REQUIRE(packet.size() <= maxSealedBody);
+    const auto cadence = packet.find("AVFC1");
+    const auto neon = packet.find("AVNEON1");
+    const auto weapon = packet.find("AVWEAPON");
+    const auto anchor = packet.find("AVHT1");
+    REQUIRE(anchor != std::string::npos);
+    CHECK(cadence < neon);
+    CHECK(neon < weapon);
+    CHECK(weapon < anchor);
+    Reader reader(packet);
+    EventBatch batch;
+    const auto decoded = decode_snapshot(reader, history, &batch);
+    REQUIRE(decoded);
+    CHECK(decoded->players[0].weapon.nominalPhase == state.players[0].weapon.nominalPhase);
+    CHECK(decoded->neonPrediction == state.neonPrediction);
+    REQUIRE(batch.events.size() == 1);
+    CHECK(batch.events[0] == events[0]);
+    const auto legacy = encode_snapshot(state, 0, history, 2, events, nullptr,
+                                        GameProtocol::current, true, false);
+    Reader legacy_reader(legacy);
+    const auto legacy_decoded = decode_snapshot(legacy_reader, history, &batch);
+    REQUIRE(legacy_decoded);
+    CHECK_FALSE(legacy_decoded->players[0].weapon.nominalPhase);
+    CHECK_FALSE(legacy_decoded->neonPrediction);
+    REQUIRE(batch.events.size() == 1);
+    CHECK_FALSE(std::get<HitEvent>(batch.events[0].payload).anchor);
+    CHECK(std::get<HitEvent>(batch.events[0].payload).weapon == hit.weapon);
 }

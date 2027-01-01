@@ -672,8 +672,8 @@
               0
             ],
             [
-              0.75,
-              4.5,
+              0.25,
+              5,
               "Constant",
               0,
               0
@@ -688,8 +688,8 @@
               0
             ],
             [
-              0.75,
-              4.5,
+              0.25,
+              5,
               "Constant",
               0,
               0
@@ -1574,8 +1574,8 @@
               0
             ],
             [
-              0.75,
-              4.5,
+              0.25,
+              5,
               "Constant",
               0,
               0
@@ -1590,8 +1590,8 @@
               0
             ],
             [
-              0.75,
-              4.5,
+              0.25,
+              5,
               "Constant",
               0,
               0
@@ -2372,7 +2372,338 @@
           "yawMaxPop": 2
         }
       },
-      "zoomedFire": null,
+      "zoomedFire": {
+        "rate": 13.333,
+        "adsRate": null,
+        "error": {
+          "curve": [
+            [
+              0,
+              0.1,
+              "Linear",
+              0,
+              0
+            ],
+            [
+              1,
+              0.18,
+              "Linear",
+              0,
+              0
+            ],
+            [
+              2,
+              0.4,
+              "Linear",
+              0,
+              0
+            ],
+            [
+              3,
+              0.82,
+              "Linear",
+              0,
+              0
+            ],
+            [
+              4,
+              1.5,
+              "Linear",
+              0,
+              0
+            ]
+          ],
+          "state": [
+            1,
+            1,
+            1,
+            0.75,
+            1,
+            1,
+            1
+          ],
+          "adsMult": [
+            1,
+            1,
+            1,
+            1,
+            1,
+            1,
+            1
+          ],
+          "adsAdd": [
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0
+          ]
+        },
+        "pitch": {
+          "curve": [
+            [
+              0,
+              0,
+              "Linear",
+              0,
+              0
+            ],
+            [
+              1,
+              0.1,
+              "Linear",
+              0,
+              0
+            ],
+            [
+              2,
+              0.4,
+              "Linear",
+              0,
+              0
+            ],
+            [
+              3,
+              0.9,
+              "Linear",
+              0,
+              0
+            ],
+            [
+              4,
+              1.7,
+              "Linear",
+              0,
+              0
+            ],
+            [
+              5,
+              2.75,
+              "Linear",
+              0,
+              0
+            ],
+            [
+              6,
+              4,
+              "Linear",
+              0,
+              0
+            ]
+          ],
+          "state": [
+            1,
+            1,
+            1,
+            0.75,
+            1,
+            1,
+            1
+          ],
+          "adsMult": [
+            1,
+            1,
+            1,
+            1,
+            1,
+            1,
+            1
+          ],
+          "adsAdd": [
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0
+          ]
+        },
+        "yaw": {
+          "curve": [
+            [
+              0,
+              0,
+              "Linear",
+              0,
+              0
+            ],
+            [
+              4,
+              0,
+              "Cubic",
+              -0.006925,
+              -0.006924
+            ],
+            [
+              5,
+              0.6,
+              "Cubic",
+              0.381485,
+              0.003051
+            ]
+          ],
+          "state": [
+            1,
+            1,
+            1,
+            0.75,
+            1,
+            1,
+            1
+          ],
+          "adsMult": [
+            1,
+            1,
+            1,
+            1,
+            1,
+            1,
+            1
+          ],
+          "adsAdd": [
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0
+          ]
+        },
+        "pitchDecay": {
+          "curve": [
+            [
+              0,
+              2,
+              "Linear",
+              0,
+              0
+            ]
+          ],
+          "add": 0.5,
+          "inc": 1000000
+        },
+        "yawDecay": {
+          "curve": [
+            [
+              0,
+              2,
+              "Linear",
+              0,
+              0
+            ]
+          ],
+          "add": 0.5,
+          "inc": 1000000
+        },
+        "errorPowers": [
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1
+        ],
+        "incInterp": "Linear",
+        "recInterp": "Linear",
+        "recoveryEnabled": true,
+        "recovery": [
+          [
+            0,
+            0,
+            "Linear",
+            0.0657131,
+            0
+          ],
+          [
+            3,
+            0.35,
+            "Cubic",
+            0.24827619,
+            0.24912092
+          ]
+        ],
+        "yawDir": {
+          "baseChance": 0.06,
+          "mult": [
+            1,
+            3,
+            6,
+            0.5,
+            0,
+            6,
+            1
+          ],
+          "timeToSwitch": 0.225,
+          "protected": 3,
+          "increaseInterp": "QuadraticEaseOut",
+          "recoveryInterp": "QuadraticEaseOut",
+          "overInterp": "QuadraticEaseOut"
+        },
+        "gunRecovery": 0.3,
+        "tapEff": 1000,
+        "tapDeduct": 0,
+        "cam": {
+          "followPitch": 0.5,
+          "followYaw": 0.5,
+          "popPitch": [
+            [
+              0,
+              0,
+              "Cubic",
+              7.689672,
+              7.689682
+            ],
+            [
+              0.05,
+              0.15,
+              "Cubic",
+              -0.10564597,
+              -0.10564556
+            ],
+            [
+              1,
+              0,
+              "Cubic",
+              -0.16703264,
+              -0.16703296
+            ]
+          ],
+          "popYaw": [
+            [
+              0,
+              0,
+              "Cubic",
+              7.689672,
+              7.689682
+            ],
+            [
+              0.05,
+              0.15,
+              "Cubic",
+              -0.037077,
+              -0.037076
+            ],
+            [
+              1,
+              0,
+              "Cubic",
+              -0.172203,
+              -0.172203
+            ]
+          ],
+          "pitchMinPop": 4.75,
+          "pitchMaxPop": 6,
+          "yawMinPop": 0,
+          "yawMaxPop": 6,
+          "adsFollowPitch": 0.5,
+          "adsFollowYaw": 0.5
+        }
+      },
       "movementError": {
         "move": [
           [
@@ -2495,8 +2826,8 @@
               0
             ],
             [
-              0.75,
-              4.5,
+              0.25,
+              5,
               "Constant",
               0,
               0
@@ -2511,8 +2842,8 @@
               0
             ],
             [
-              0.75,
-              4.5,
+              0.25,
+              5,
               "Constant",
               0,
               0
@@ -2543,7 +2874,147 @@
         ],
         "walkDelay": 0.04,
         "runTrigger": 0.04,
-        "zoomed": null
+        "zoomed": {
+          "move": [
+            [
+              [
+                0,
+                0,
+                "Constant",
+                0,
+                0
+              ],
+              [
+                0.275,
+                3,
+                "Constant",
+                0,
+                0
+              ],
+              [
+                0.601,
+                5,
+                "Constant",
+                3.6288788,
+                0
+              ]
+            ],
+            [
+              [
+                0.601,
+                6,
+                "Constant",
+                3.6288788,
+                0
+              ]
+            ],
+            [
+              [
+                0,
+                10,
+                "Linear",
+                0,
+                0
+              ]
+            ],
+            [
+              [
+                0,
+                0,
+                "Cubic",
+                0,
+                0
+              ],
+              [
+                0.29,
+                0,
+                "Linear",
+                -0.0027382998,
+                -0.0027382998
+              ],
+              [
+                0.3,
+                0.8,
+                "Cubic",
+                3.6288788,
+                0
+              ]
+            ],
+            [
+              [
+                0,
+                1.3,
+                "Constant",
+                0,
+                0
+              ],
+              [
+                0.275,
+                2,
+                "Constant",
+                0,
+                0
+              ],
+              [
+                0.6,
+                5,
+                "Constant",
+                3.6288788,
+                0
+              ]
+            ],
+            [],
+            []
+          ],
+          "decay": {
+            "curve": [
+              [
+                1.25,
+                100,
+                "Cubic",
+                -206.33188,
+                -206.34274
+              ],
+              [
+                2.5,
+                3,
+                "Cubic",
+                0,
+                0
+              ]
+            ],
+            "add": 4,
+            "inc": 1000000
+          },
+          "tag": [
+            [],
+            [],
+            [],
+            [],
+            [],
+            [],
+            []
+          ],
+          "tagMin": 0,
+          "land": [
+            [
+              0,
+              0.7,
+              "Constant",
+              -3,
+              0
+            ],
+            [
+              0.225,
+              0,
+              "Cubic",
+              0,
+              0
+            ]
+          ],
+          "walkDelay": 0.04,
+          "runTrigger": 0.04
+        }
       },
       "ads": {
         "levels": [
@@ -3088,7 +3559,7 @@
         "crouchedStillFirstShotDegrees": 0.255,
         "crouchedMovingFirstShotDegrees": 1.055,
         "note": "Degrees. Sampled at firing progress 0 with the movement error curves at speed ratio 1. Upstream adds the firing error and the movement error in CnrSARj_.js 2431-2443; ADS uses the hip profile with the ads multipliers unless the weapon has a zoomed profile.",
-        "adsFirstShotDegrees": 0.3
+        "adsFirstShotDegrees": 0.1
       },
       "altFire": null,
       "viewmodelEquip": {
@@ -3138,6 +3609,8 @@
     },
     {
       "id": "classic",
+      "equipReadySeconds": 0.75,
+      "reloadLoadSeconds": 1.15,
       "label": "Classic",
       "pickerLabel": "Classic pistol",
       "baseRunSpeedMetersPerSecond": 5.7375,
@@ -3542,7 +4015,7 @@
             ],
             [
               0.25,
-              1.3,
+              2,
               "Constant",
               0,
               0
@@ -3558,7 +4031,7 @@
             ],
             [
               0.25,
-              1.3,
+              2,
               "Constant",
               0,
               0
@@ -3807,16 +4280,16 @@
             [
               0,
               0.25,
-              "Linear",
+              "Cubic",
               0,
               0
             ],
             [
               0.075,
               1.5,
-              "Linear",
-              0,
-              0
+              "Cubic",
+              10.764265,
+              10.764264
             ],
             [
               0.1,
@@ -4100,11 +4573,295 @@
           "pitchMinPop": 8,
           "pitchMaxPop": 6,
           "yawMinPop": 0,
-          "yawMaxPop": 6
+          "yawMaxPop": 6,
+          "adsFollowPitch": 0.5,
+          "adsFollowYaw": 0.5
         },
         "adsTapEff": 10
       },
-      "zoomedFire": null,
+      "zoomedFire": {
+        "rate": 4,
+        "adsRate": 0.9,
+        "error": {
+          "curve": [
+            [
+              0,
+              0,
+              "Cubic",
+              0,
+              0
+            ],
+            [
+              1,
+              1.1,
+              "Cubic",
+              0.104378,
+              0.104379
+            ],
+            [
+              2,
+              2.75,
+              "Constant",
+              0,
+              0
+            ]
+          ],
+          "state": [
+            1,
+            1,
+            1,
+            0.75,
+            1,
+            1,
+            1
+          ],
+          "adsMult": [
+            1,
+            1,
+            1,
+            1,
+            1,
+            1,
+            1
+          ],
+          "adsAdd": [
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0
+          ]
+        },
+        "pitch": {
+          "curve": [
+            [
+              0,
+              0,
+              "Linear",
+              0,
+              0
+            ],
+            [
+              1,
+              1,
+              "Linear",
+              0,
+              0
+            ],
+            [
+              2,
+              2,
+              "Linear",
+              0,
+              0
+            ]
+          ],
+          "state": [
+            1,
+            1.5,
+            1.5,
+            0.75,
+            1.5,
+            1.5,
+            1
+          ],
+          "adsMult": [
+            1,
+            1,
+            1,
+            1,
+            1,
+            1,
+            1
+          ],
+          "adsAdd": [
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0
+          ]
+        },
+        "yaw": {
+          "curve": [
+            [
+              0,
+              0,
+              "Linear",
+              0,
+              0
+            ]
+          ],
+          "state": [
+            1,
+            1.5,
+            1.5,
+            0.75,
+            1.5,
+            1.5,
+            1
+          ],
+          "adsMult": [
+            1,
+            1,
+            1,
+            1,
+            1,
+            1,
+            1
+          ],
+          "adsAdd": [
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0
+          ]
+        },
+        "pitchDecay": {
+          "curve": [
+            [
+              0,
+              2,
+              "Linear",
+              0,
+              0
+            ]
+          ],
+          "add": 0.5,
+          "inc": 1000000
+        },
+        "yawDecay": {
+          "curve": [
+            [
+              0,
+              2,
+              "Linear",
+              0,
+              0
+            ]
+          ],
+          "add": 0.5,
+          "inc": 1000000
+        },
+        "errorPowers": [
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1
+        ],
+        "incInterp": "Linear",
+        "recInterp": "Linear",
+        "recoveryEnabled": true,
+        "recovery": [
+          [
+            0,
+            0.025,
+            "Linear",
+            0.059881,
+            0
+          ],
+          [
+            2,
+            0.25,
+            "Linear",
+            0.641287,
+            0.641286
+          ],
+          [
+            3,
+            0.5,
+            "Linear",
+            0,
+            0
+          ]
+        ],
+        "yawDir": {
+          "baseChance": 0,
+          "mult": [
+            1,
+            3,
+            6,
+            0.5,
+            0,
+            6,
+            1
+          ],
+          "timeToSwitch": 0.225,
+          "protected": 0,
+          "increaseInterp": "QuadraticEaseOut",
+          "recoveryInterp": "QuadraticEaseOut",
+          "overInterp": "QuadraticEaseOut"
+        },
+        "gunRecovery": 0.5,
+        "tapEff": 10,
+        "tapDeduct": 0,
+        "cam": {
+          "followPitch": 0.8,
+          "followYaw": 0.8,
+          "popPitch": [
+            [
+              0,
+              0,
+              "Linear",
+              7.689672,
+              0
+            ],
+            [
+              0.025,
+              0.5,
+              "Linear",
+              -0.037077,
+              -0.037076
+            ],
+            [
+              1,
+              0,
+              "Linear",
+              -0.172203,
+              -0.172203
+            ]
+          ],
+          "popYaw": [
+            [
+              0,
+              0,
+              "Linear",
+              7.689672,
+              0
+            ],
+            [
+              0.025,
+              0.25,
+              "Linear",
+              -0.037077,
+              -0.037076
+            ],
+            [
+              1,
+              0,
+              "Linear",
+              -0.172203,
+              -0.172203
+            ]
+          ],
+          "pitchMinPop": 8,
+          "pitchMaxPop": 6,
+          "yawMinPop": 0,
+          "yawMaxPop": 6,
+          "adsFollowPitch": 0.5,
+          "adsFollowYaw": 0.5
+        }
+      },
       "movementError": {
         "move": [
           [
@@ -4116,47 +4873,26 @@
               0
             ],
             [
-              0.26,
-              0.25,
+              0.275,
+              1.2,
               "Constant",
               0,
               0
             ],
             [
               0.62,
-              1.5,
+              3,
               "Constant",
-              3.628879,
+              3.6288788,
               0
             ]
           ],
           [
             [
-              0.2,
-              0,
+              0.601,
+              3,
               "Constant",
-              0,
-              0
-            ],
-            [
-              0.21,
-              1,
-              "Linear",
-              0,
-              0
-            ],
-            [
-              0.55,
-              1,
-              "Linear",
-              0,
-              0
-            ],
-            [
-              0.575,
-              2,
-              "Cubic",
-              3.628879,
+              3.6288788,
               0
             ]
           ],
@@ -4173,31 +4909,45 @@
             [
               0,
               0,
-              "Linear",
+              "Cubic",
               0,
               0
             ],
             [
-              1.5,
-              2,
-              "Linear",
+              0.25,
               0,
+              "Constant",
+              -0.0027382998,
+              0
+            ],
+            [
+              0.3,
+              0.5,
+              "Cubic",
+              3.6288788,
               0
             ]
           ],
           [
             [
               0,
-              0.25,
+              0.78,
+              "Constant",
+              0,
+              0
+            ],
+            [
+              0.275,
+              1.2,
               "Constant",
               0,
               0
             ],
             [
               0.62,
-              1.5,
+              3,
               "Constant",
-              3.628879,
+              3.6288788,
               0
             ]
           ],
@@ -4207,16 +4957,16 @@
         "decay": {
           "curve": [
             [
-              0,
-              10000,
-              "Linear",
-              0,
-              0
+              1.25,
+              100,
+              "Cubic",
+              -206.33188,
+              -206.34274
             ],
             [
-              1,
-              10,
-              "Linear",
+              2.5,
+              3,
+              "Cubic",
               0,
               0
             ]
@@ -4225,55 +4975,25 @@
           "inc": 1000000
         },
         "tag": [
-          [
-            [
-              0,
-              0,
-              "Constant",
-              0,
-              0
-            ],
-            [
-              0.25,
-              1.8,
-              "Constant",
-              0,
-              0
-            ]
-          ],
-          [
-            [
-              0,
-              0,
-              "Constant",
-              0,
-              0
-            ],
-            [
-              0.25,
-              1.8,
-              "Constant",
-              0,
-              0
-            ]
-          ],
+          [],
+          [],
           [],
           [],
           [],
           [],
           []
         ],
-        "tagMin": 0.15,
+        "tagMin": 0,
         "land": [
           [
             0,
-            0.5,
-            "Cubic",
+            0.7,
+            "Constant",
             -3,
-            -3
+            0
           ],
           [
-            0.2,
+            0.225,
             0,
             "Cubic",
             0,
@@ -4282,7 +5002,147 @@
         ],
         "walkDelay": 0.04,
         "runTrigger": 0.04,
-        "zoomed": null
+        "zoomed": {
+          "move": [
+            [
+              [
+                0,
+                0,
+                "Constant",
+                0,
+                0
+              ],
+              [
+                0.275,
+                1.2,
+                "Constant",
+                0,
+                0
+              ],
+              [
+                0.62,
+                3,
+                "Constant",
+                3.6288788,
+                0
+              ]
+            ],
+            [
+              [
+                0.601,
+                3,
+                "Constant",
+                3.6288788,
+                0
+              ]
+            ],
+            [
+              [
+                0,
+                7,
+                "Linear",
+                0,
+                0
+              ]
+            ],
+            [
+              [
+                0,
+                0,
+                "Cubic",
+                0,
+                0
+              ],
+              [
+                0.25,
+                0,
+                "Constant",
+                -0.0027382998,
+                0
+              ],
+              [
+                0.3,
+                0.5,
+                "Cubic",
+                3.6288788,
+                0
+              ]
+            ],
+            [
+              [
+                0,
+                0.78,
+                "Constant",
+                0,
+                0
+              ],
+              [
+                0.275,
+                1.2,
+                "Constant",
+                0,
+                0
+              ],
+              [
+                0.62,
+                3,
+                "Constant",
+                3.6288788,
+                0
+              ]
+            ],
+            [],
+            []
+          ],
+          "decay": {
+            "curve": [
+              [
+                1.25,
+                100,
+                "Cubic",
+                -206.33188,
+                -206.34274
+              ],
+              [
+                2.5,
+                3,
+                "Cubic",
+                0,
+                0
+              ]
+            ],
+            "add": 4,
+            "inc": 1000000
+          },
+          "tag": [
+            [],
+            [],
+            [],
+            [],
+            [],
+            [],
+            []
+          ],
+          "tagMin": 0,
+          "land": [
+            [
+              0,
+              0.5,
+              "Cubic",
+              -3,
+              -3
+            ],
+            [
+              0.2,
+              0,
+              "Cubic",
+              -0.78404486,
+              -0.78404427
+            ]
+          ],
+          "walkDelay": 0.04,
+          "runTrigger": 0.04
+        }
       },
       "ads": {
         "levels": [
@@ -4324,7 +5184,7 @@
         "burst": null,
         "recoveryCurveOverride": null,
         "fireRateMultiplier": 0.9,
-        "movementRatio": 0.75,
+        "movementRatio": 0.76,
         "transitionSeconds": 0.15,
         "zoomOutSeconds": 0.15,
         "zoomSuccessiveSeconds": 0,
@@ -4460,7 +5320,7 @@
           "burst": null,
           "recoveryCurveOverride": null,
           "fireRateMultiplier": 0.9,
-          "movementRatio": 0.75,
+          "movementRatio": 0.76,
           "transitionSeconds": 0.15,
           "zoomOutSeconds": 0.15,
           "zoomSuccessiveSeconds": 0,
@@ -4485,10 +5345,10 @@
       },
       "spreadPreviewDegrees": {
         "standingStillFirstShotDegrees": 0.25,
-        "runningFirstShotDegrees": 2.25,
-        "walkingFirstShotDegrees": 1.75,
+        "runningFirstShotDegrees": 3.25,
+        "walkingFirstShotDegrees": 3.25,
         "crouchedStillFirstShotDegrees": 0.1875,
-        "crouchedMovingFirstShotDegrees": 1.520833333,
+        "crouchedMovingFirstShotDegrees": 0.6875,
         "note": "Degrees. Sampled at firing progress 0 with the movement error curves at speed ratio 1. Upstream adds the firing error and the movement error in CnrSARj_.js 2431-2443; ADS uses the hip profile with the ads multipliers unless the weapon has a zoomed profile.",
         "adsFirstShotDegrees": 0
       },
@@ -4917,45 +5777,15 @@
           "inc": 1000000
         },
         "tag": [
-          [
-            [
-              0,
-              0,
-              "Constant",
-              0,
-              0
-            ],
-            [
-              0.25,
-              1.8,
-              "Constant",
-              0,
-              0
-            ]
-          ],
-          [
-            [
-              0,
-              0,
-              "Constant",
-              0,
-              0
-            ],
-            [
-              0.25,
-              1.8,
-              "Constant",
-              0,
-              0
-            ]
-          ],
+          [],
+          [],
           [],
           [],
           [],
           [],
           []
         ],
-        "tagMin": 0.15,
+        "tagMin": 0,
         "land": [
           [
             0,
@@ -5111,7 +5941,7 @@
       },
       "altFire": {
         "trigger": "secondary fire while Blade Storm is active (requestBladeBurst)",
-        "spreadDegrees": 6,
+        "spreadDegrees": 3,
         "projectiles": "remaining knives (bsKnives, starts at 5)"
       },
       "viewmodelEquip": {
@@ -5161,6 +5991,7 @@
     },
     {
       "id": "sheriff",
+      "reloadLoadSeconds": 1.25,
       "label": "Sheriff",
       "pickerLabel": "Sheriff revolver",
       "baseRunSpeedMetersPerSecond": 5.4,
@@ -5579,7 +6410,7 @@
             ],
             [
               0.25,
-              1.8,
+              2.3,
               "Constant",
               0,
               0
@@ -5595,7 +6426,7 @@
             ],
             [
               0.25,
-              1.8,
+              2.3,
               "Constant",
               0,
               0
@@ -6348,72 +7179,30 @@
             [
               0,
               0,
-              "Cubic",
+              "Constant",
               0,
               0
             ],
             [
-              0.4,
-              0,
-              "Linear",
-              -0.002738,
-              -0.002738
-            ],
-            [
-              0.41,
-              7.5,
-              "Linear",
+              0.15,
+              10,
+              "Constant",
               0,
               0
             ],
             [
-              0.55,
-              7.5,
-              "Linear",
-              0,
-              0
-            ],
-            [
-              0.575,
+              0.62,
               15,
-              "Cubic",
+              "Constant",
               3.628879,
               0
             ]
           ],
           [
             [
-              0,
-              0,
-              "Cubic",
-              0,
-              0
-            ],
-            [
-              0.4,
-              0,
-              "Linear",
-              -0.002738,
-              -0.002738
-            ],
-            [
-              0.41,
-              7.5,
-              "Linear",
-              0,
-              0
-            ],
-            [
-              0.55,
-              7.5,
-              "Linear",
-              0,
-              0
-            ],
-            [
-              0.575,
+              0.62,
               15,
-              "Cubic",
+              "Constant",
               3.628879,
               0
             ]
@@ -6431,36 +7220,22 @@
             [
               0,
               0,
-              "Cubic",
+              "Constant",
               0,
               0
             ],
             [
-              0.2,
+              0.15,
+              3.75,
+              "Constant",
               0,
-              "Linear",
-              -0.002738,
-              -0.002738
+              0
             ],
             [
-              0.21,
+              0.3,
               7.5,
-              "Linear",
+              "Constant",
               0,
-              0
-            ],
-            [
-              0.55,
-              7.5,
-              "Linear",
-              0,
-              0
-            ],
-            [
-              0.56,
-              15,
-              "Cubic",
-              3.628879,
               0
             ]
           ],
@@ -6542,60 +7317,32 @@
           "move": [
             [
               [
-                0.15,
+                0,
                 0,
                 "Constant",
                 0,
                 0
               ],
               [
-                0.21,
-                7.5,
-                "Linear",
+                0.15,
+                10,
+                "Constant",
                 0,
                 0
               ],
               [
-                0.55,
-                7.5,
-                "Linear",
-                0,
-                0
-              ],
-              [
-                0.56,
+                0.62,
                 15,
-                "Cubic",
+                "Constant",
                 3.628879,
                 0
               ]
             ],
             [
               [
-                0.15,
-                0,
-                "Constant",
-                0,
-                0
-              ],
-              [
-                0.21,
-                7.5,
-                "Linear",
-                0,
-                0
-              ],
-              [
-                0.55,
-                7.5,
-                "Linear",
-                0,
-                0
-              ],
-              [
-                0.56,
+                0.62,
                 15,
-                "Cubic",
+                "Constant",
                 3.628879,
                 0
               ]
@@ -6603,7 +7350,7 @@
             [
               [
                 0,
-                15,
+                20,
                 "Linear",
                 0,
                 0
@@ -6611,31 +7358,24 @@
             ],
             [
               [
-                0.15,
+                0,
                 0,
                 "Constant",
                 0,
                 0
               ],
               [
-                0.21,
-                7.5,
-                "Linear",
+                0.15,
+                3.75,
+                "Constant",
                 0,
                 0
               ],
               [
-                0.55,
+                0.3,
                 7.5,
-                "Linear",
+                "Constant",
                 0,
-                0
-              ],
-              [
-                0.56,
-                15,
-                "Cubic",
-                3.628879,
                 0
               ]
             ],
@@ -6719,6 +7459,10 @@
         "levels": [
           {
             "zoomMultiplier": 2.5,
+            "fov1PDegrees": 5
+          },
+          {
+            "zoomMultiplier": 5,
             "fov1PDegrees": 5
           }
         ],
@@ -6870,7 +7614,7 @@
         "runningFirstShotDegrees": 20,
         "walkingFirstShotDegrees": 20,
         "crouchedStillFirstShotDegrees": 4.5,
-        "crouchedMovingFirstShotDegrees": 19.5,
+        "crouchedMovingFirstShotDegrees": 12,
         "note": "Degrees. Sampled at firing progress 0 with the movement error curves at speed ratio 1. Upstream adds the firing error and the movement error in CnrSARj_.js 2431-2443; ADS uses the hip profile with the ads multipliers unless the weapon has a zoomed profile.",
         "scopedFirstShotDegrees": 0,
         "scopedRunningFirstShotDegrees": 15
@@ -6926,6 +7670,8 @@
     },
     {
       "id": "operator",
+      "equipReadySeconds": 1.5,
+      "reloadLoadSeconds": 2,
       "label": "Operator",
       "pickerLabel": "Operator sniper",
       "baseRunSpeedMetersPerSecond": 5.13,
@@ -9028,7 +9774,9 @@
           "pitchMinPop": 4,
           "pitchMaxPop": 6,
           "yawMinPop": 0,
-          "yawMaxPop": 6
+          "yawMaxPop": 6,
+          "adsFollowPitch": 0.8,
+          "adsFollowYaw": 0.8
         }
       },
       "zoomedFire": null,
@@ -9148,7 +9896,7 @@
             ],
             [
               0.25,
-              1.8,
+              2.2,
               "Constant",
               0,
               0
@@ -9164,7 +9912,7 @@
             ],
             [
               0.25,
-              1.8,
+              2.2,
               "Constant",
               0,
               0
@@ -9451,6 +10199,7 @@
     },
     {
       "id": "stinger",
+      "reloadLoadSeconds": 1.25,
       "label": "Stinger",
       "pickerLabel": "Stinger SMG",
       "baseRunSpeedMetersPerSecond": 5.7375,
@@ -9738,7 +10487,289 @@
           "yawMaxPop": 6
         }
       },
-      "zoomedFire": null,
+      "zoomedFire": {
+        "rate": 18,
+        "adsRate": null,
+        "error": {
+          "curve": [
+            [
+              0,
+              0.35,
+              "Cubic",
+              0.084457554,
+              -0.003548646
+            ],
+            [
+              4,
+              1,
+              "Cubic",
+              0.36815703,
+              0.942624
+            ],
+            [
+              7,
+              2.75,
+              "Cubic",
+              -0.01840349,
+              0
+            ]
+          ],
+          "state": [
+            1,
+            1,
+            1,
+            0.75,
+            1,
+            1,
+            1
+          ],
+          "adsMult": [
+            1,
+            1,
+            1,
+            1,
+            1,
+            1,
+            1
+          ],
+          "adsAdd": [
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0
+          ]
+        },
+        "pitch": {
+          "curve": [
+            [
+              0,
+              0,
+              "Cubic",
+              -0.083557196,
+              0.10078679
+            ],
+            [
+              4,
+              2.4,
+              "Cubic",
+              0.8,
+              1.065208
+            ],
+            [
+              7,
+              5,
+              "Cubic",
+              0,
+              0
+            ]
+          ],
+          "state": [
+            1,
+            1.5,
+            1.25,
+            0.85,
+            1.5,
+            1.25,
+            1
+          ],
+          "adsMult": [
+            1,
+            1,
+            1,
+            1,
+            1,
+            1,
+            1
+          ],
+          "adsAdd": [
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0
+          ]
+        },
+        "yaw": {
+          "curve": [
+            [
+              0,
+              0,
+              "Cubic",
+              0,
+              0
+            ],
+            [
+              3,
+              -0.5,
+              "Cubic",
+              -0.20384175,
+              -0.20384175
+            ]
+          ],
+          "state": [
+            1,
+            1.5,
+            1.25,
+            0.85,
+            1.5,
+            1.25,
+            1
+          ],
+          "adsMult": [
+            1,
+            1,
+            1,
+            1,
+            1,
+            1,
+            1
+          ],
+          "adsAdd": [
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0
+          ]
+        },
+        "pitchDecay": {
+          "curve": [
+            [
+              0,
+              2,
+              "Linear",
+              0,
+              0
+            ]
+          ],
+          "add": 0.5,
+          "inc": 12
+        },
+        "yawDecay": {
+          "curve": [
+            [
+              0,
+              2,
+              "Linear",
+              0,
+              0
+            ]
+          ],
+          "add": 0.5,
+          "inc": 12
+        },
+        "errorPowers": [
+          0.75,
+          0.52,
+          0.52,
+          0.75,
+          0.52,
+          0.52,
+          1
+        ],
+        "incInterp": "Linear",
+        "recInterp": "Linear",
+        "recoveryEnabled": true,
+        "recovery": [
+          [
+            0,
+            0.2,
+            "Linear",
+            0,
+            0
+          ],
+          [
+            3,
+            0.4,
+            "Linear",
+            0,
+            0.003051
+          ]
+        ],
+        "yawDir": {
+          "baseChance": 0.1,
+          "mult": [
+            1,
+            3,
+            6,
+            0.5,
+            0,
+            6,
+            1
+          ],
+          "timeToSwitch": 0.225,
+          "protected": 2,
+          "increaseInterp": "QuadraticEaseOut",
+          "recoveryInterp": "QuadraticEaseOut",
+          "overInterp": "QuadraticEaseOut"
+        },
+        "gunRecovery": 0.4,
+        "tapEff": 1000,
+        "tapDeduct": 0,
+        "cam": {
+          "followPitch": 0.5,
+          "followYaw": 0.5,
+          "popPitch": [
+            [
+              0,
+              0,
+              "Linear",
+              0,
+              0
+            ],
+            [
+              0.01,
+              0.25,
+              "Linear",
+              -0.751948,
+              -0.751948
+            ],
+            [
+              1,
+              0,
+              "Cubic",
+              0.002727,
+              0.002723
+            ]
+          ],
+          "popYaw": [
+            [
+              0,
+              0,
+              "Linear",
+              0,
+              0
+            ],
+            [
+              0.01,
+              0.2,
+              "Linear",
+              -1.202664,
+              -1.202664
+            ],
+            [
+              1,
+              0,
+              "Cubic",
+              -0.016713,
+              -0.016719
+            ]
+          ],
+          "pitchMinPop": 4,
+          "pitchMaxPop": 6,
+          "yawMinPop": 0,
+          "yawMaxPop": 6,
+          "adsFollowPitch": 0.5,
+          "adsFollowYaw": 0.5
+        }
+      },
       "movementError": {
         "move": [
           [
@@ -9855,7 +10886,7 @@
             ],
             [
               0.25,
-              1.8,
+              2.2,
               "Constant",
               0,
               0
@@ -9871,7 +10902,7 @@
             ],
             [
               0.25,
-              1.8,
+              2.2,
               "Constant",
               0,
               0
@@ -9902,7 +10933,140 @@
         ],
         "walkDelay": 0.04,
         "runTrigger": 0.04,
-        "zoomed": null
+        "zoomed": {
+          "move": [
+            [
+              [
+                0,
+                0,
+                "Constant",
+                0,
+                0
+              ],
+              [
+                0.275,
+                1,
+                "Constant",
+                0,
+                0
+              ],
+              [
+                0.62,
+                2.5,
+                "Cubic",
+                3.6288788,
+                0
+              ]
+            ],
+            [
+              [
+                0.601,
+                2.5,
+                "Cubic",
+                3.6288788,
+                0
+              ]
+            ],
+            [
+              [
+                0,
+                10,
+                "Linear",
+                0,
+                0
+              ]
+            ],
+            [
+              [
+                0,
+                0,
+                "Constant",
+                0,
+                0
+              ],
+              [
+                0.3,
+                0.15,
+                "Cubic",
+                3.6288788,
+                0
+              ]
+            ],
+            [
+              [
+                0,
+                0.65,
+                "Constant",
+                0,
+                0
+              ],
+              [
+                0.275,
+                1,
+                "Constant",
+                0,
+                0
+              ],
+              [
+                0.62,
+                2.5,
+                "Cubic",
+                3.6288788,
+                0
+              ]
+            ],
+            [],
+            []
+          ],
+          "decay": {
+            "curve": [
+              [
+                1.25,
+                100,
+                "Cubic",
+                -206.33188,
+                -206.34274
+              ],
+              [
+                2.5,
+                3,
+                "Cubic",
+                0,
+                0
+              ]
+            ],
+            "add": 4,
+            "inc": 1000000
+          },
+          "tag": [
+            [],
+            [],
+            [],
+            [],
+            [],
+            [],
+            []
+          ],
+          "tagMin": 0,
+          "land": [
+            [
+              0,
+              0.7,
+              "Constant",
+              -3,
+              0
+            ],
+            [
+              0.225,
+              0,
+              "Cubic",
+              0,
+              0
+            ]
+          ],
+          "walkDelay": 0.04,
+          "runTrigger": 0.04
+        }
       },
       "ads": {
         "levels": [
@@ -10230,7 +11394,7 @@
         "crouchedStillFirstShotDegrees": 0.5525,
         "crouchedMovingFirstShotDegrees": 0.7025,
         "note": "Degrees. Sampled at firing progress 0 with the movement error curves at speed ratio 1. Upstream adds the firing error and the movement error in CnrSARj_.js 2431-2443; ADS uses the hip profile with the ads multipliers unless the weapon has a zoomed profile.",
-        "adsFirstShotDegrees": 0.65
+        "adsFirstShotDegrees": 0.35
       },
       "altFire": null,
       "viewmodelEquip": {
@@ -10280,6 +11444,7 @@
     },
     {
       "id": "odin",
+      "reloadLoadSeconds": 4,
       "label": "Odin",
       "pickerLabel": "Odin machine gun",
       "baseRunSpeedMetersPerSecond": 5.13,
@@ -11622,7 +12787,7 @@
             ],
             [
               0.25,
-              0.8,
+              1.25,
               "Constant",
               0,
               0
@@ -11638,7 +12803,7 @@
             ],
             [
               0.25,
-              0.8,
+              1.25,
               "Constant",
               0,
               0
@@ -11898,6 +13063,7 @@
     },
     {
       "id": "ghost",
+      "equipReadySeconds": 0.75,
       "label": "Ghost",
       "pickerLabel": "Ghost pistol",
       "baseRunSpeedMetersPerSecond": 5.7375,
@@ -12302,7 +13468,7 @@
             ],
             [
               0.25,
-              1.6,
+              2,
               "Constant",
               0,
               0
@@ -12318,7 +13484,7 @@
             ],
             [
               0.25,
-              1.6,
+              2,
               "Constant",
               0,
               0
@@ -12858,7 +14024,9 @@
           "pitchMinPop": 8,
           "pitchMaxPop": 8,
           "yawMinPop": 0,
-          "yawMaxPop": 6
+          "yawMaxPop": 6,
+          "adsFollowPitch": 0.8,
+          "adsFollowYaw": 0.8
         }
       },
       "zoomedFire": null,
@@ -12984,8 +14152,8 @@
               0
             ],
             [
-              0.75,
-              4.5,
+              0.25,
+              5,
               "Constant",
               0,
               0
@@ -13000,8 +14168,8 @@
               0
             ],
             [
-              0.75,
-              4.5,
+              0.25,
+              5,
               "Constant",
               0,
               0
@@ -13054,7 +14222,7 @@
         "fireRateMultiplier": 1,
         "movementRatio": 0.76,
         "transitionSeconds": 0.15,
-        "zoomOutSeconds": 0.1,
+        "zoomOutSeconds": 0.15,
         "zoomSuccessiveSeconds": 0,
         "zoomLockAfterShotSeconds": 0,
         "unscopeAfterShot": false,
@@ -13350,28 +14518,28 @@
             ],
             [
               1,
-              0.6,
+              0.45,
               "Linear",
               0,
               0
             ],
             [
               2,
-              1.5,
+              0.9,
               "Linear",
               0,
               0
             ],
             [
               3,
-              2.5,
+              1.8,
               "Linear",
               0,
               0
             ],
             [
               4,
-              3.75,
+              3.2,
               "Linear",
               0,
               0
@@ -13380,8 +14548,8 @@
               6,
               6,
               "Cubic",
-              0.85714287,
-              0.85714287
+              1.0142857,
+              1.0142857
             ],
             [
               7.5,
@@ -13814,8 +14982,8 @@
               0
             ],
             [
-              0.75,
-              4.5,
+              0.25,
+              5,
               "Constant",
               0,
               0
@@ -13830,8 +14998,8 @@
               0
             ],
             [
-              0.75,
-              4.5,
+              0.25,
+              5,
               "Constant",
               0,
               0
@@ -14523,14 +15691,14 @@
             ],
             [
               0.275,
-              1.1,
+              1.2,
               "Constant",
               0,
               0
             ],
             [
               0.62,
-              2.3,
+              2.7,
               "Constant",
               3.6288788,
               0
@@ -14539,7 +15707,7 @@
           [
             [
               0.601,
-              2.3,
+              2.7,
               "Constant",
               3.6288788,
               0
@@ -14634,7 +15802,7 @@
             ],
             [
               0.25,
-              1.6,
+              2,
               "Constant",
               0,
               0
@@ -14650,7 +15818,7 @@
             ],
             [
               0.25,
-              1.6,
+              2,
               "Constant",
               0,
               0
@@ -14851,8 +16019,8 @@
       },
       "spreadPreviewDegrees": {
         "standingStillFirstShotDegrees": 0.275,
-        "runningFirstShotDegrees": 2.575,
-        "walkingFirstShotDegrees": 2.575,
+        "runningFirstShotDegrees": 2.975,
+        "walkingFirstShotDegrees": 2.975,
         "crouchedStillFirstShotDegrees": 0.20625,
         "crouchedMovingFirstShotDegrees": 0.70625,
         "note": "Degrees. Sampled at firing progress 0 with the movement error curves at speed ratio 1. Upstream adds the firing error and the movement error in CnrSARj_.js 2431-2443; ADS uses the hip profile with the ads multipliers unless the weapon has a zoomed profile.",
@@ -14906,6 +16074,10 @@
     },
     {
       "id": "marshal",
+      "equipReadySeconds": 1.25,
+      "shellIntroSeconds": 0.25,
+      "shellCycleSeconds": 0.5,
+      "reloadLoadSeconds": 0.3,
       "label": "Marshal",
       "pickerLabel": "Marshal sniper",
       "baseRunSpeedMetersPerSecond": 5.4,
@@ -15901,6 +17073,9 @@
     },
     {
       "id": "outlaw",
+      "reloadLoadSeconds": 2.7,
+      "tacticalReloadSeconds": 2.3,
+      "tacticalLoadSeconds": 1.25,
       "label": "Outlaw",
       "pickerLabel": "Outlaw sniper",
       "baseRunSpeedMetersPerSecond": 5.4,
@@ -16156,7 +17331,9 @@
           "pitchMinPop": 3,
           "pitchMaxPop": 4,
           "yawMinPop": 3.5,
-          "yawMaxPop": 3.5
+          "yawMaxPop": 3.5,
+          "adsFollowPitch": 0.3,
+          "adsFollowYaw": 0.5
         }
       },
       "zoomedFire": {
@@ -16416,7 +17593,9 @@
           "pitchMinPop": 3,
           "pitchMaxPop": 4,
           "yawMinPop": 3.5,
-          "yawMaxPop": 3.5
+          "yawMaxPop": 3.5,
+          "adsFollowPitch": 0.3,
+          "adsFollowYaw": 0.5
         }
       },
       "movementError": {
@@ -16957,6 +18136,7 @@
     },
     {
       "id": "shorty",
+      "equipReadySeconds": 0.75,
       "label": "Shorty",
       "pickerLabel": "Shorty shotgun",
       "baseRunSpeedMetersPerSecond": 5.4,
@@ -17486,6 +18666,9 @@
     },
     {
       "id": "bucky",
+      "shellIntroSeconds": 0.25,
+      "shellCycleSeconds": 0.5,
+      "reloadLoadSeconds": 0.2,
       "label": "Bucky",
       "pickerLabel": "Bucky shotgun",
       "baseRunSpeedMetersPerSecond": 5.0625,

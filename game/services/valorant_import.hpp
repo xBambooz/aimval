@@ -43,7 +43,8 @@ bool valorant_running();
 std::vector<LocalValorantProfile> read_local_crosshair_profiles(
     const std::filesystem::path& config_root);
 std::string format_keybind_code(unsigned vk);
-ValorantImport read_valorant(const std::vector<std::filesystem::path>&);
+ValorantImport read_valorant(const std::vector<std::filesystem::path>&,
+                             const std::filesystem::path& config_root = valorant_config_root());
 bool import_valorant(const std::vector<std::filesystem::path>&, PlayerSettings&);
 
 }

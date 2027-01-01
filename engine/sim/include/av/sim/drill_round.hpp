@@ -32,17 +32,25 @@ struct DrillBot {
     // Kill Contract: Iso's Double Tap shield absorbs the first hit.
     bool isoShield = false;
     std::uint64_t isoShieldBreakTick = 0;
+    bool hushPulled = false; // on its way to the middle of a Displacement
+    bool hushLifted = false; // held in the air by her ultimate
     int airPhase = 0;
     double airTime = 0;
     std::optional<std::uint64_t> deathTick;
     HitZone deathZone = HitZone::body;
     double deathDamage = 0;
     Vec3 deathFrom{};
+    std::int64_t blindFromTick = -1, blindUntilTick = -1;
+    std::string_view heldWeapon;
+    std::int64_t lastWeaponFireTick = -1, reloadStartTick = -1;
+    bool scoped = false;
 };
 
 [[nodiscard]] inline DrillBodies::Pose bot_pose(const DrillBot& bot)
 {
-    return {bot.position + bot.offset, bot.yaw, bot.scale, bot.crouch, bot.pitch,
+    const double crouch = bot.body && bot.body->animation_motion().starts_with("crouch")
+        ? 1.0 : bot.crouch;
+    return {bot.position + bot.offset, bot.yaw, bot.scale, crouch, bot.pitch,
             bot.walkTime, bot.poseMoving, bot.poseRunning, bot.walkVelocity,
             bot.hasWalkVelocity, bot.moveDir, bot.airPhase, bot.airTime};
 }
@@ -65,12 +73,16 @@ struct DrillEnemyShot {
     // Why a lethal shot missed: 1 the bot died or respawned while it was held,
     // 2 post-kill grace (openVaim 1.5.0 lethal-grace-v1 "traded").
     int traded = 0;
+    bool last = false; // Emptied the magazine.
+    std::string_view fireSound{};
+    bool weaponAction = false; // Actual shooter action, not a synthetic ability damage event.
 };
 
 struct DrillHit {
     std::uint32_t id;
     HitZone zone;
     double damage;
+    bool eliminated = false;
 };
 
 // Anti-flash drills (M5.6). A cross bot throws the ability named at a flash stop, and
@@ -205,6 +217,8 @@ struct FlashBlind {
 };
 
 [[nodiscard]] FlashBlind flash_blind(const FlashRules& rules, const FlashBlindInput& input);
+// hush-kit-v2: Flashbulb. The game multiplies its distance curve by the weaker of the yaw and pitch curves.
+[[nodiscard]] double flash_blind_hush(const HushRules& rules, Vec3 eye, double yaw, double pitch, Vec3 source);
 [[nodiscard]] bool flash_counts_as_blind(const FlashRules& rules, const DrillFlash& flash);
 [[nodiscard]] Vec3 flash_arc_point(const FlashRules& rules, Vec3 origin, double yaw,
                                    bool right, double scale, double seconds);
@@ -239,6 +253,9 @@ struct DrillResult {
     // Anti-flash drill counters, shown on the results screen when nonzero.
     std::uint64_t flashesFaced = 0, flashesBlinded = 0;
     double flashBlindSeconds = 0;
+
+    std::uint64_t covered = 0, coveredHead = 0;
+    bool trackingZones = false, trackPct = false;
 
     struct ErrorSample {
         std::uint64_t tick;
@@ -283,6 +300,9 @@ struct DrillInput {
     bool ultimate = false; // X
     bool glide = false;
     bool weaponSelect = false; // 1, 2 or 3 pressed.
+    bool nominalCadence = false; // Explicit live/recording-version policy.
+    bool legacyClickCadence = false; // Native recordings before version 7.
+    bool legacyPrimaryRefire = false; // Native recordings before version 8 and signed ranked drills.
 };
 
 // port: app/site/next/js/CnrSARj_.js:14 @91eb5be
@@ -320,6 +340,8 @@ struct DrillOptions {
     bool ownDrill = false;
     const ProjectileWorld* botGround = nullptr; // Optional pawn-surface ray scene.
     std::optional<AgentId> agent; // Player preference; a scene agent overrides it.
+    int replayRules = 0;
+    std::optional<bool> neonUnlimited; // Explicit trainer override for finite High Gear drills.
 };
 
 class DrillRound {
@@ -331,7 +353,11 @@ public:
                const ProjectileWorld& projectiles, DrillOptions options = {});
     ~DrillRound();
 
-    void step(const DrillInput& input);
+    void step(const DrillInput& input, bool legacyAdsMovement = false);
+    void set_dash_dodge(bool enabled); // Playback selects its recorded rules before the first tick.
+    [[nodiscard]] bool dash_dodge_enabled() const;
+    void set_neon_slide_accuracy(bool enabled);
+    [[nodiscard]] bool neon_slide_accuracy_enabled() const;
     void enable_preaim_analysis();
     [[nodiscard]] nlohmann::json preaim_analysis() const;
     // port: app/site/local/weapon-loadout.mjs (select) @f74986c
@@ -343,6 +369,8 @@ public:
     // Buy menu: fill a fresh armor kind from combat.armor.
     void set_armor(std::string_view kind);
     [[nodiscard]] std::uint64_t tick() const;
+    void set_timer_paused(bool paused);
+    [[nodiscard]] double paused_seconds() const;
     [[nodiscard]] bool is_iso_duel() const;
     [[nodiscard]] const PlayerState& player() const;
     [[nodiscard]] const WeaponState& weapon_state() const;
@@ -367,6 +395,7 @@ public:
     [[nodiscard]] const FlashRules& flash_rules() const;
     [[nodiscard]] const AbilityView& abilities() const;
     [[nodiscard]] const AbilityState& ability_state() const;
+    [[nodiscard]] std::optional<std::int64_t> hush_concuss_started() const;
     [[nodiscard]] const CloudburstRules& cloudburst_rules() const;
     [[nodiscard]] std::span<const AbilityEvent> ability_events() const;
     [[nodiscard]] DrillSpecialView special() const;
@@ -374,6 +403,11 @@ public:
 private:
     struct State;
     std::unique_ptr<State> state_;
+};
+
+struct MapWorlds {
+    CollisionWorld collision;
+    ProjectileWorld projectiles;
 };
 
 struct DrillMapWorlds {
@@ -390,11 +424,20 @@ struct DrillMapWorlds {
 [[nodiscard]] ProjectileWorld drill_ground(const std::filesystem::path& collision,
                                            std::span<const Triangle> blocks,
                                            double walkableNormal);
+// Same worlds as CollisionWorld::load_map and ProjectileWorld::load_map, in one GLB pass.
+[[nodiscard]] MapWorlds load_map_worlds(const std::filesystem::path& collisionPath,
+                                        std::span<const Triangle> blocks = {},
+                                        std::span<const Triangle> projectileBlocks = {},
+                                        const std::filesystem::path& ropeOverride = {});
+// Client Duels may borrow unchanged drill terrain. A miss does not populate the drill cache.
+[[nodiscard]] MapWorlds load_client_map_worlds(const std::filesystem::path& collisionPath,
+                                               const std::filesystem::path& ropeOverride = {});
 // Loads collision, projectile, and bot ground worlds from a map sidecar in one GLB pass.
 [[nodiscard]] DrillMapWorlds load_drill_map_worlds(
     const std::filesystem::path& collisionPath,
     std::span<const Triangle> blocks,
     std::span<const Triangle> projectileBlocks,
-    double walkableNormal);
+    double walkableNormal,
+    const std::filesystem::path& ropeOverride = {});
 
 }

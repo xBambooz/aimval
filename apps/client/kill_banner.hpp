@@ -4,9 +4,13 @@
 #include "drill_session.hpp"
 #include "kill_banner_math.hpp"
 
+#include <algorithm>
 #include <array>
+#include <cmath>
 #include <filesystem>
 #include <map>
+#include <optional>
+#include <span>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -30,10 +34,6 @@ public:
 
     struct Config {
         std::array<float, 3> primary{1, 1, 1};
-        bool frame_primary{true};
-        bool ring_primary{true};
-        bool pip_primary{false};
-        bool emblem_primary{false};
         std::string headshot{"default/headshot.png"};
         float pip_radius_fraction{.539f};
     };
@@ -44,6 +44,15 @@ private:
         Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> view;
         unsigned width{}, height{};
     };
+    // One PaperFlipbook baked to a horizontal strip (tools/skins/bake-killbanner-fx.py).
+    struct Flipbook {
+        Sprite strip;
+        unsigned frames{1};
+        double fps{40};
+        int lead{}, run{2};
+        float width{256}, height{256}, offset_y{};
+        bool hold{};
+    };
     struct Family {
         std::string id;
         bool loaded{};
@@ -52,23 +61,21 @@ private:
         Sprite frame;
         Sprite ring;
         Sprite pip;
+        Sprite pip_hover;
         Sprite headshot;
         Sprite frame_dissolve;
         Sprite badge_dissolve;
-    };
-    // One PaperFlipbook baked to a horizontal strip (tools/skins/bake-killbanner-fx.py).
-    struct Flipbook {
-        Sprite strip;
-        unsigned frames{1};
-        double fps{40};
-        int lead{}, run{2};
-        float width{256}, height{256}, offset_y{};
+        bool local{};
+        bool hide_ring{}, hide_frame_dissolve{}, hide_badge_dissolve{}, hide_headshot{};
+        Sprite headshot_emblem;
+        std::optional<std::array<float, 2>> headshot_offset;
     };
     struct Entry {
         unsigned family{};
         unsigned tier{1};
         bool headshot{};
         double born{};
+        std::string victim{};
     };
     struct Constants {
         std::array<float, 4> rect{};
@@ -76,8 +83,12 @@ private:
         float opacity{1};
         float rotation{};
         float dissolve{};
-        float padding{};
+        float shear{};
         std::array<float, 4> uv{0, 0, 1, 1};
+        float gain{1};
+        float mask_srgb{};
+        float retained{};
+        float unused{};
     };
     struct SpriteDraw {
         std::array<float, 4> rect{};
@@ -87,12 +98,17 @@ private:
         const Sprite* mask{};
         float dissolve{};
         std::array<float, 4> uv{0, 0, 1, 1};
+        float shear{};
+        float gain{1};
+        bool mask_srgb{};
+        bool retained{};
     };
 
     [[nodiscard]] unsigned family_for(std::string_view skin);
     void load_config(const std::filesystem::path& root);
     void load(Family& family);
     bool add(const std::filesystem::path& file, Sprite& sprite);
+    void upload(std::span<const std::byte> rgba, unsigned width, unsigned height, Sprite& sprite);
     bool add_first(const std::filesystem::path& first, const std::filesystem::path& second,
                    Sprite& sprite);
     void draw_sprite(ID3D11DeviceContext*, ID3D11RenderTargetView*, unsigned width,
@@ -110,6 +126,7 @@ private:
     // KillBanner_Base Shadow (UI_Hud_Killbanner_VignetteFlat, 512 units) and the
     // Tier1FireEffect, KillBanner_FX tier and Tier2Sparks flipbooks.
     Sprite shadow_;
+    Sprite ring_dissolve_;
     float shadow_size_{512.f};
     std::map<std::string, Flipbook> flipbooks_;
     std::size_t seen_kills_{};
@@ -123,15 +140,10 @@ private:
 
     // Layout fractions are relative to the banner height.
     std::vector<std::string> layer_order_{"frame", "ring", "pips", "emblem", "headshot"};
-    float frame_fraction_{1.f};
-    float ring_fraction_{.664f};
-    float emblem_width_fraction_{.297f};
-    float emblem_height_fraction_{.391f};
-    float pip_fraction_{.25f};
     float pip_radius_fraction_{.539f};
-    float headshot_scale_{.24f};
-    float headshot_offset_x_{};
-    float headshot_offset_y_{1.02f};
+    // Banner units: 128 wide at a render scale of .3, moved from the emblem center.
+    float headshot_size_{38.4f};
+    std::array<float, 2> headshot_offset_{0.f, -20.f};
     unsigned pip_count_{5};
     float height_fraction_{.20f};
     float bottom_fraction_{.1f};
@@ -169,6 +181,7 @@ private:
     double wheel_out_start_{1.9533};
     double wheel_out_seconds_{.15};
     double frame_dissolve_in_{.3};
+    double ring_dissolve_in_{.5};
     double badge_dissolve_in_{.02};
     double badge_dissolve_out_{.3};
     unsigned ace_kills_{5};

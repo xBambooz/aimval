@@ -1,6 +1,7 @@
 #pragma once
 
 #include "av/sim/movement.hpp"
+#include "av/sim/neon_fuel.hpp"
 
 #include <array>
 #include <cstdint>
@@ -36,9 +37,12 @@ struct CloudburstState {
     bool bending = false;
     Vec3 position{}, velocity{};
     std::array<CloudburstZone, 3> zones{};
+    std::int64_t castAt = -1, outroAt = -1; // for the hands: the press, and when they let go
 };
 
 [[nodiscard]] double cloudburst_scale(const CloudburstRules&, std::int64_t age);
+[[nodiscard]] double cloudburst_curve_scale(const CloudburstRules&, double expand_progress,
+                                            double contract_progress);
 void step_cloudburst(CloudburstState&, const CloudburstRules&, bool unlimited,
                      std::int64_t tick, bool pressed, bool held, Vec3 eye,
                      ViewAngles view, double gravity, const ProjectileWorld& world);
@@ -52,7 +56,7 @@ void step_cloudburst(CloudburstState&, const CloudburstRules&, bool unlimited,
 // port: app/site/next/js/CnrSARj_.js (Tailwind EP/IP/PP, Blade Storm YD, Chamber
 //       chamber-kit-v1, step order) @f74986c
 
-enum class AgentId : std::uint8_t { none, jett, neon, chamber, reyna, iso, raze };
+enum class AgentId : std::uint8_t { none, jett, neon, chamber, reyna, iso, raze, hush };
 
 [[nodiscard]] AgentId agent_from_string(std::string_view id);
 [[nodiscard]] std::string_view agent_name(AgentId id);
@@ -145,6 +149,12 @@ struct JettRules {
     bool bladestorm;
     bool unlimited; // Upstream forces unlimited for the trainer.
 };
+
+// Ability_Wushu_X_Dagger_Production checks for depletion after the commit state.
+[[nodiscard]] inline bool bladestorm_depleted(int knives, bool burst, std::int64_t throwAgeTicks)
+{
+    return knives <= 0 && throwAgeTicks * tick_seconds >= (burst ? .45 : .167);
+}
 
 // port: app/site/local/neon-kit.mjs (neonTuning, stepNeon) @f74986c
 struct NeonRules {
@@ -239,6 +249,8 @@ struct IsoOrb {
     std::uint32_t id = 0;
     Vec3 position{};
     std::int64_t until = 0;
+    Vec3 victim{}; // feet
+    double victimHalfHeight = .98;
 };
 
 struct IsoState {
@@ -252,6 +264,8 @@ struct IsoState {
     std::vector<IsoOrb> orbs;
     int orbN = 0;
     std::int64_t castUntil = -1;
+
+    void clear_active() { *this = IsoState{.charges = charges, .kills = kills, .orbN = orbN}; }
 };
 
 // port: app/site/local/raze-kit.mjs (razeKitTuning) and raze-intercept/tuning.mjs, via openVaim
@@ -357,6 +371,49 @@ struct RazeState {
     bool satchelBoomArmed = false;
 };
 
+// hush-kit-v1: Flow (C), Flashbulb (Q), Displacement (E), Suspension (X). upstream.json
+// "abilities.hush" says which values are published and which are estimates.
+// Linear between the keys, flat outside them.
+[[nodiscard]] double sample_curve(const std::vector<std::array<double, 2>>& curve, double at);
+
+struct HushRules {
+    using Curve = std::vector<std::array<double, 2>>;
+    bool available = false; // false when the ruleset has no "hush" block: Hush is not offered then
+    int killsToRecharge = 2;
+
+    double flowWindupSeconds = 0, flowHandsSeconds = 0, flowJumpCheckSeconds = 0, flowTraceDistance = 0;
+    double flowDriveSeconds = 0, flowSpeed = 0, flowAccel = 0, flowLiftSpeed = 0, flowMaxClimbSpeed = 0;
+    double flowMaxUpSpeed = 0, flowSideDamping = 0, flowBlockedSpeedScale = 0;
+    Curve flowSpeedCurve, flowLiftCurve, flowGravityCurve; // over the seconds of the dash
+
+    double diceEquipSeconds = 0, diceThrowUnequipSeconds = 0, diceRedirectUnequipSeconds = 0;
+    double diceThrowSpeed = 0, diceThrowArcDeg = 0, diceGravity = 0, diceBounciness = 0, diceFriction = 0;
+    double diceStopSpeed = 0, diceFuseSeconds = 0, diceHoverSeconds = 0, diceRadius = 0;
+    double diceSentSpeed = 0, diceAimScale = 0;
+    // [0] Flashbulb, [1] Displacement. "Held" is a die prepared with the right button.
+    std::array<double, 2> diceSentSeconds{}, diceHeldSentSeconds{}, diceSetback{}, diceAimRange{};
+    std::array<std::array<double, 2>, 2> diceHeldAimRange{};
+
+    double flashWindupSeconds = 0, flashBlindSeconds = 0, flashMinShare = 0;
+    Curve flashDistanceCurve, flashPitchCurve, flashYawCurve; // meters, degrees off, degrees off
+
+    double pullWindupSeconds = 0, pullRadius = 0, pullSeconds = 0, pullSpeed = 0, pullCenterDistance = 0;
+    double pullSideMove = 0;
+    Curve pullBackMove; // by her run speed: how much of walking away from the middle counts
+    double pullSlamDistance = 0, pullBumpGap = 0, pullTagSeconds = 0, pullTagMoveScale = 0;
+    double concussSeconds = 0;
+    Curve concussMoveCurve, concussRateCurve; // over the share of concussSeconds
+
+    double ultEquipSeconds = 0, ultReequipSeconds = 0, ultSeconds = 0, ultTravelSeconds = 0;
+    double ultCommitSeconds = 0, ultSpeed = 0, ultSpeedRecovery = 0, ultGravity = 0;
+    double ultTurnRate = 0, ultTurnDegPerSec = 0, ultOrbRadius = 0, ultHitRadius = 0, ultRadius = 0;
+    double ultWallDistance = 0, ultWallProbeRadius = 0, ultWallNormalShare = 0, ultWallSpeedScale = 0;
+    Curve ultSpeedByAngle; // near a wall: degrees off the crosshair, share of ultSpeed
+    double ultLiftSeconds = 0, ultLiftHeight = 0, ultLiftMaxStep = 0;
+    Curve ultLiftCurve; // seconds, share of the way up
+    double ultUnequipSeconds = 0, ultTimeoutUnequipSeconds = 0;
+};
+
 struct AbilityRules {
     bool enabled = true;
     JettRules jett;
@@ -365,6 +422,7 @@ struct AbilityRules {
     ReynaRules reyna;
     IsoRules iso;
     RazeRules raze;
+    HushRules hush;
 
     // Reads the "abilities" object. A missing object is a data error, not a silent
     // disable, because every ability rule value has to come from this file.
@@ -376,6 +434,7 @@ struct AbilityRules {
 struct AbilityState {
     AgentId agent = AgentId::none;
     bool enabled = false;
+    std::int64_t handsYieldAt = -1; // the gun was fired: older ability clips stop showing
 
     // Jett.
     CloudburstState cloudburst;
@@ -386,6 +445,8 @@ struct AbilityState {
     double tailwindDirX = 0, tailwindDirZ = 0;
     double tailwindStopAt = -1;
     bool tailwindForce = false;
+    std::int64_t dashAt = -1;
+    int dashHeading = 0; // dash_heading
     std::int64_t updraftAt = -1;
     std::int64_t updraftUntil = 0;
     int updraftCharges = 1;
@@ -422,6 +483,65 @@ struct AbilityState {
 
     // Raze.
     RazeState raze;
+
+    // Hush (hush-kit-v1). Dice: [0] Flashbulb (Q), [1] Displacement (E).
+    enum class HushDiePhase : std::uint8_t { none, thrown, held, directed, windup };
+    struct HushDie {
+        HushDiePhase phase = HushDiePhase::none;
+        std::int64_t since = 0;
+        Vec3 position{}, velocity{};
+        double sentSeconds = 0; // how long it still flies once sent
+        // Thrown: where the second press would send it, and how far along a wall stops it (-1: nothing does).
+        Vec3 guide{};
+        double guideWall = -1;
+        std::uint8_t bounces = 0; // walls it has bounced off, for the sound
+    };
+    struct HushOrb {
+        Vec3 position{}, velocity{};
+        std::int64_t born = 0;
+    };
+    struct HushBurst {
+        Vec3 position{};
+        std::int64_t tick = -1;
+    };
+    enum class HushFlowPhase : std::uint8_t { none, windup, dash };
+    int huFlowCharges = 1;
+    std::array<int, 2> huDiceCharges{1, 1};
+    int huUltCharges = 1;
+    int huKills = 0;
+    HushFlowPhase huFlow = HushFlowPhase::none;
+    std::int64_t huFlowSince = -1;
+    Vec3 huFlowAnchor{};            // the point in the world she aims the dash at
+    Vec3 huFlowFrom{}, huFlowWay{}; // where her body started the dash, and its fixed direction
+    std::int64_t huFlowHandsUntil = -1;
+    bool huFlowJumpChecked = false;
+    std::array<HushDie, 2> huDice{};
+    int huEquip = 0; // 0 none, 1 Flashbulb, 2 Displacement, 3 Suspension
+    std::int64_t huEquipAt = -1;
+    std::int64_t huUltUntil = -1; // Suspension in the hands or put away, not fired yet
+    std::optional<HushOrb> huOrb;
+    std::int64_t huHandsFreeTick = -1;
+    bool huWaitRelease = false; // the click that cast must not also fire the gun
+    bool huFireLast = false;
+    int huQueued = 0; // pressed while still equipping: 1 fire, 2 alternate, played once she is ready
+    std::int64_t huPullUntil = -1; // Hush is caught by her own Displacement
+    Vec3 huPullTo{};
+    bool huPullDone = false; // she reached the middle or a wall, but others can still hit her
+    std::int64_t huPullTagUntil = -1;
+    std::int64_t huConcussUntil = -1;
+    std::array<HushBurst, 3> huBursts{}; // last flash, pull and lift, for the effects
+    std::int64_t huLiftHitAt = -1;        // the last Suspension that caught an enemy
+    std::int64_t huBlindUntil = -1;       // Drill: her own Flashbulb blinded the player
+    std::int64_t huFlowDashAt = -1;
+    // What her hands did last, for their clips. Equipping is huEquip and huEquipAt.
+    enum class HushAct : std::uint8_t { none, flow, dash, toss, hold, redirect, fire, pop };
+    HushAct huAct = HushAct::none;
+    int huActHeading = 0; // redirect: redirect_heading
+    bool huReequip = false; // Suspension was taken out again
+    std::int64_t huUltAwayAt = -1; // Suspension ran out in the hands
+    int huActDie = 0; // toss, hold, redirect: 0 Flashbulb, 1 Displacement
+    std::int64_t huActAt = -1;
+    NeonFuel neonFuel;
 };
 
 enum class AbilityEventType : std::uint8_t {
@@ -441,6 +561,48 @@ struct AbilityEvent {
     AbilitySlot slot = AbilitySlot::q;
     int amount = 0;
     std::string_view reason; // Stable token, "" when not needed.
+};
+
+// The first person hand clips of the kits. Sent over the wire, so new ones go before count.
+enum class HandClip : std::uint8_t {
+    none,
+    jettCCast, jettCOutro, jettQ, jettEN, jettEE, jettES, jettEW,
+    neonE,
+    reynaQ, reynaEActivate, reynaEEnd,
+    isoE,
+    razeQ, razeXEquip, razeXQuick, razeXFire, razeXTimeout,
+    hushC,
+    hushQEquip, hushQThrow, hushQHold, hushQRedirect, // forward, then N, NW, W, SW, S, SE, E, NE
+    hushEEquip = hushQRedirect + 9, hushEThrow, hushEHold, hushERedirect,
+    hushXEquip = hushERedirect + 9, hushXReequip, hushXFire, hushXPop, hushXTimeout,
+    count
+};
+
+struct HandPose {
+    HandClip clip = HandClip::none;
+    std::int64_t ticks = 0; // how long it has been playing
+};
+
+// "<agent>.<slot>.<phase>", the key of the clip in the agent's ability pack.
+[[nodiscard]] std::string_view hand_clip_name(HandClip clip);
+[[nodiscard]] HandPose ability_hands(const AbilityState& state, const AbilityRules& rules, std::int64_t tick);
+// 0 N, 1 E, 2 S, 3 W for the held movement keys.
+[[nodiscard]] int dash_heading(double strafe, double forward);
+// 0 forward, then 1 N, 2 NW and on counter clockwise to 8 NE, as seen in the view.
+[[nodiscard]] int redirect_heading(Vec3 die, Vec3 target, ViewAngles view);
+
+// What Hush's effects need in the world, for both players. Old starts are dropped (-1).
+struct HushWorld {
+    static constexpr double keepSeconds = 4; // longest an effect outlives its start
+    bool active = false;
+    std::int64_t flowSince = -1; // only during the windup
+    std::int64_t flowDashAt = -1;
+    Vec3 flowAnchor{};
+    std::array<AbilityState::HushDie, 2> dice{};
+    std::optional<AbilityState::HushOrb> orb;
+    std::array<AbilityState::HushBurst, 3> bursts{}; // flash, pull, lift
+    std::int64_t liftHitAt = -1; // her orb caught someone
+    bool pulled = false; // caught by her own Displacement
 };
 
 // A mutable view for HUD and traces. Presentation reads it; it never drives gameplay.
@@ -465,6 +627,7 @@ struct AbilityView {
     int headhunterAmmo = 0;
     int tourdeforceAmmo = 0;
     bool fireBlocked = false;
+    HandPose hands;
     std::string_view abilityWeapon;
     // Reyna.
     int reynaCharges = 0;
@@ -489,6 +652,38 @@ struct AbilityView {
     bool razeSatchelActive = false;
     bool razeSatchelArmed = false;
     bool razeUltUsed = false;
+    bool razeSatchelStuck = false;
+    std::uint32_t razeSatchelId = 0;
+    Vec3 razeSatchelPosition{};
+    Vec3 razeSatchelNormal{0, 1, 0};
+    std::int64_t razeSatchelBoomTick = -1;
+    bool razeSatchelBoomArmed = false;
+    bool razeRocketActive = false;
+    std::uint32_t razeRocketId = 0;
+    Vec3 razeRocketPosition{};
+    Vec3 razeRocketDirection{};
+    std::int64_t razeRocketBoomTick = -1;
+    Vec3 razeRocketBoomPosition{};
+    std::optional<RazeLaunch> razeLatestLaunch;
+    std::int64_t razeEquipAt = -1;
+    bool razeQuickEquip = false;
+    std::int64_t razeRocketFireTick = -1;
+    // Hush.
+    bool hushHandsBusy = false;
+    int hushEquipping = 0;
+    int hushFlowCharges = 0;
+    bool hushFlowActive = false;
+    double hushFlowRing = -1.0; // 0..1 until the dash starts
+    std::array<int, 2> hushDiceCharges{};
+    std::array<bool, 2> hushDiceOut{}; // thrown or held, a press sends it to the crosshair
+    int hushUltCharges = 0;
+    bool hushUltOut = false;
+    double hushUltSeconds = 0.0;
+    HushWorld hushWorld;
+    // Caught by Hush's abilities (any agent).
+    bool hushPulled = false, hushConcussed = false, hushLifted = false, hushBlinded = false;
+    bool neonFiniteFuel = false;
+    std::uint32_t neonFuelUnits = NeonFuel::full;
 };
 
 // One blast this tick. The round applies the damage to its bots (Raze Blast Pack, Showstopper).
@@ -506,6 +701,7 @@ enum class AbilityWeaponRequest : std::uint8_t { none, bladeStorm, chamberHeadhu
 struct AbilityStep {
     bool forceSlide = false;
     bool blockFire = false;
+    bool blockAim = false; // The ability owns the weapon's secondary input.
     bool blockJump = false;
     bool forceCrouch = false;
     double gravityScale = 1;
@@ -523,6 +719,8 @@ struct AbilityStep {
     std::optional<double> aboveMaxDecay;
     std::vector<AbilityBlast> blasts;
     std::vector<AbilityEvent> events;
+    // High Gear uses its unarmed speed in air, independent of ground sprint speed.
+    std::optional<double> airborneRunSpeedOverride;
 };
 
 // Tanked before movement. `player` may be mutated (velocity, grounded); the caller then
@@ -544,6 +742,7 @@ void ability_after_movement(AbilityState& state, const AbilityRules& rules, std:
 struct AbilityKill {
     std::uint32_t id = 0;
     Vec3 position{};
+    double capsuleHalfHeight = .98;
 };
 
 // `eye` and `world` place the Double Tap orb a kill creates during Focus. Without a
@@ -571,6 +770,43 @@ void ability_on_kill(AbilityState& state, const AbilityRules& rules, std::int64_
 // port: app/site/local/reyna-kit.mjs (reynaProtected) @c47634e6
 // Dismiss makes the player immune to every damage instance while it is active.
 [[nodiscard]] bool ability_protected(const AbilityState& state, std::int64_t tick);
+
+// Living bot/opponent target as seen by area/projectile kits.
+struct AbilityBotTarget {
+    std::uint32_t id = 0;
+    Vec3 feet{};
+    double height = 1.8;
+    double radius = 0.42;
+};
+
+// Hush (hush-kit-v1). The kit moves its projectiles and reports what went off; callers decide
+// who is in range and in sight, because bots/opponents, smokes and flash curves live there.
+enum class HushBlastKind : std::uint8_t { flash, pull, lift };
+struct HushBlast {
+    HushBlastKind kind = HushBlastKind::flash;
+    Vec3 position{};
+};
+
+[[nodiscard]] bool hush_hands_busy(const AbilityState& state, std::int64_t tick);
+[[nodiscard]] inline bool neon_owns_alternate(const AbilityState& state)
+{
+    return state.enabled && state.agent == AgentId::neon &&
+        (state.highGear || state.highGearOff >= 0 || state.slideAt >= 0);
+}
+[[nodiscard]] double flash_blind_hush(const HushRules& rules, Vec3 eye, double yaw, double pitch, Vec3 source);
+// Displacement uses the same wall and body contact rules in training and Duels.
+[[nodiscard]] bool hush_slammed(const HushRules& rules, Vec3 center, Vec3 to, double bodyRadius,
+                                double bodyHalfHeight, double walkableNormal, const CollisionWorld& world);
+[[nodiscard]] bool hush_body_slam(const HushRules& rules, Vec3 center, Vec3 to,
+                                  double radius, double halfHeight, Vec3 otherCenter,
+                                  double otherRadius, double otherHalfHeight);
+void hush_concuss(AbilityState& state, const HushRules& rules, std::int64_t tick, std::vector<AbilityEvent>& events);
+void hush_refill(AbilityState& state);
+void step_hush(AbilityState& state, const AbilityRules& rules, std::int64_t tick,
+               const AbilityInput& input, const MovementInput& move, double runSpeed, bool limited,
+               PlayerState& player, Vec3 eye, const ProjectileWorld& world,
+               std::span<const AbilityBotTarget> bots, std::vector<HushBlast>& blasts, AbilityStep& step,
+               const CollisionWorld& collision, const Capsule& capsule);
 
 // Convenience for a player simulation driven by a button bitfield (Duel bot). Ability
 // bits sit above the movement bits so a Duel bot can emit them without a new protocol.

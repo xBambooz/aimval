@@ -10,6 +10,8 @@
 #include <stb_image.h>
 
 #include <algorithm>
+#include <array>
+#include <cmath>
 #include <limits>
 #include <memory>
 #include <stdexcept>
@@ -18,6 +20,11 @@ namespace av::assets {
 namespace {
 
 using Bytes = std::span<const std::byte>;
+
+float srgb_to_linear(float value)
+{
+    return value <= .04045f ? value / 12.92f : std::pow((value + .055f) / 1.055f, 2.4f);
+}
 
 TextureMip rgba8(std::uint32_t width, std::uint32_t height)
 {
@@ -123,11 +130,64 @@ TextureMip decode_stb(Bytes bytes, bool packed, bool png)
 
 }
 
+void complete_rgba8_mips(Texture& texture)
+{
+    if (texture.format != TextureFormat::rgba8 || texture.mips.empty()) {
+        throw std::runtime_error("expected an RGBA8 source mip");
+    }
+    const auto& base = texture.mips.back();
+    if (!base.width || !base.height || base.width > 16384 || base.height > 16384 ||
+        base.bytes.size() != std::size_t{base.width} * base.height * 4) {
+        throw std::runtime_error("invalid RGBA8 source mip");
+    }
+    static const auto linear = [] {
+        std::array<float, 256> values{};
+        for (unsigned i = 0; i < values.size(); ++i) {
+            values[i] = srgb_to_linear(i / 255.0f);
+        }
+        return values;
+    }();
+    while (texture.mips.back().width > 1 || texture.mips.back().height > 1) {
+        const auto& src = texture.mips.back();
+        assets::TextureMip dst{std::max(1u, src.width / 2), std::max(1u, src.height / 2), {}};
+        dst.bytes.resize(std::size_t{dst.width} * dst.height * 4);
+        for (unsigned y = 0; y < dst.height; ++y) {
+            const unsigned y0 = y * src.height / dst.height;
+            const unsigned y1 = (y + 1) * src.height / dst.height;
+            for (unsigned x = 0; x < dst.width; ++x) {
+                const unsigned x0 = x * src.width / dst.width;
+                const unsigned x1 = (x + 1) * src.width / dst.width;
+                const float count = static_cast<float>((x1 - x0) * (y1 - y0));
+                std::array<float, 4> sum{};
+                for (unsigned sy = y0; sy < y1; ++sy) {
+                    for (unsigned sx = x0; sx < x1; ++sx) {
+                        const auto offset = (std::size_t{sy} * src.width + sx) * 4;
+                        for (unsigned c = 0; c < 4; ++c) {
+                            const auto sample = src.bytes[offset + c];
+                            sum[c] += texture.srgb && c < 3 ? linear[sample] : sample / 255.0f;
+                        }
+                    }
+                }
+                const auto offset = (std::size_t{y} * dst.width + x) * 4;
+                for (unsigned c = 0; c < 4; ++c) {
+                    float value = sum[c] / count;
+                    if (texture.srgb && c < 3) {
+                        value = value <= .0031308f ? value * 12.92f :
+                            1.055f * std::pow(value, 1.0f / 2.4f) - .055f;
+                    }
+                    dst.bytes[offset + c] = static_cast<std::uint8_t>(std::lround(value * 255));
+                }
+            }
+        }
+        texture.mips.push_back(std::move(dst));
+    }
+}
+
 Texture decode_image(Bytes bytes, std::string_view name, ImageUsage usage)
 {
     const auto packed = usage == ImageUsage::packed_lightmap;
     Texture texture;
-    texture.srgb = usage == ImageUsage::color;
+    texture.srgb = usage == ImageUsage::color || usage == ImageUsage::color_bc3;
     try {
         const std::string_view magic(reinterpret_cast<const char*>(bytes.data()), bytes.size());
         if (name.ends_with(".avif") || name == "image/avif" ||

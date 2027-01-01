@@ -48,12 +48,21 @@ std::vector<std::byte> read_bytes(const std::filesystem::path& path)
 std::optional<std::vector<std::byte>> glb_without_null_bounds(std::span<const std::byte> glb)
 {
     if (glb.size() < 20 || read_u32(glb.data()) != glb_magic
+        || read_u32(glb.data() + 4) != 2 || read_u32(glb.data() + 8) != glb.size()
         || read_u32(glb.data() + 16) != json_chunk) {
         return std::nullopt;
     }
     const std::size_t json_length = read_u32(glb.data() + 12);
-    if (json_length > glb.size() - 20) {
+    if (json_length % 4 != 0 || json_length > glb.size() - 20) {
         return std::nullopt;
+    }
+    // Rebuilding the header must not legitimize a truncated binary chunk.
+    const auto rest = glb.subspan(20 + json_length);
+    for (auto tail = rest; !tail.empty();) {
+        if (tail.size() < 8) return std::nullopt;
+        const std::size_t length = read_u32(tail.data());
+        if (length % 4 != 0 || length > tail.size() - 8) return std::nullopt;
+        tail = tail.subspan(8 + length);
     }
     const auto* text_begin = reinterpret_cast<const char*>(glb.data() + 20);
     auto doc = nlohmann::json::parse(text_begin, text_begin + json_length, nullptr, false);
@@ -80,7 +89,7 @@ std::optional<std::vector<std::byte>> glb_without_null_bounds(std::span<const st
     }
     auto text = doc.dump();
     text.append((4 - text.size() % 4) % 4, ' ');
-    const auto rest = glb.subspan(20 + json_length);
+    if (text.size() > UINT32_MAX - 20 - rest.size()) return std::nullopt;
     std::vector<std::byte> out;
     out.reserve(20 + text.size() + rest.size());
     write_u32(out, glb_magic);

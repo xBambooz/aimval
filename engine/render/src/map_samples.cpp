@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <cmath>
 #include <random>
+#include <ranges>
 #include <set>
 
 namespace av {
@@ -183,25 +184,41 @@ std::vector<std::array<float, 3>> sample_pvs_eyes(const std::filesystem::path& p
 }
 
 
-std::string audit_map_overlaps(const std::filesystem::path& path)
+std::string audit_map_overlaps(const std::filesystem::path& path, std::string_view source_filter)
 {
     const auto id = path.stem().string();
     const auto pack = assets::read_pack(path);
     const auto lightmap = map_json(pack, id + ".lightmaps.json");
     const auto pvs_data = map_json(pack, id + ".pvs.json");
-    const auto geometry = build_geometry(pack.scene, lightmap, pvs_data);
+    std::vector<std::pair<unsigned, std::string>> sources;
+    const auto geometry = build_geometry(pack.scene, lightmap, pvs_data, true,
+                                         optional_map_json(pack, id + ".detail.json"),
+                                         optional_map_json(pack, id + ".vcolors.json"),
+                                         optional_map_json(pack, id + ".paint.json"),
+                                         source_filter.empty() ? nullptr : &sources);
+    std::vector<bool> source_matches(sources.size());
+    for (const auto part : source_filter | std::views::split(',')) {
+        const std::string_view token(part.begin(), part.end());
+        if (token.empty()) continue;
+        for (std::size_t i = 0; i < sources.size(); ++i) {
+            if (sources[i].second.find(token) != std::string::npos) source_matches[i] = true;
+        }
+    }
     struct Tri {
         Float3 a, b, c, n;
         float d;
         unsigned batch;
         float area;
+        unsigned source;
     };
     std::vector<Tri> tris;
+    unsigned source = 0;
     for (unsigned b = 0; b < geometry.batches.size(); ++b) {
         const auto& batch = geometry.batches[b];
         for (unsigned i = batch.start; i + 2 < batch.start + batch.count; i += 3) {
             const auto p = [&](unsigned k) { return geometry.vertices[geometry.indices[i + k]].surface.position; };
-            Tri t{p(0), p(1), p(2), {}, 0, b, 0};
+            while (source + 1 < sources.size() && sources[source + 1].first <= i) ++source;
+            Tri t{p(0), p(1), p(2), {}, 0, b, 0, source};
             const std::array e1{t.b[0] - t.a[0], t.b[1] - t.a[1], t.b[2] - t.a[2]};
             const std::array e2{t.c[0] - t.a[0], t.c[1] - t.a[1], t.c[2] - t.a[2]};
             Float3 n{e1[1] * e2[2] - e1[2] * e2[1], e1[2] * e2[0] - e1[0] * e2[2],
@@ -248,6 +265,7 @@ std::string audit_map_overlaps(const std::filesystem::path& path)
     unsigned coplanar = 0, tied_before = 0, tied_after = 0;
     std::map<std::pair<std::string, std::string>, unsigned> by_material;
     std::vector<std::string> samples;
+    std::map<std::pair<unsigned, unsigned>, std::pair<float, std::string>> source_pairs;
     const auto material_alpha = [&](unsigned batch) {
         const auto m = geometry.batches[batch].material;
         return m < pack.scene.materials.size() ? pack.scene.materials[m].alpha_mode
@@ -269,33 +287,49 @@ std::string audit_map_overlaps(const std::filesystem::path& path)
                     for (const auto j : found->second) {
                         if (j <= i) continue;
                         const auto& o = tris[j];
-                        if (o.batch == t.batch) continue;
+                        const bool selected = !sources.empty() &&
+                            (source_matches[t.source] || source_matches[o.source]);
+                        if (o.batch == t.batch && (!selected || o.source == t.source)) continue;
                         const float dotn = t.n[0] * o.n[0] + t.n[1] * o.n[1] + t.n[2] * o.n[2];
                         if (dotn < .9995f) continue;
                         const auto oc = centroid(o);
                         const float dist = std::abs(t.n[0] * oc[0] + t.n[1] * oc[1] + t.n[2] * oc[2] - t.d);
                         if (dist > .02f) continue;
                         if (!inside(t, oc) && !inside(o, c)) continue;
-                        (dist < .002f ? exact : near_pairs)++;
-                        if (dist < .0015f && std::abs(t.n[1]) > .9f) ++flat_close;
                         const auto ma = material_name(t.batch);
                         const auto mb = material_name(o.batch);
+                        if (selected) {
+                            auto [it, inserted] = source_pairs.try_emplace(std::minmax(t.source, o.source));
+                            auto& [gap, line] = it->second;
+                            if (inserted || dist < gap) {
+                                const auto& a = geometry.batches[t.batch];
+                                const auto& b = geometry.batches[o.batch];
+                                char detail[200];
+                                std::snprintf(detail, sizeof detail,
+                                    " at (%.3f %.3f %.3f), gap %.4f m, bias %u/%u vs %u/%u",
+                                    c[0], c[1], c[2], dist, a.depth, a.slope, b.depth, b.slope);
+                                gap = dist;
+                                line = sources[t.source].second + " | " + ma + " vs " +
+                                       sources[o.source].second + " | " + mb + detail;
+                            }
+                        }
+                        if (o.batch == t.batch) continue;
+                        (dist < .002f ? exact : near_pairs)++;
+                        if (dist < .0015f && std::abs(t.n[1]) > .9f) ++flat_close;
                         if (ma == mb) ++same_material;
                         // A pair ties in the depth test when both sit on the same plane within
                         // 4 mm and share a depth layer. Two blended layers never write depth.
                         if (dist < .004f) {
                             ++coplanar;
-                            const auto salt_a = static_cast<unsigned>(
-                                geometry.batches[t.batch].atlas + 1);
-                            const auto salt_b = static_cast<unsigned>(
-                                geometry.batches[o.batch].atlas + 1);
-                            const auto am = material_alpha(t.batch);
-                            const auto bm = material_alpha(o.batch);
+                            const auto am = surface_alpha(ma, material_alpha(t.batch));
+                            const auto bm = surface_alpha(mb, material_alpha(o.batch));
                             const bool both_blend = am == assets::AlphaMode::blend &&
                                                     bm == assets::AlphaMode::blend;
                             if (!both_blend && legacy_depth_state(ma) == legacy_depth_state(mb))
                                 ++tied_before;
-                            if (!both_blend && depth_state(ma, am, salt_a) == depth_state(mb, bm, salt_b)) {
+                            const auto& a = geometry.batches[t.batch];
+                            const auto& b = geometry.batches[o.batch];
+                            if (!both_blend && a.depth == b.depth && a.slope == b.slope) {
                                 ++tied_after;
                                 ++by_material[{std::min(ma, mb), std::max(ma, mb)}];
                             }
@@ -323,6 +357,7 @@ std::string audit_map_overlaps(const std::filesystem::path& path)
         report += "  " + std::to_string(top[i].first) + " x " + top[i].second.first + " | " + top[i].second.second + "\n";
     }
     for (const auto& line : samples) report += line + "\n";
+    for (const auto& [pair, sample] : source_pairs) report += "  " + sample.second + "\n";
     return report;
 }
 

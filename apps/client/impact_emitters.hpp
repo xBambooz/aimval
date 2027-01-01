@@ -2,6 +2,8 @@
 #pragma once
 
 #include "av/render/static_map.hpp"
+#include "confirmed_hit_attachment.hpp"
+#include "av/net/hit_attachment.hpp"
 #include "av/sim/collision.hpp"
 #include "av/sim/hitscan.hpp"
 
@@ -9,6 +11,7 @@
 
 #include <array>
 #include <cstddef>
+#include <map>
 #include <optional>
 #include <random>
 #include <span>
@@ -27,20 +30,30 @@ inline constexpr double impact_tick_rate = 128.0;
     return seconds * impact_tick_rate;
 }
 
-// Local-space blood follows the hit part's origin and the actor's yaw for its whole lifetime.
-struct BloodAnchorPose {
-    std::uint32_t actor{};
-    double yaw{};
-    std::array<Vec3, 3> zone{}; // Mean centre of the head, body and legs shapes (HitZone order).
+// The hit shapes of one actor life as drawn this frame.
+struct ActorHitPose {
+    ConfirmedHitAttachment identity; // Drill bots: actor and born tick in generation.
+    av::sim::DrillBodies::Shapes shapes{};
+    std::size_t count{};
+    [[nodiscard]] std::span<const av::sim::HitShape> hit_shapes() const noexcept
+    { return count <= shapes.size() ? std::span<const av::sim::HitShape>(shapes.data(), count)
+                                     : std::span<const av::sim::HitShape>{}; }
 };
 
-[[nodiscard]] BloodAnchorPose blood_anchor_pose(std::uint32_t actor, double yaw,
-                                                std::span<const av::sim::HitShape> shapes);
+[[nodiscard]] ActorHitPose actor_hit_pose(ConfirmedHitAttachment identity,
+                                          std::span<const av::sim::HitShape> shapes);
 
-// Zero means the blood is not attached to anything.
-[[nodiscard]] inline std::uint64_t blood_anchor_key(std::uint32_t actor, av::sim::HitZone zone) noexcept
+// A drill bot: only the actor is named here, DrillDraw adds the life from the drawn agent.
+[[nodiscard]] inline ActorHitPose blood_anchor_pose(std::uint32_t actor, double /*yaw*/,
+                                                    std::span<const av::sim::HitShape> shapes)
 {
-    return actor ? (std::uint64_t(actor) << 2 | std::uint64_t(zone)) + 1 : 0;
+    return actor_hit_pose({actor}, shapes);
+}
+
+// Zero means the effect is not attached to anything.
+[[nodiscard]] inline std::uint64_t hit_anchor_key(std::uint32_t actor, std::uint8_t shape) noexcept
+{
+    return actor ? (std::uint64_t(actor) << 8) | (std::uint64_t(shape) + 1) : 0;
 }
 
 struct EmitterCurve {
@@ -72,6 +85,15 @@ struct EmitterVertex {
     float x[2];
 };
 
+struct WallImpactProfile {
+    std::array<float, 3> dust, chips;
+    float opacity, dust_scale, width, length;
+    double speed, spread;
+    float decal_tint = 1;
+};
+
+[[nodiscard]] WallImpactProfile wall_impact_profile(const av::sim::WallImpact& impact);
+
 class ImpactEmitters {
 public:
     static constexpr std::size_t MAXP = 160;
@@ -81,10 +103,12 @@ public:
                             std::string_view directory = {});
 
     bool spawn(Vec3 point, double tick, std::optional<Vec3> dir, Vec3 camera,
-               std::uint64_t anchor = 0);
-    // Moves the live particles of an anchor with their actor: translates from one origin to the
-    // next and turns them about the new origin by the yaw change.
-    void follow(std::uint64_t anchor, Vec3 from, Vec3 to, double yaw_change);
+               std::uint64_t anchor = 0, const WallImpactProfile* wall = nullptr);
+    // Moves an anchor's local-space particles, and its particles not yet emitted, with a hit shape.
+    // Freeze local-space particles in their last world pose when their life ends.
+    void detach(std::uint64_t anchor);
+    void follow_pose(std::uint64_t anchor, Vec3 from, Vec3 to,
+                     glm::dquat from_orientation, glm::dquat to_orientation);
     void update(double tick, const av::MapCamera& camera);
 
     [[nodiscard]] const std::vector<EmitterVertex>& vertices() const;
@@ -140,6 +164,9 @@ private:
         SubInterp sub_interp = SubInterp::linear;
         float mode = 0.0f;
         double drag = 0.0;
+        double drag_max = 0.0;
+        bool world_accel = false;
+        bool sphere_y_only = false;
         double cam_off = 0.0;
         double delay = 0.0;
         std::optional<EmitterSphere> sphere;
@@ -149,6 +176,7 @@ private:
         std::size_t emitter = 0;
         double t0 = 0.0;
         double life = 0.3;
+        double drag = 0.0;
         std::vector<float> size;
         double r_col = 0.0;
         double r_size = 0.0;
@@ -163,6 +191,9 @@ private:
         float mode = 0.0f;
         std::array<float, 3> tint{1.0f, 1.0f, 1.0f};
         std::uint64_t anchor = 0;
+        std::uint64_t source = 0; // Where a not yet born particle is emitted from.
+        std::optional<std::array<float, 3>> color;
+        float opacity = 1;
     };
 
     double rnd();
@@ -191,6 +222,48 @@ private:
     std::vector<float> cc_;
     std::vector<float> ca_;
     std::vector<float> ci_;
+};
+
+// A point held on one hit shape of one actor life.
+struct HitHold {
+    ConfirmedHitAttachment identity;
+    std::uint8_t shape{};
+    av::sim::HitShapeKind kind{};
+    Vec3 local{};
+};
+
+// A confirmation without a player is a drill one and names only the actor.
+// Binds a hit to the body part it struck: the server's exact anchor when it resolves on the
+// drawn pose, else the nearest shape of the hit zone. Empty without a matching actor life.
+struct HitBinding {
+    HitHold hold;
+    Vec3 point{};
+};
+[[nodiscard]] std::optional<HitBinding> bind_hit(std::span<const ActorHitPose> poses,
+    std::uint32_t actor, const std::optional<ConfirmedHitAttachment>& confirmed,
+    const std::optional<av::net::HitAnchorMetadata>& exact, av::sim::HitZone zone, Vec3 point,
+    Vec3 camera);
+
+// The held point on the current pose, empty once the actor or that life is gone.
+[[nodiscard]] std::optional<Vec3> held_point(std::span<const ActorHitPose> poses, const HitHold& hold);
+
+// Keeps the particles of every bound hit on their body part.
+class HitAnchors {
+public:
+    // Call once a frame before spawning. Lets go of actors that are gone or respawned.
+    void follow(std::span<const ActorHitPose> poses, std::span<ImpactEmitters* const> emitters);
+    // The particle anchor of a binding made against this frame's poses.
+    [[nodiscard]] std::uint64_t anchor(std::span<const ActorHitPose> poses, const HitHold& hold);
+    void clear() { held_.clear(); }
+
+private:
+    struct Held {
+        ConfirmedHitAttachment identity;
+        av::sim::HitShapeKind kind{};
+        Vec3 center{};
+        glm::dquat orientation{1, 0, 0, 0};
+    };
+    std::map<std::uint64_t, Held> held_;
 };
 
 } // namespace aimval

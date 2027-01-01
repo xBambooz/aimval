@@ -29,6 +29,22 @@ int main() {
     REQUIRE(enabled(cpu, Stage::visibility));
     REQUIRE(!enabled(cpu, Stage::deferred_recording));
 
+    constexpr auto installed = bit(Stage::visibility) | bit(Stage::animation);
+    const Config live{Mode::cpu_parallel, installed};
+    REQUIRE(resolve_live(std::nullopt, true, installed).effective == live);
+    REQUIRE(resolve_live(std::nullopt, false, installed).requested == live);
+    REQUIRE(resolve_live(std::nullopt, false, installed).reason == Fallback::serial_pipeline);
+    // Same request after changing the pipeline must activate the live stages again.
+    REQUIRE(resolve_live(std::nullopt, true, installed).effective == live);
+    REQUIRE(resolve_live(Config{}, true, installed).effective == Config{});
+    REQUIRE(resolve_live(cpu, true, installed).effective == cpu);
+    REQUIRE(resolve_live(Config{Mode::cpu_parallel, bit(Stage::packets)}, true, installed)
+                .reason == Fallback::stage_unavailable);
+    REQUIRE(resolve_live(Config{Mode::deferred_experimental, installed}, true, installed)
+                .reason == Fallback::stage_unavailable);
+    REQUIRE(resolve_live(std::nullopt, true, 0).effective == Config{});
+    REQUIRE(fallback_name(Fallback::serial_pipeline) == "serial_pipeline");
+
     const FrameKey key{7, {1, 2, 3}};
     struct Settings { unsigned samples; };
     Settings original{4};

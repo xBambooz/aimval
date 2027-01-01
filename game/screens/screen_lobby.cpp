@@ -4,6 +4,7 @@
 
 #include "av/core/file_layers.hpp"
 #include "av/core/json.hpp"
+#include "av/core/log.hpp"
 #include "av/sim/lobby_data.hpp"
 
 #include <RmlUi/Core/Element.h>
@@ -20,10 +21,13 @@
 #include <RmlUi/Core/SystemInterface.h>
 
 #include <algorithm>
+#include <utility>
 #include <array>
+#include <chrono>
 #include <cmath>
 #include <cstdlib>
 #include <filesystem>
+#include <fstream>
 #include <format>
 #include <map>
 #include <numbers>
@@ -35,6 +39,7 @@
 #include <vector>
 #define NOMINMAX
 #include <windows.h>
+#include <commdlg.h>
 
 namespace aimval {
 namespace {
@@ -57,6 +62,21 @@ bool lobby_animations_enabled()
 }
 
 namespace fs = std::filesystem;
+
+fs::path pick_practice_lineup_file(HWND owner, bool sharing)
+{
+    wchar_t file[MAX_PATH]{};
+    OPENFILENAMEW dialog{};
+    dialog.lStructSize = sizeof(dialog);
+    dialog.hwndOwner = owner;
+    dialog.lpstrFilter = L"AIMVAL lineup\0*.json\0";
+    dialog.lpstrFile = file;
+    dialog.nMaxFile = MAX_PATH;
+    dialog.lpstrDefExt = L"json";
+    dialog.Flags = OFN_NOCHANGEDIR | OFN_PATHMUSTEXIST |
+        (sharing ? OFN_OVERWRITEPROMPT : OFN_FILEMUSTEXIST);
+    return (sharing ? GetSaveFileNameW(&dialog) : GetOpenFileNameW(&dialog)) ? fs::path(file) : fs::path{};
+}
 
 class PlaylistArc : public Rml::Element {
 public:
@@ -82,43 +102,6 @@ public:
                 const int n = i * 2;
                 mesh.indices.insert(mesh.indices.end(), {n, n + 1, n + 2, n + 2, n + 1, n + 3});
             }
-        }
-        auto geometry = GetRenderManager()->MakeGeometry(std::move(mesh));
-        geometry.Render(GetAbsoluteOffset());
-    }
-};
-
-class PlaylistDashedBorder : public Rml::Element {
-public:
-    explicit PlaylistDashedBorder(const Rml::String& tag) : Element(tag) {}
-
-    void OnRender() override
-    {
-        const float w = GetClientWidth();
-        const float h = GetClientHeight();
-        if (w < 2.0f || h < 2.0f) return;
-        const auto color = GetComputedValues().color().ToPremultiplied();
-        constexpr float dash = 6.0f;
-        constexpr float step = 10.0f;
-        constexpr float t = 1.0f;
-        Rml::Mesh mesh;
-        auto add_rect = [&](float x0, float y0, float x1, float y1) {
-            const int base = static_cast<int>(mesh.vertices.size());
-            mesh.vertices.push_back({{x0, y0}, color, {}});
-            mesh.vertices.push_back({{x1, y0}, color, {}});
-            mesh.vertices.push_back({{x1, y1}, color, {}});
-            mesh.vertices.push_back({{x0, y1}, color, {}});
-            mesh.indices.insert(mesh.indices.end(), {base, base + 1, base + 2, base, base + 2, base + 3});
-        };
-        for (float x = 0.0f; x < w; x += step) {
-            const float x1 = std::min(w, x + dash);
-            add_rect(x, 0.0f, x1, t);
-            add_rect(x, h - t, x1, h);
-        }
-        for (float y = 0.0f; y < h; y += step) {
-            const float y1 = std::min(h, y + dash);
-            add_rect(0.0f, y, t, y1);
-            add_rect(w - t, y, w, y1);
         }
         auto geometry = GetRenderManager()->MakeGeometry(std::move(mesh));
         geometry.Render(GetAbsoluteOffset());
@@ -384,33 +367,47 @@ void PlayerScreens::lobby_load_state()
         catch (const std::exception&) {}
         const auto cap = Menus::lobby_capture_view();
         static bool first_load = true;
-        const bool launch_picker = av::sim::lobby_launch_picker(first_load, cap);
+        const bool launch_picker = !home_active_ && av::sim::lobby_launch_picker(first_load, cap);
         first_load = false;
         if (launch_picker) {
             lobby_picks_.map.clear();
             lobby_picks_.type.clear();
             lobby_picks_.only.clear();
             lobby_menu_ = "map";
-            lobby_hovered_map_.clear();
             av::sim::save_lobby_picks(dir / "lobby-picks.json", lobby_picks_);
         } else if (cap == "lobby-picker") {
             lobby_menu_ = "map";
-            lobby_hovered_map_ = "Ascent";
         } else if (cap == "lobby-stats") {
             lobby_stats_open_ = true;
-        } else if (cap == "lobby-home" || cap == "lobby-minimized") {
+        } else if (cap == "lobby-home" || cap == "lobby-minimized" || cap == "lobby-weapon") {
             lobby_picks_ = {};
             lobby_duels_open_ = cap == "lobby-home";
+            if (cap == "lobby-weapon") lobby_menu_ = "gun";
+        } else if (cap.starts_with("lobby-board")) {
+            lobby_picks_ = {};
+            lobby_duels_open_ = false;
+            lobby_board_full_ = cap == "lobby-board-full";
+            workshop_session_ = av::workshop::WorkshopSession{"offline-fixture", "Capture player", "", "fixture-player"};
+            const auto row = [](int rank, const char* name, int score, double seconds, double accuracy, bool run) {
+                return nlohmann::json{{"rank", rank}, {"name", name}, {"score", score}, {"seconds", seconds}, {"accuracy", accuracy},
+                    {"killed", 40}, {"total", 40}, {"createdUtc", "2026-12-20T00:00:00Z"}, {"run", run}};
+            };
+            nlohmann::json top = nlohmann::json::array();
+            for (int i = 1; i <= 24; ++i)
+                top.push_back(row(i, i == 2 ? "APlayerNameThatIsAsLongAsDiscordAllows" : "Player", 128450 - i * 1310, 41.3 + i * 1.7, 0.96 - i * 0.011, i < 4));
+            const nlohmann::json board{{"playerCount", 34}, {"top", std::move(top)}, {"best", row(31, "Capture player", 70250, 95.2, 0.61, false)}};
+            for (const auto& drill : menus_.drills_) lobby_boards_[drill.id] = {board, "offline-fixture"};
         } else if (cap == "playlists" || cap == "playlist-edit") {
             lobby_picks_.map = "Playlists";
             playlist_editing_ = cap == "playlist-edit";
+        } else if (cap == "updates") {
+            document_->SetClass("updates-open", true);
         }
     }
 
     if (lobby_picker_on_show_) {
         lobby_picker_on_show_ = false;
         lobby_menu_ = "map";
-        lobby_hovered_map_.clear();
     }
 
     std::map<std::string, std::string> map_names;
@@ -421,6 +418,7 @@ void PlayerScreens::lobby_load_state()
     }
 
     // Reload after a round or profile change, never on each search keystroke.
+    bool refresh_scores = lobby_update_runs_cache_ || lobby_entries_.size() != menus_.drills_.size();
     if (lobby_update_runs_cache_) {
         lobby_update_runs_cache_ = false;
         playlist_drill_runs_.clear();
@@ -436,10 +434,13 @@ void PlayerScreens::lobby_load_state()
         av::sim::merge_openvaim_history(lobby_drill_runs_, dir / "openvaim-history.json");
     }
 
-    lobby_entries_.clear();
+    // Scores depend only on the loaded runs and the ordered drill codes and types.
+    lobby_entries_.resize(menus_.drills_.size());
     lobby_by_code_.clear();
-    for (const auto& drill : menus_.drills_) {
-        av::sim::LobbyDrillEntry e;
+    for (std::size_t i = 0; i < menus_.drills_.size(); ++i) {
+        const auto& drill = menus_.drills_[i];
+        auto& e = lobby_entries_[i];
+        if (e.code != drill.id || e.type != drill.type) refresh_scores = true;
         e.code = drill.id;
         e.fullName = drill.name;
         e.name = av::sim::normalize_lobby_title(drill.name);
@@ -464,13 +465,17 @@ void PlayerScreens::lobby_load_state()
         } else if (e.fullName.starts_with("Hard-")) {
             e.difficultyLevel = 3;
             e.difficultyLabel = "Hard";
+        } else {
+            e.difficultyLevel = 0;
+            e.difficultyLabel.clear();
         }
-        lobby_entries_.push_back(std::move(e));
     }
-    av::sim::apply_lobby_history(lobby_entries_, lobby_drill_runs_);
+    if (refresh_scores) av::sim::apply_lobby_history(lobby_entries_, lobby_drill_runs_);
     for (auto& e : lobby_entries_) {
-        const auto best = e.timeBased ? e.bestTime : e.bestScore;
-        if (best) e.bestDisplay = format_score(*best, e.timeBased);
+        if (refresh_scores) {
+            const auto best = e.timeBased ? e.bestTime : e.bestScore;
+            if (best) e.bestDisplay = format_score(*best, e.timeBased);
+        }
         lobby_by_code_.emplace(e.code, e);
     }
 
@@ -671,10 +676,8 @@ void PlayerScreens::ensure_playlist_elements_registered()
 {
     static bool registered = [] {
         static Rml::ElementInstancerGeneric<PlaylistArc> arc_instancer;
-        static Rml::ElementInstancerGeneric<PlaylistDashedBorder> dashed_instancer;
         static Rml::ElementInstancerGeneric<SlantScene> scene_instancer;
         Rml::Factory::RegisterElementInstancer("playlistarc", &arc_instancer);
-        Rml::Factory::RegisterElementInstancer("playlistdashed", &dashed_instancer);
         Rml::Factory::RegisterElementInstancer("slantscene", &scene_instancer);
         return true;
     }();
@@ -695,7 +698,14 @@ std::string PlayerScreens::playlist_drill_thumb(const av::sim::LobbyDrillEntry& 
     const av::sim::DrillPlan plan = av::sim::build_drill_plan(tweaked_file.doc);
     const std::string suffix = std::format("{}_t{}_{}_r{}_{}",
         entry.code, tweaks.seconds, tweaks.heads ? 1 : 0, rush.bots, rush.mirror ? 1 : 0);
-    return ensure_drill_plan_png(lobby_cache_dir(), data_, plan, suffix, false);
+    return ensure_drill_plan_png(lobby_cache_dir(), data_, plan, suffix, false, *theme_);
+}
+
+std::string PlayerScreens::playlist_art(const av::sim::LobbyDrillEntry& entry)
+{
+    if (const auto photo = cover(entry.mapId); !photo.empty()) return photo;
+    const auto plan = playlist_drill_thumb(entry);
+    return plan.empty() ? plan : "/" + plan;
 }
 
 bool PlayerScreens::handle_playlist_input(Rml::Element* element, bool commit)
@@ -758,10 +768,17 @@ void PlayerScreens::handle_playlist_drag(Rml::Event& event)
     playlist_drag_index_ = -1;
 }
 
+// Shipped drills and downloaded Workshop drills have a board. Drafts, the arena and playlists have none.
+static bool has_leaderboard(const av::sim::LobbyDrillEntry& entry)
+{
+    return entry.code.size() == 16 && entry.code.find_first_not_of("0123456789abcdef") == std::string::npos &&
+        (!entry.isCreator || entry.file == "workshop-" + entry.code + ".json");
+}
+
 bool PlayerScreens::sync_lobby_launch_config(const av::sim::PlaylistItem* row)
 {
-    Menus::configure_lobby_capture({});
     DrillLaunchConfig cfg;
+    lobby_board_note_.clear();
     // A saved playlist version wins over the lobby's last-opened Easy/Hard selection.
     std::string code;
     if (row) {
@@ -791,11 +808,13 @@ bool PlayerScreens::sync_lobby_launch_config(const av::sim::PlaylistItem* row)
             if (guns.main) cfg.primary_weapon = *guns.main;
         }
         if (const auto t_it = lobby_tweaks_.find(code); t_it != lobby_tweaks_.end()) {
-            cfg.tweaks = t_it->second;
+            const auto tweaks = av::sim::clean_drill_tweaks(t_it->second);
+            if (tweaks != av::sim::DrillTweaks{}) cfg.tweaks = tweaks;
         }
         if (av::sim::is_aim_rush_card(code)) {
             const auto a_it = lobby_aim_rush_.find(code);
-            cfg.aim_rush = a_it != lobby_aim_rush_.end() ? a_it->second : av::sim::AimRushPick{};
+            const auto rush = a_it != lobby_aim_rush_.end() ? av::sim::clean_aim_rush_pick(a_it->second) : av::sim::AimRushPick{};
+            if (rush != av::sim::AimRushPick{}) cfg.aim_rush = rush;
         }
         if (df) {
             if (row) cfg.tweaks = av::sim::playlist_tweaks(cfg.tweaks, df->doc.rules.duration, row->secs);
@@ -807,6 +826,28 @@ bool PlayerScreens::sync_lobby_launch_config(const av::sim::PlaylistItem* row)
                 if (!row) {
                     const auto rank = std::ranges::find(rank_ids, info.rank);
                     if (rank != rank_ids.end()) menus_.settings_.rank = static_cast<int>(rank - rank_ids.begin());
+                }
+            }
+            if (!row && has_leaderboard(entry)) {
+                if (workshop_run_ && workshop_run_->code != code) workshop_run_.reset();
+                if (info.rank != info.made) {
+                    lobby_board_note_ = std::format("Set the enemy rank back to {} to count for the leaderboard.",
+                        av::sim::lobby_rank_name(info.made));
+                } else if (cfg.tweaks || cfg.aim_rush) {
+                    lobby_board_note_ = "Changed drill settings don't count for the leaderboard.";
+                } else if (workshop_session_ && !workshop_session_->token.empty() && workshop_session_->account_id) {
+                    WorkshopOrigin origin{*df, code, *workshop_session_->account_id};
+                    origin.builtin = !entry.isCreator;
+                    // A replay starts with the drill's own weapons.
+                    const auto l_it = lobby_loadouts_.find(code);
+                    const bool own_guns = l_it == lobby_loadouts_.end() || l_it->second == av::sim::DrillLoadoutPick{};
+                    const auto board = lobby_boards_.find(code);
+                    origin.ranked = own_guns && ((workshop_run_ && workshop_run_->ranked) ||
+                        (board != lobby_boards_.end() && board->second.scores.is_object() &&
+                         board->second.scores.value("ranked", false)));
+                    origin.share_replay = origin.ranked && menus_.settings_.share_ranked_replays;
+                    if (!origin.builtin) cfg.rank_id.clear();
+                    cfg.workshop = std::move(origin);
                 }
             }
         }
@@ -930,7 +971,6 @@ void PlayerScreens::start_lobby_picker_close()
 {
     if (lobby_menu_ != "map" || !lobby_picker_visible_ || lobby_picker_closing_) return;
     lobby_picker_closing_ = true;
-    lobby_hovered_map_.clear();
     update_ = true;
 }
 
@@ -938,7 +978,7 @@ void PlayerScreens::lobby_motion_reset()
 {
     const double now = lobby_motion_now_;
     for (auto* timer : {&lobby_caption_, &lobby_scene_fade_, &lobby_stats_fade_,
-                        &lobby_stats_panel_, &lobby_chevron_, &lobby_nav_fade_}) {
+                        &lobby_stats_panel_, &lobby_chevron_, &lobby_duels_slide_, &lobby_nav_fade_}) {
         timer->set(now, 0.0);
     }
     lobby_intro_.fan.set(now, 0.0);
@@ -969,125 +1009,41 @@ void PlayerScreens::update_lobby_motion(double now)
     lobby_motion_enabled_ = lobby_animations_enabled() &&
                             menus_.settings_.interface_mode != InterfaceMode::performance;
 
-    const bool open = lobby_menu_ == "map";
-    if (open && !lobby_picker_visible_) {
-        // The fan answers input at once. The stage scene joins the wipe only
-        // after its first prepared image exists, so a cold cache keeps the
-        // lobby visible instead of opening onto a flat panel that pops.
-        lobby_picker_visible_ = true;
-        lobby_picker_closing_ = false;
-        if (lobby_scene_shown_.empty()) {
-            // A scene rejected as unreadable on the previous open is retried once.
-            if (lobby_scene_queue_.has_result()) lobby_scene_queue_.discard_result();
-            request_lobby_scene(lobby_committed_scene_id_);
-        }
-        lobby_picker_opened_ = now;
-        lobby_intro_.open(now, !lobby_scene_shown_.empty(), lobby_motion_enabled_);
-        lobby_caption_.set(now, 0.0);
-    }
+    const bool open = lobby_menu_ == "map" && !lobby_picker_closing_;
     if (lobby_picker_closing_) {
-        // Cancel restores the committed map while both layers reverse.
-        request_lobby_scene(lobby_committed_scene_id_);
-        lobby_intro_.close(now, lobby_motion_enabled_);
-        if (lobby_intro_.settled_closed(now)) {
-            lobby_picker_closing_ = false;
-            lobby_picker_visible_ = false;
-            lobby_menu_.clear();
-            lobby_hovered_map_.clear();
-            update_ = true;
+        lobby_picker_closing_ = false;
+        lobby_menu_.clear();
+        update_ = true;
+    }
+    lobby_picker_visible_ = open;
+    toggle_hidden(document_->GetElementById("ml-picker"), !open);
+    document_->SetClass("drills-maps-open", open);
+    if (auto* banner = document_->GetElementById("ml-banner")) {
+        const auto expanded = open ? "true" : "false";
+        if (banner->GetAttribute<Rml::String>("aria-expanded", {}) != expanded) {
+            banner->SetAttribute("aria-expanded", expanded);
         }
     }
 
-    // Row hover and focus expand one strip to 1.6 and let the neighbors absorb the change.
-    if (auto* list = document_->GetElementById("ml-fan-list")) {
-        const int rows = std::min(list->GetNumChildren(), static_cast<int>(lobby_band_labels_.size()));
-        for (int i = 0; i < rows; ++i) {
-            auto* row = list->GetChild(i);
-            if (!row) continue;
-            auto& weight = lobby_band_weights_[i];
-            const double target = lobby_band_labels_[i] == lobby_hovered_map_ ? 1.6 : 1.0;
-            lobby_motion::aim(weight, now, target,
-                lobby_motion_enabled_ ? lobby_motion::band_expand : 0.0,
-                lobby_motion::expand_ease);
-            row->SetProperty("flex", std::format("{:.4f} 1 0", weight.value(now, lobby_motion::expand_ease)));
-        }
+    const bool drills = lobby_picks_.map != "Playlists";
+    const bool show_duels = lobby_duels_open_ && drills && !open;
+    if (auto* button = document_->GetElementById("btn-duels-drawer")) {
+        button->SetClass("es-red-wash", show_duels);
     }
-
-    if (open && !lobby_picker_closing_) {
-        std::string wanted = lobby_committed_scene_id_;
-        if (!lobby_hovered_map_.empty()) {
-            const auto items = av::sim::build_lobby_map_picker(
-                lobby_groups_, lobby_by_code_, lobby_playlists_.enabled, lobby_playlists_.count);
-            for (const auto& item : items) {
-                if (item.label == lobby_hovered_map_) {
-                    wanted = item.id;
-                    break;
-                }
-            }
-        }
-        request_lobby_scene(wanted);
-    }
-
-    // Reap and start the single prepared scene. Only the newest target may
-    // reach the screen; a completion that is no longer wanted is dropped.
-    pump_lobby_scene(now);
-    if (open && !lobby_picker_closing_ && !lobby_scene_shown_.empty() &&
-        lobby_intro_.start_scene(now, lobby_motion_enabled_)) {
-        // The caption delay starts when the artwork can actually be seen.
-        lobby_picker_opened_ = now;
-    }
-
-    const double fan_progress = lobby_intro_.fan_at(now);
-    const double wipe = lobby_intro_.scene_at(now);
-    if (auto* picker = document_->GetElementById("ml-picker")) {
-        toggle_hidden(picker, !(open || lobby_picker_visible_));
-        picker->SetProperty("pointer-events", lobby_picker_closing_ ? "none" : "auto");
-    }
-    if (auto* fan = document_->GetElementById("ml-fan")) {
-        fan->SetProperty("transform",
-            std::format("translateX({:.1f}px)", -480.0 * 1.04 * (1.0 - fan_progress)));
-    }
-    if (auto* edge = document_->GetElementById("ml-fan-edge")) {
-        edge->SetProperty("visibility", wipe > 0.0 ? "visible" : "hidden");
-        auto* picker = document_->GetElementById("ml-picker");
-        const float width = picker ? picker->GetBox().GetSize(Rml::BoxArea::Border).x : 1920.f;
-        const double travel = std::max(0.f, width - 266.f);
-        edge->SetProperty("transform",
-            std::format("translateX({:.1f}px)", travel * (1.0 - wipe)));
-    }
-
-    if (!lobby_picker_closing_ && open && lobby_intro_.scene_started &&
-            !lobby_scene_shown_.empty() &&
-            now - lobby_picker_opened_ >=
-            (lobby_motion_enabled_ ? lobby_motion::caption_delay : 0.0)) {
-        lobby_motion::aim(lobby_caption_, now, 1.0,
-            lobby_motion_enabled_ ? lobby_motion::caption_in : 0.0,
-            lobby_motion::linear);
-    } else if (lobby_picker_closing_) {
-        lobby_motion::aim(lobby_caption_, now, 0.0,
-            lobby_motion_enabled_ ? lobby_motion::caption_out : 0.0,
-            lobby_motion::linear);
-    }
-    if (auto* head = document_->GetElementById("ml-scene-head")) {
-        head->SetProperty("opacity", lobby_scene_shown_.empty() ? "0" :
-            std::format("{:.3f}", lobby_caption_.value(now)));
-    }
-
-    if (auto* scene = document_->GetElementById("ml-scene")) {
-        scene->SetAttribute("wipe", static_cast<float>(wipe));
-        if (!lobby_scene_next_id_.empty()) {
-            const double fade = lobby_scene_fade_.value(now, lobby_motion::linear);
-            scene->SetAttribute("fade", static_cast<float>(fade));
-            // Keep the opaque base under the incoming layer to avoid a dark midpoint.
-            if (!lobby_scene_fade_.moving(now)) {
-                scene->SetAttribute("base", "/" + lobby_scene_next_src_);
-                scene->SetAttribute("next", Rml::String());
-                scene->SetAttribute("fade", 0.0f);
-                lobby_scene_shown_ = lobby_scene_next_id_;
-                lobby_scene_next_id_.clear();
-                lobby_scene_next_src_.clear();
-                lobby_scene_fade_.set(now, 0.0);
-            }
+    lobby_motion::aim(lobby_duels_slide_, now, show_duels ? 1.0 : 0.0,
+        lobby_motion_enabled_ && drills ? lobby_motion::duels_slide : 0.0, lobby_motion::panel_ease);
+    if (auto* drawer = document_->GetElementById("duels")) {
+        const double visible = lobby_duels_slide_.value(now, lobby_motion::panel_ease);
+        const bool mounted = show_duels || visible > 0.0;
+        toggle_hidden(drawer, !mounted);
+        document_->SetClass("drills-duels-open", mounted);
+        drawer->SetClass("duels-closing", !show_duels);
+        if (lobby_duels_slide_.moving(now)) {
+            drawer->SetProperty("opacity", std::format("{:.3f}", visible));
+            drawer->SetProperty("transform", std::format("translateX({:.2f}px)", 24.0 * (1.0 - visible)));
+        } else {
+            drawer->RemoveProperty("opacity");
+            drawer->RemoveProperty("transform");
         }
     }
 
@@ -1097,8 +1053,8 @@ void PlayerScreens::update_lobby_motion(double now)
         lobby_motion::expand_ease);
     if (auto* chev = document_->GetElementById("ml-gun-chev")) {
         chev->SetProperty("transform",
-            std::format("translateY(-2px) rotate({:.1f}deg)",
-                -135.0 + 180.0 * lobby_chevron_.value(now, lobby_motion::expand_ease)));
+            std::format("rotate({:.1f}deg)",
+                180.0 * lobby_chevron_.value(now, lobby_motion::expand_ease)));
     }
 
     // Stats shade and panel, 150 ms and 200 ms.
@@ -1135,21 +1091,467 @@ void PlayerScreens::update_lobby_motion(double now)
     if (auto* list = document_->GetElementById("ml-list")) {
         const double fade = lobby_nav_fade_.value(now, lobby_motion::linear);
         list->SetProperty("opacity", std::format("{:.3f}", fade));
+        update_drill_cards(list);
+    }
+}
+
+// Short drill name and its difficulty, for the photo cards.
+static std::pair<std::string, std::string> home_drill_title(const av::sim::LobbyDrillEntry& entry)
+{
+    std::string name = entry.name;
+    std::string difficulty;
+    for (const std::string_view prefix : {"Easy", "Medium", "Hard"}) {
+        if (!name.starts_with(std::string(prefix) + "-")) continue;
+        if (const auto split = name.find(" - "); split != name.npos) {
+            name.erase(0, split + 3);
+            difficulty = prefix;
+        }
+        break;
+    }
+    if (const auto suffix = name.find(", pre-aim"); suffix != name.npos) name.erase(suffix, 9);
+    if (const auto label = entry.mapLabel + " "; _strnicmp(name.c_str(), label.c_str(), label.size()) == 0) {
+        auto start = name.find_first_not_of(" -", entry.mapLabel.size());
+        if (start != name.npos && name.substr(start).starts_with("Drill ")) start += 6;
+        if (start < name.size()) name.erase(0, start);
+    }
+    if (!name.empty() && name.front() >= 'a' && name.front() <= 'z') name.front() -= 'a' - 'A';
+    return std::pair(std::move(name), std::move(difficulty));
+}
+
+std::string PlayerScreens::home_drill_card(const av::sim::LobbyDrillEntry& entry, int width)
+{
+    const auto [name, difficulty] = home_drill_title(entry);
+    const auto thumb = playlist_drill_thumb(entry);
+    const bool starred = std::ranges::find(menus_.settings_.favorites, entry.code) != menus_.settings_.favorites.end();
+    return std::format(
+        "<div class='home-drill' style='width:{}px'><button class='home-drill-hit' action='home-start' value='{}'>"
+        "<menu-clip class='home-photo home-shelf-photo' data-map='{}' aria-hidden='true'/><menu-clip class='home-drill-shade' still='/ui/menu/home/drill-shade.png' stretch='' aria-hidden='true'/>{}"
+        "<div class='home-drill-copy'><strong>{}</strong><span>{}</span></div></button>"
+        "<button class='home-star' action='home-star' value='{}' aria-label='{}' aria-pressed='{}'><img src='/{}'/></button></div>",
+        width, markup(entry.code), markup(entry.mapId),
+        thumb.empty() ? std::string{} : std::format("<menu-clip class='home-minimap' still='/{}' stretch='' aria-hidden='true'/>", markup(thumb)),
+        markup(name), markup(difficulty.empty() ? entry.mapLabel : entry.mapLabel + " \xc2\xb7 " + difficulty),
+        markup(entry.code), starred ? "Remove favorite" : "Favorite", starred ? "true" : "false",
+        ensure_tool_icon_png(lobby_cache_dir(), starred ? "star-on" : "star"));
+}
+
+// Other drills on the same map. Unplayed ones come first, one card per drill.
+std::vector<const av::sim::LobbyDrillEntry*> PlayerScreens::same_map_drills(const av::sim::LobbyDrillEntry& current)
+{
+    std::vector<const av::sim::LobbyDrillEntry*> found;
+    if (current.mapId == "range") return found;
+    std::set<std::string> played;
+    for (const auto& entry : lobby_entries_) {
+        if (entry.mapId != current.mapId) continue;
+        found.push_back(&entry);
+        if (entry.lastRunPosition) played.insert(home_drill_title(entry).first);
+    }
+    std::ranges::stable_sort(found, [&](const auto* a, const auto* b) {
+        const bool a_played = played.contains(home_drill_title(*a).first);
+        const bool b_played = played.contains(home_drill_title(*b).first);
+        return a_played != b_played ? b_played : a->playCount > b->playCount;
+    });
+    std::set<std::string> seen{home_drill_title(current).first};
+    std::erase_if(found, [&](const auto* entry) { return !seen.insert(home_drill_title(*entry).first).second; });
+    return found;
+}
+
+void PlayerScreens::update_more_drills()
+{
+    auto* section = document_->GetElementById("more-drills");
+    if (!section) return;
+    if (lobby_entries_.empty() || lobby_update_runs_cache_) lobby_load_state();
+    const auto current = lobby_by_code_.find(menus_.selected().id);
+    std::vector<const av::sim::LobbyDrillEntry*> drills;
+    if (!playlist_running() && current != lobby_by_code_.end()) drills = same_map_drills(current->second);
+    section->SetClass("is-hidden", drills.empty());
+    if (drills.empty()) return;
+    const int width = std::max(1, static_cast<int>(home_width_) - 48);
+    const int columns = std::max(1, (width + 15) / 250);
+    if (static_cast<int>(drills.size()) > columns) drills.resize(columns);
+    std::string cards;
+    for (const auto* entry : drills) cards += home_drill_card(*entry, (width - (columns - 1) * 15) / columns);
+    auto* track = document_->GetElementById("more-drills-track");
+    track->SetClass("home-track-full", static_cast<int>(drills.size()) >= columns);
+    if (track->GetAttribute<Rml::String>("data-cards", {}) != cards) {
+        track->SetAttribute("data-cards", cards);
+        track->SetInnerRML(cards);
+    }
+    Rml::ElementList photos;
+    track->QuerySelectorAll(photos, ".home-photo");
+    for (auto* photo : photos) update_pause_map_art(*photo, photo->GetAttribute<Rml::String>("data-map", {}));
+}
+
+std::string PlayerScreens::likely_drill_map() const
+{
+    if (home_active_) return home_map_;
+    const auto group = std::ranges::find(lobby_groups_, lobby_picks_.sel, &av::sim::LobbyDrillGroup::key);
+    if (group == lobby_groups_.end()) return {};
+    const auto entry = lobby_by_code_.find(group->code);
+    return entry == lobby_by_code_.end() || entry->second.mapId == "range" ? std::string{} : entry->second.mapId;
+}
+
+void PlayerScreens::update_home()
+{
+    using Entry = av::sim::LobbyDrillEntry;
+    const auto& title = home_drill_title;
+    std::vector<const Entry*> recent;
+    for (const auto& entry : lobby_entries_) {
+        if (entry.lastRunPosition) recent.push_back(&entry);
+    }
+    std::ranges::sort(recent, std::greater{}, &Entry::lastRunPosition);
+    const auto* last_played = recent.empty() ? nullptr : recent.front();
+    if (!home_catalog_.valid() && !home_workshop_loaded_ && !home_workshop_failed_) {
+        try {
+            home_catalog_ = std::async(std::launch::async, [] {
+                return av::workshop::catalog({}, {}, 1, av::workshop::CatalogSort::popular);
+            });
+        } catch (const std::exception&) { home_workshop_failed_ = true; }
+    }
+    if (home_catalog_.valid() &&
+        home_catalog_.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
+        try {
+            const auto catalog = home_catalog_.get();
+            for (const auto& item : catalog.at("items")) {
+                try {
+                    const auto code = item.at("shareCode").get<std::string>();
+                    (void)av::workshop::download_path(code);
+                    auto map = av::workshop::catalog_map_id(item);
+                    if (map.empty()) map = "range";
+                    if (map != "range" && std::ranges::find(menus_.maps_, map) == menus_.maps_.end()) continue;
+                    auto title = item.at("title").get<std::string>();
+                    for (auto pos = title.find("\xef\xbf\xbd"); pos != std::string::npos;
+                         pos = title.find("\xef\xbf\xbd", pos)) title.erase(pos, 3);
+                    home_maps_.push_back({code, std::move(title), map, item.value("ranked", false)});
+                } catch (const std::exception&) { continue; }
+            }
+            home_workshop_loaded_ = true;
+        } catch (const std::exception&) { home_workshop_failed_ = true; }
+    }
+    const int rail = home_width_ >= 1440 ? 415 : home_width_ >= 1040 ? 365 : 0;
+    const int shelf_width = std::max(1, static_cast<int>(home_width_) - 48 - rail);
+    const int columns = home_columns_ = std::max(1, (shelf_width + 15) / 250);
+    const int card_width = (shelf_width - (columns - 1) * 15) / columns;
+    const auto shelf = [&](int index, const char* id) {
+        auto& first = home_first_card_[index];
+        const bool workshop = index == 1;
+        const int count = static_cast<int>(workshop ? home_maps_.size() : recent.size());
+        const int last = std::max(0, count - columns);
+        first = std::clamp(first, 0, last);
+        std::string cards;
+        for (int i = first; i < std::min(count, first + columns); ++i) {
+            if (workshop) {
+                const auto& item = home_maps_[i];
+                const bool pending = workshop_play_.valid() && workshop_play_code_ == item.code;
+                cards += std::format(
+                    "<div class='home-drill' style='width:{}px'><button class='home-drill-hit' action='home-workshop-play' code='{}' ranked='{}'>"
+                    "<menu-clip class='home-photo home-shelf-photo' data-map='{}' aria-hidden='true'/>"
+                    "<menu-clip class='home-drill-shade' still='/ui/menu/home/tile-shade.png' stretch='' aria-hidden='true'/>"
+                    "<div class='home-drill-copy'><strong title='{}'>{}</strong><span>{}</span></div></button></div>",
+                    card_width, markup(item.code), item.ranked ? 1 : 0, markup(item.map), markup(item.title), markup(item.title),
+                    pending ? t("Preparing drill...") : markup(menus_.map_name(item.map)));
+            } else {
+                cards += home_drill_card(*recent[i], card_width);
+            }
+        }
+        if (cards.empty() && workshop && home_workshop_failed_) {
+            cards = "<div class='home-shelf-empty home-tools'><span class='es-text'>" + t("Workshop unavailable.") +
+                    "</span><button class='es-control' action='home-workshop-retry'>" + t("Retry") + "</button></div>";
+        } else if (cards.empty()) {
+            const auto message = !workshop ? "Your recent drills will show up here."
+                : home_catalog_.valid() ? "Loading Workshop maps..."
+                : "No Workshop maps available.";
+            cards = std::format("<p class='home-shelf-empty es-text'>{}</p>", t(message));
+        }
+        auto* track = document_->GetElementById(id);
+        track->SetClass("home-track-full", count >= columns);
+        track->SetAttribute("data-last-card", last);
+        if (track->GetAttribute<Rml::String>("data-cards", {}) != cards) {
+            track->SetAttribute("data-cards", cards);
+            track->SetInnerRML(cards);
+        }
+        Rml::ElementList photos;
+        track->QuerySelectorAll(photos, ".home-photo");
+        for (auto* photo : photos) {
+            update_pause_map_art(*photo, photo->GetAttribute<Rml::String>("data-map", {}));
+        }
+        for (const int step : {-1, 1}) {
+            auto* button = document_->QuerySelector(std::format("[action=home-page][shelf='{}'][step='{}']", index, step));
+            const bool disabled = step < 0 ? first == 0 : first == last;
+            if (disabled) button->SetAttribute("disabled", "");
+            else button->RemoveAttribute("disabled");
+        }
+    };
+    shelf(0, "home-recent");
+    shelf(1, "home-workshop");
+
+    const auto* drill = last_played ? last_played : lobby_entries_.empty() ? nullptr : &lobby_entries_.front();
+    home_map_ = drill && drill->mapId != "range" ? drill->mapId : std::string{};
+    std::string training;
+    if (drill) training = std::format("<strong>{}</strong><span class='es-muted'>{}</span>",
+                                     markup(title(*drill).first), markup(drill->mapLabel));
+    training += "<div class='home-tools'>";
+    if (drill) training += std::format("<button class='es-primary' action='home-start' value='{}'>{}</button>",
+                                      markup(drill->code), last_played ? t("Play again") : t("Start training"));
+    set_text(document_, "home-training-detail", training + "<button class='es-control' action='nav-drills'>Browse drills</button></div>");
+    auto playlist = std::ranges::find(playlists_, playlist_selected_, &av::sim::Playlist::id);
+    if (playlist == playlists_.end() && !playlists_.empty()) playlist = playlists_.begin();
+    std::string playlist_text;
+    if (playlist != playlists_.end()) {
+        playlist_text = std::format("<strong>{}</strong><span class='es-muted'>{} {}</span>", markup(playlist->name),
+            playlist->items.size(), playlist->items.size() == 1 ? t("drill") : t("drills"));
+    }
+    playlist_text += "<div class='home-tools'>";
+    if (playlist != playlists_.end() && !playlist->items.empty())
+        playlist_text += std::format("<button class='es-control' action='home-playlist' value='{}'>Start playlist</button>", markup(playlist->id));
+    set_text(document_, "home-playlists-detail", playlist_text + "<button class='es-control' action='nav-playlists'>Manage</button></div>");
+    update_home_loadout();
+}
+
+void PlayerScreens::update_home_standings()
+{
+    auto* list = document_->GetElementById("home-standings-rows");
+    if (!list) return;
+    const auto ready = [](const auto& request) {
+        return request.valid() && request.wait_for(std::chrono::seconds(0)) == std::future_status::ready;
+    };
+    bool changed = false;
+    if (ready(home_standings_request_)) {
+        changed = true;
+        try {
+            auto rows = home_standings_request_.get();
+            for (auto& row : rows) {
+                const auto previous = std::ranges::find(home_standings_, row.avatar_key, &Menus::HomeStanding::avatar_key);
+                if (previous != home_standings_.end()) row.avatar = previous->avatar;
+            }
+            home_standings_ = std::move(rows);
+            home_standings_loaded_ = true;
+            if (!home_standings_.empty()) {
+                home_avatar_request_ = std::async(std::launch::async, Menus::cache_home_avatars, home_standings_);
+            }
+        } catch (const std::exception&) {
+            home_standings_loaded_ = !home_standings_.empty();
+        }
+    }
+    if (ready(home_avatar_request_)) {
+        changed = true;
+        try { home_standings_ = home_avatar_request_.get(); }
+        catch (const std::exception&) { /* Keep the ranks available. */ }
+    }
+    const auto now = std::chrono::steady_clock::now();
+    if (!home_standings_request_.valid() && !home_avatar_request_.valid() && now >= home_standings_due_) {
+        home_standings_due_ = now + std::chrono::minutes(1);
+        try { home_standings_request_ = menus_.fetch_home_standings(); }
+        catch (const std::exception&) { changed = true; }
+    }
+    if (!changed && list->HasChildNodes()) return;
+    std::string cards;
+    const auto fallback = home_standings_.empty() ? std::string{} :
+        ensure_account_avatar_png(lobby_cache_dir(), {}, "standings");
+    for (std::size_t i = 0; i < home_standings_.size(); ++i) {
+        const auto& row = home_standings_[i];
+        cards += std::format("<div class='home-standing'><span class='home-standing-rank es-muted'>{}</span>"
+                             "<menu-clip class='home-standing-avatar' still='/{}' aria-hidden='true'/>"
+                             "<div class='home-standing-copy'><strong title='{}'>{}</strong>"
+                             "<span class='es-muted'>{} {}</span></div></div>", i + 1,
+                             markup(row.avatar.empty() ? fallback : row.avatar), markup(row.name),
+                             markup(row.name), row.wins, t(row.wins == 1 ? "win" : "wins"));
+    }
+    if (cards.empty()) {
+        const auto status = home_standings_loaded_ ? "Top players will show up here." :
+            home_standings_request_.valid() ? "Loading standings..." : "Standings unavailable.";
+        cards = std::format("<span class='es-muted' role='status'>{}</span>", t(status));
+    }
+    const auto scroll = list->GetScrollTop();
+    if (set_text_if_changed(*list, cards)) list->SetScrollTop(scroll);
+}
+
+void PlayerScreens::check_home_empty_shelves()
+{
+    auto* track = document_->GetElementById("home-recent");
+    const auto require_empty = [&](std::string_view message) {
+        const auto* empty = track->QuerySelector(".home-shelf-empty");
+        if (!empty || empty->GetInnerRML() != t(message)) throw std::runtime_error("Home shelf empty state failed");
+    };
+    lobby_drill_runs_.clear();
+    av::sim::apply_lobby_history(lobby_entries_, lobby_drill_runs_);
+    update_home();
+    require_empty("Your recent drills will show up here.");
+    track = document_->GetElementById("home-workshop");
+    home_maps_.clear();
+    std::promise<nlohmann::json> fixture;
+    home_catalog_ = fixture.get_future();
+    update_home();
+    require_empty("Loading Workshop maps...");
+    fixture.set_value({{"items", {{{"shareCode", "0123456789abcdef"}, {"title", "Practice"}, {"mapId", "ascent"}, {"ranked", true}}}}});
+    update_home();
+    if (!track->QuerySelector("[action=home-workshop-play][code='0123456789abcdef'][ranked='1']"))
+        throw std::runtime_error("Workshop card lost its play action");
+    std::fprintf(stderr, "Home empty shelves test passed\n");
+}
+
+void PlayerScreens::check_results_pick()
+{
+    const auto played = menus_.selected().id;
+    menus_.select_drill(menus_.selected().file); // Every launch leaves the picked drill marked as new.
+    auto* card = document_->QuerySelector("#more-drills-track [action=home-start]");
+    if (!card) throw std::runtime_error("Results pick test found no cards");
+    const auto value = card->GetAttribute<Rml::String>("value", {});
+    handle_home_action("home-start", card);
+    if (value == played || action_ != MenuAction::none || menus_.screen() != Screen::drills || home_active_ ||
+        menus_.selected().id != value)
+        throw std::runtime_error("The results card did not open its drill");
+    std::fprintf(stderr, "Results pick test passed\n");
+}
+
+bool PlayerScreens::scroll_home_shelf(Rml::Element* target, int step)
+{
+    if (!home_active_ || screen_ != Screen::drills || !step) return false;
+    for (auto* track = target; track; track = track->GetParentNode()) {
+        if (!track->IsClassSet("home-track")) continue;
+        const int shelf = track->GetAttribute<int>("shelf", 0);
+        auto& first = home_first_card_[shelf];
+        const int next = std::clamp(first + step, 0, track->GetAttribute<int>("data-last-card", 0));
+        if (first == next) return false;
+        first = next;
+        update_ = true;
+        return true;
+    }
+    return false;
+}
+
+bool PlayerScreens::handle_home_action(const std::string& action, Rml::Element* element)
+{
+    const bool cards = (screen_ == Screen::drills && home_active_) || (screen_ == Screen::results && !playlist_running());
+    if (!cards || !action.starts_with("home-")) return false;
+    const auto value = element->GetAttribute<Rml::String>("value", {});
+    if (action == "home-standings") {
+        if (!home_active_) return false;
+        menus_.duel_lobby_action("standings");
+    } else if (action == "home-workshop-retry") {
+        home_workshop_failed_ = false;
+        update_ = true;
+    } else if (action == "home-workshop-play" && !workshop_play_.valid()) {
+        menus_.error({});
+        handle_creator_action("workshop-play", element);
+        workshop_play_from_home_ = workshop_play_.valid();
+        if (!workshop_play_from_home_) menus_.error(creator_status_);
+    } else if (action == "home-page") {
+        const int shelf = element->GetAttribute<int>("shelf", 0);
+        if (shelf == 0 || shelf == 1) {
+            auto* track = document_->GetElementById(shelf == 0 ? "home-recent" : "home-workshop");
+            scroll_home_shelf(track, element->GetAttribute<int>("step", 0) * home_columns_);
+        }
+    } else if (action == "home-star" && lobby_by_code_.contains(value)) {
+        auto& favorites = menus_.settings_.favorites;
+        if (!std::erase(favorites, value)) favorites.push_back(value);
+        menus_.save();
+    } else if (action == "home-start" && lobby_by_code_.contains(value) && action_ == MenuAction::none) {
+        const auto group = std::ranges::find_if(lobby_groups_, [&](const auto& group) {
+            return std::ranges::find(group.versions, value, &av::sim::LobbyDrillGroup::Version::code) != group.versions.end();
+        });
+        if (group != lobby_groups_.end()) {
+            lobby_picks_.sel = group->key;
+            lobby_picks_.ver[group->key] = value;
+            menus_.lobby_selection_dirty_ = false; // The card wins over the drill just played.
+            lobby_load_state();
+            if (sync_lobby_launch_config()) open_drill_page();
+        }
+    } else if (action == "home-equip") {
+        const auto* weapon = catalog_.find_weapon(collection_tab_);
+        if (!weapon) weapon = catalog_.find_weapon("vandal");
+        if (weapon && std::ranges::find(weapon->skins, value, &SkinItem::id) != weapon->skins.end()) {
+            menus_.ui_prefs_.equip_skin(weapon->id, value);
+            menus_.save_ui_prefs();
+        }
+    } else if (action == "home-playlist" && std::ranges::find(playlists_, value, &av::sim::Playlist::id) != playlists_.end()) {
+        playlist_selected_ = value;
+        return handle_playlist_action("pl-start", element);
+    }
+    return true;
+}
+
+// Shows the picked drill with its weapon, enemy rank and leaderboard. Start stays a separate step.
+void PlayerScreens::open_drill_page()
+{
+    home_active_ = false;
+    pending_playlist_tab_ = false;
+    lobby_picker_on_show_ = false;
+    lobby_duels_open_ = false;
+    lobby_menu_.clear();
+    lobby_picks_.map.clear();
+    lobby_picks_.type.clear();
+    lobby_picks_.only.clear();
+    lobby_search_.clear();
+    lobby_board_full_ = false;
+    lobby_reveal_selection_ = true;
+    menus_.set_screen(Screen::drills);
+    update_ = true;
+}
+
+void PlayerScreens::update_drill_cards(Rml::Element* list)
+{
+    if (!list->GetNumChildren() || list->GetClientHeight() < 1 || !list->GetChild(0)->HasAttribute("data-drill")) return;
+    const auto display = ui_.context().GetDimensions();
+    const int columns = std::max(1, (static_cast<int>(list->GetClientWidth()) + 8) / 198);
+    const int rows = display.y <= 800 ? 2 : display.y < 1180 ? 3 : display.y < 1400 ? 4 : 5;
+    const int width = (static_cast<int>(list->GetClientWidth()) - (columns - 1) * 8) / columns;
+    const int height = std::max(1, (static_cast<int>(list->GetClientHeight()) - (rows - 1) * 8) / rows);
+    const auto size = std::format("{}:{}", width, height);
+    if (list->GetAttribute<Rml::String>("data-card-size", {}) != size) {
+        list->SetAttribute("data-card-size", size);
+        for (int i = 0; i < list->GetNumChildren(); ++i) {
+            auto* card = list->GetChild(i);
+            card->SetProperty("width", std::format("{}px", width));
+            card->SetProperty("height", std::format("{}px", height));
+        }
+    }
+    const int first = static_cast<int>(list->GetScrollTop() / (height + 8)) * columns;
+    const int stop = std::min(list->GetNumChildren(), first + (rows + 1) * columns);
+    for (int i = first; i < stop; ++i) {
+        auto* card = list->GetChild(i);
+        if (card->HasAttribute("prepared")) continue;
+        auto* photo = card->QuerySelector(".home-photo");
+        if (!photo->HasAttribute("art-map"))
+            update_pause_map_art(*photo, photo->GetAttribute<Rml::String>("data-map", {}));
+        auto* minimap = card->QuerySelector(".home-minimap");
+        card->SetAttribute("prepared", "");
+        const auto code = card->GetAttribute<Rml::String>("data-drill", {});
+        if (const auto it = lobby_by_code_.find(code); it != lobby_by_code_.end()) {
+            if (const auto thumb = playlist_drill_thumb(it->second); !thumb.empty())
+                minimap->SetAttribute("still", "/" + thumb);
+        }
     }
 }
 
 void PlayerScreens::update_lobby()
 {
     lobby_load_state();
-
-    if (auto* logo = document_->GetElementById("brand-logo")) {
-        if (ui_.has_asset("local/aimval-logo.png")) {
-            logo->SetAttribute("src", "/local/aimval-logo.png");
-            logo->SetProperty("display", "inline-block");
-        } else {
-            logo->SetProperty("display", "none");
+    poll_workshop_account();
+    ensure_workshop_account();
+    if (auto tab = std::exchange(pending_playlist_tab_, std::nullopt)) {
+        if (*tab || lobby_picks_.map == "Playlists") {
+            auto* nav = document_->QuerySelector(*tab ? "[action=nav-playlists]" : "[action=nav-drills]");
+            if (nav) {
+                nav->SetAttribute("value", *tab ? "Playlists" : "");
+                handle_lobby_action("ml-map", nav);
+                lobby_load_state();
+            }
+        } else if (lobby_menu_ == "map") {
+            start_lobby_picker_close();
         }
     }
+    const bool playlists = lobby_picks_.map == "Playlists";
+    document_->SetClass("home-active", home_active_);
+    document_->SetClass("practice-active", practice_active_);
+    document_->SetClass("lab-drills", !home_active_ && !practice_active_);
+    document_->SetClass("lab-playlists", !home_active_ && !practice_active_ && playlists);
+    set_text(document_, "drills-heading", t(playlists ? "Playlists" : "Drills"));
+    document_->QuerySelector("[action=nav-home]")->SetClass("on", home_active_);
+    document_->QuerySelector("[action=nav-practice]")->SetClass("on", practice_active_);
+    document_->QuerySelector("[action=nav-playlists]")->SetClass("on", !home_active_ && !practice_active_ && playlists);
+    document_->QuerySelector("[action=nav-drills]")->SetClass("on", !home_active_ && !practice_active_ && !playlists);
+
     const auto played = av::sim::format_hours_played(lobby_hours_.total);
     set_text(document_, "ml-hours", markup(std::format("Played {}", played)));
 
@@ -1161,41 +1563,40 @@ void PlayerScreens::update_lobby()
         avatar_source = profile_dir / fs::path(profile.avatar_file);
     else if (!profile.discord_avatar.empty() && !profile_dir.empty())
         avatar_source = profile_dir / L"discord-avatar.png";
-    const auto avatar_image = "/" + ensure_account_avatar_png(cache, avatar_source, profile.discord_id);
+    const auto discord_avatar = profile.avatar_file.empty() ? menus_.cached_account_discord_avatar() : std::string{};
+    const auto avatar_image = "/" + (discord_avatar.empty() ?
+        ensure_account_avatar_png(cache, avatar_source, profile.discord_id) : discord_avatar);
     const bool signed_in = profile.signed_in;
-    if (auto* avatar = document_->GetElementById("profile-avatar"))
-        avatar->SetAttribute("src", avatar_image);
-    if (auto* name = document_->GetElementById("profile-name")) {
-        name->SetInnerRML(markup(signed_in ? profile.effective_name()
-            : menus_.account_.signing_in() ? "Signing in..." : "Sign in"));
-    }
+    document_->GetElementById("profile-card")->SetClass("signed-in", signed_in);
+    const auto set_avatar = [&](const char* id) {
+        auto* avatar = document_->GetElementById(id);
+        if (avatar && avatar->GetAttribute<Rml::String>("src", {}) != avatar_image)
+            avatar->SetAttribute("src", avatar_image);
+    };
+    set_avatar("profile-avatar");
+    set_text(document_, "profile-name", markup(signed_in ? profile.effective_name()
+        : menus_.account_.signing_in() ? "Signing in..." : "Discord sign in"));
     const bool panel_open = menus_.account_panel_open();
     toggle_hidden(document_->GetElementById("account-panel"), !panel_open);
     if (panel_open) {
-        if (auto* avatar = document_->GetElementById("account-panel-avatar"))
-            avatar->SetAttribute("src", avatar_image);
-        if (auto* name = document_->GetElementById("account-panel-name"))
-            name->SetInnerRML(markup(signed_in ? profile.effective_name() : "Profile"));
-        if (auto* handle = document_->GetElementById("account-panel-handle")) {
-            handle->SetInnerRML(markup(signed_in ? "@" + profile.username : "Not signed in"));
-        }
+        set_avatar("account-panel-avatar");
+        set_text(document_, "account-panel-name", markup(signed_in ? profile.effective_name() : "Profile"));
+        set_text(document_, "account-panel-handle", markup(signed_in ? "@" + profile.username : "Not signed in"));
         toggle_hidden(document_->GetElementById("account-panel-signed-in"), !signed_in);
         toggle_hidden(document_->GetElementById("account-panel-signed-out"), signed_in);
         if (auto* input = dynamic_cast<Rml::ElementFormControlInput*>(
                 document_->GetElementById("profile-name-input"))) {
-            if (input->GetValue() != profile.display_name_override)
+            if (document_->GetContext()->GetFocusElement() != input && input->GetValue() != profile.display_name_override) {
                 input->SetValue(profile.display_name_override);
+            }
+            set_text(document_, "profile-name-hint", profile.display_name_override.empty() ? markup(profile.effective_name()) : "");
         }
-        if (auto* signin = document_->GetElementById("account-panel-signin")) {
-            const auto markup_buttons = menus_.account_.signing_in()
-                ? std::string("<button action='account-cancel-sign-in' class='es-control'>Cancel sign-in</button>")
-                : std::string("<button action='account-sign-in' class='es-primary'>Sign in with Discord</button>");
-            if (signin->GetInnerRML() != markup_buttons) signin->SetInnerRML(markup_buttons);
-        }
+        set_text(document_, "account-panel-signin", menus_.account_.signing_in()
+            ? "<button action='account-cancel-sign-in' class='es-control'>Cancel sign-in</button>"
+            : "<button action='account-sign-in' class='es-primary'>Sign in with Discord</button>");
         const auto status = !menus_.account_status().empty() ? menus_.account_status()
             : menus_.account_.message;
-        if (auto* status_el = document_->GetElementById("account-status"))
-            status_el->SetInnerRML(markup(status));
+        set_text(document_, "account-status", markup(status));
     }
     const bool modal = menus_.account_modal_visible();
     toggle_hidden(document_->GetElementById("account-modal"), !modal);
@@ -1207,6 +1608,115 @@ void PlayerScreens::update_lobby()
                     "<button action='account-later' class='es-control'>Later</button>");
             }
         }
+    }
+
+    if (practice_active_) {
+        update_lobby_board(nullptr);
+        auto* maps = document_->GetElementById("practice-maps");
+        if (maps->GetNumChildren() == 0) {
+            constexpr std::size_t columns = 4;
+            std::vector<std::string> tiles;
+            for (const auto& map : menus_.maps_) {
+                if (map.empty() || map == "*") continue;
+                tiles.push_back(std::format(
+                    "<div class='home-drill practice-card'><button class='home-drill-hit' action='practice-map' value='{}'>"
+                    "<menu-clip class='home-photo' data-map='{}' aria-hidden='true'/>"
+                    "<div class='practice-card-shade'></div>"
+                    "<div class='practice-card-frame'></div>"
+                    "<div class='practice-card-copy'><strong>{}</strong></div></button></div>",
+                    markup(map), markup(map), markup(menus_.map_name(map))));
+            }
+            std::string rows_html;
+            for (std::size_t i = 0; i < tiles.size(); i += columns) {
+                rows_html += "<div class='practice-map-row'>";
+                const auto end = std::min(tiles.size(), i + columns);
+                for (std::size_t j = i; j < end; ++j) rows_html += tiles[j];
+                for (std::size_t j = end; j < i + columns; ++j) rows_html += "<div class='practice-map-spacer'></div>";
+                rows_html += "</div>";
+            }
+            maps->SetInnerRML(rows_html);
+            Rml::ElementList photos;
+            maps->QuerySelectorAll(photos, ".home-photo");
+            for (auto* photo : photos) update_pause_map_art(*photo, photo->GetAttribute<Rml::String>("data-map", {}));
+        }
+        Rml::ElementList cards;
+        maps->QuerySelectorAll(cards, "[action=practice-map]");
+        if (Menus::lobby_capture_view() == "practice" && practice_map_.empty()) {
+            if (cards.size() + 2 != menus_.maps_.size() || cards.empty())
+                throw std::runtime_error("Practice map catalog did not render");
+            handle_click(cards.front());
+        } else if (practice_map_.empty() && !cards.empty()) {
+            practice_map_ = cards.front()->GetAttribute<Rml::String>("value", {});
+        }
+        for (auto* card : cards) {
+            const bool selected = card->GetAttribute<Rml::String>("value", {}) == practice_map_;
+            card->SetAttribute("aria-pressed", selected ? "true" : "false");
+            card->SetClass("on", selected);
+        }
+        auto* detail = document_->GetElementById("practice-detail");
+        toggle_hidden(detail, practice_map_.empty());
+        if (!practice_map_.empty() && detail->GetAttribute<Rml::String>("data-map", {}) != practice_map_) {
+            detail->SetAttribute("data-map", practice_map_);
+            set_text(document_, "practice-map-title", markup(menus_.map_name(practice_map_)));
+            document_->GetElementById("practice-load")->SetAttribute("value", practice_map_);
+            if (auto* backdrop = document_->GetElementById("lab-backdrop-art"))
+                update_pause_map_art(*backdrop, practice_map_);
+            if (auto* detail_art = document_->GetElementById("practice-detail-art"))
+                update_pause_map_art(*detail_art, practice_map_);
+            if (auto* minimap = document_->GetElementById("practice-minimap")) {
+                std::string minimap_asset;
+                for (const auto& candidate : {"ui/menu/maps/" + practice_map_ + "-minimap.png",
+                                              "aim-maps/" + practice_map_ + ".minimap.png"}) {
+                    if (ui_.has_asset(candidate)) {
+                        minimap_asset = candidate;
+                        break;
+                    }
+                }
+                toggle_hidden(minimap, minimap_asset.empty());
+                if (minimap_asset.empty()) minimap->RemoveProperty("decorator");
+                else minimap->SetProperty("decorator", std::format("image(/{} contain)", minimap_asset));
+            }
+            practice_poses_ = menus_.practice_poses(practice_map_);
+            std::string poses;
+            for (std::size_t i = 0; i < practice_poses_.size(); ++i) {
+                poses += "<div class='practice-position-row'>";
+                poses += std::format(
+                    "<button class='es-control' action='practice-position' index='{}' value='{}'>{} {}</button>",
+                    i, markup(practice_map_), t(practice_poses_[i].incendiary ? "Incendiary lineup" : "Position"), i + 1);
+                if (practice_poses_[i].incendiary && !menus_.path_.empty()) {
+                    poses += std::format(
+                        "<button class='es-control practice-share' action='practice-share-lineup' index='{}' value='{}'"
+                        " aria-label='{} {}'>{}</button>",
+                        i, markup(practice_map_), t("Share lineup"), i + 1, t("Share"));
+                }
+                poses += "</div>";
+            }
+            if (!menus_.path_.empty()) {
+                poses += std::format(
+                    "<button class='es-control' action='practice-import-lineup' value='{}'>{}</button>",
+                    markup(practice_map_), t("Import lineup"));
+            }
+            const auto* visibility = static_cast<Rml::ElementFormControl*>(
+                document_->GetElementById("practice-visibility"));
+            const bool solo = visibility->GetValue() == "solo";
+            toggle_hidden(document_->GetElementById("practice-positions"), !solo);
+            toggle_hidden(document_->GetElementById("practice-positions-heading"), poses.empty() || !solo);
+            set_text(document_, "practice-positions", poses);
+        }
+        return;
+    }
+
+    if (auto* backdrop = document_->GetElementById("lab-backdrop-art")) {
+        if (!backdrop->GetAttribute<Rml::String>("art-map", {}).empty())
+            update_pause_map_art(*backdrop, "");
+    }
+
+    if (home_active_) {
+        // Drain a pending result and disarm the hidden board's refresh timer.
+        update_lobby_board(nullptr);
+        update_home();
+        update_home_rooms();
+        return;
     }
 
     const auto picker_items = av::sim::build_lobby_map_picker(
@@ -1223,11 +1733,20 @@ void PlayerScreens::update_lobby()
         }
     }
     lobby_committed_scene_id_ = active_map_id;
-    // Prepare the committed scene on entry and after map changes while the
-    // picker is closed, so opening it never needs a synchronous decode.
-    if (lobby_menu_ != "map") request_lobby_scene(active_map_id);
     if (auto* bimg = document_->GetElementById("ml-banner-img")) {
-        bimg->SetAttribute("src", "/" + ensure_banner_png(cache, data_, active_map_id));
+        if (playlists) {
+            if (bimg->GetAttribute<Rml::String>("art-map", {}) != "playlists") {
+                bimg->SetAttribute("art-map", "playlists");
+                bimg->SetAttribute("still", "/ui/menu/home/cover-playlists.png");
+                bimg->SetClass("has-art", true);
+            }
+        } else {
+            update_pause_map_art(*bimg, active_map_id);
+        }
+    }
+    if (auto* chevron = document_->GetElementById("ml-banner-chevron")) {
+        const auto src = "/" + ensure_tool_icon_png(cache, "chev-down");
+        if (chevron->GetAttribute<Rml::String>("src", {}) != src) chevron->SetAttribute("src", src);
     }
     if (auto* bico = document_->GetElementById("ml-banner-icon")) {
         bico->SetAttribute("src", "/" + ensure_map_icon_png(cache, data_, active_map_id, false));
@@ -1255,7 +1774,7 @@ void PlayerScreens::update_lobby()
     for (const auto& tab_label : tabs) {
         add_tab(tab_label, tab_label);
     }
-    set_text(document_, "ml-tabs", tabs_rml);
+    if (!playlists) set_text(document_, "ml-tabs", tabs_rml);
 
     // Drill List
     const auto shown = av::sim::filter_and_sort_groups(
@@ -1264,47 +1783,35 @@ void PlayerScreens::update_lobby()
     const auto* active = av::sim::lobby_selection(shown, lobby_picks_.sel);
     if (active) lobby_picks_.sel = active->key;
     std::string list_rml;
-    for (const auto* g : shown) {
-        const auto& entry = lobby_by_code_.at(g->code);
-        const bool on = active && g->key == active->key;
-        std::string sub;
-        if (!entry.typeLabel.empty()) {
-            sub += std::format("<span>{}</span>", markup(entry.typeLabel));
-        }
-        if (lobby_picks_.map.empty() && !entry.mapLabel.empty()) {
-            sub += std::format("<span>{}</span>", markup(entry.mapLabel));
-        }
-        if (!entry.difficultyLabel.empty()) {
-            sub += std::format("<span>{}</span>", markup(entry.difficultyLabel));
-        }
-        std::string right;
-        if (!entry.bestDisplay.empty()) {
-            right = std::format("<span class='ml-row-right es-soft'>{}</span>", markup(entry.bestDisplay));
-        } else if (entry.isNew) {
-            right = "<span class='ml-row-new es-red-2'>New</span>";
-        }
+    for (const auto* group : shown) {
+        const auto& entry = lobby_by_code_.at(group->code);
+        const bool selected = active && group->key == active->key;
+        const auto details = entry.typeLabel.empty() ? entry.mapLabel : entry.mapLabel + " \xc2\xb7 " + entry.typeLabel;
         list_rml += std::format(
-            "<button action='ml-sel' value='{}' {}class='ml-row {}'>"
-            "<div class='ml-row-info'><div class='ml-row-title {}'>{}</div>"
-            "<div class='ml-row-sub {}'>{}</div></div>{}</button>",
-            html_escape(g->key),
-            on ? "id='ml-selected' " : "",
-            on ? "es-red-wash es-red-left" : "",
-            on ? "es-text" : "es-soft",
-            markup(g->name),
-            on ? "es-soft" : "es-dim",
-            sub,
-            right);
+            "<div class='home-drill ml-drill-card {}' data-drill='{}'><button class='home-drill-hit' action='ml-sel' value='{}' {}"
+            "aria-pressed='{}'><menu-clip class='home-photo' data-map='{}' aria-hidden='true'/><menu-clip class='home-drill-shade' still='/ui/menu/home/drill-shade.png' stretch='' aria-hidden='true'/>"
+            "<menu-clip class='home-minimap' stretch='' aria-hidden='true'/><div class='home-drill-copy'><strong>{}</strong><span>{}</span></div></button>"
+            "<button class='home-star' action='ml-card-star' value='{}' aria-label='{}' aria-pressed='{}'><img src='/{}'/></button></div>",
+            selected ? "selected" : "", markup(entry.code), html_escape(group->key), selected ? "id='ml-selected' " : "",
+            selected ? "true" : "false", markup(entry.mapId), markup(group->name), markup(details), html_escape(group->key),
+            group->fav ? "Remove favorite" : "Favorite", group->fav ? "true" : "false", ensure_tool_icon_png(lobby_cache_dir(), group->fav ? "star-on" : "star"));
     }
-    if (list_rml.empty()) {
-        list_rml = "<div class='ml-empty es-muted'>No drills match this filter.</div>";
+    if (!playlists) {
+        auto* list = document_->GetElementById("ml-list");
+        if (list_rml.empty()) list_rml = "<div class='ml-empty es-muted'>No matching drills</div>";
+        if (list->GetAttribute<Rml::String>("data-rendered-rml", {}) != list_rml) {
+            list->RemoveAttribute("data-card-size");
+            set_text(document_, "ml-list", list_rml);
+        }
     }
-    set_text(document_, "ml-list", list_rml);
 
-    // Bottom search + sort dropdown
+    const auto search_label = t(playlists ? "Search playlists" : "Search drills");
+    set_text(document_, "ml-search-placeholder", markup(search_label));
+    toggle_hidden(document_->GetElementById("ml-search-placeholder"), !lobby_search_.empty());
     if (auto* input = dynamic_cast<Rml::ElementFormControl*>(document_->GetElementById("ml-search-input"));
-        input && input->GetValue() != lobby_search_) {
-        input->SetValue(lobby_search_);
+        input) {
+        input->SetAttribute("aria-label", search_label);
+        if (input->GetValue() != lobby_search_) input->SetValue(lobby_search_);
     }
     if (auto* sic = document_->GetElementById("ml-search-ic")) {
         sic->SetAttribute("src", "/" + ensure_tool_icon_png(cache, "search"));
@@ -1313,7 +1820,8 @@ void PlayerScreens::update_lobby()
         toggle_hidden(clr, lobby_search_.empty());
     }
     if (auto* schev = document_->GetElementById("ml-sort-chev")) {
-        schev->SetAttribute("src", "/" + ensure_tool_icon_png(cache, lobby_menu_ == "sort" ? "chev-down" : "chev-up"));
+        const auto src = "/" + ensure_tool_icon_png(cache, "chev-down");
+        if (schev->GetAttribute<Rml::String>("src", {}) != src) schev->SetAttribute("src", src);
     }
     std::string sort_label = "Recommended";
     for (const auto& [k, lbl] : kOnly) {
@@ -1325,6 +1833,12 @@ void PlayerScreens::update_lobby()
         }
     }
     set_text(document_, "ml-sort-label", markup(sort_label));
+    if (auto* sort_button = document_->GetElementById("ml-sort-btn")) {
+        const auto expanded = lobby_menu_ == "sort" ? "true" : "false";
+        if (sort_button->GetAttribute<Rml::String>("aria-expanded", {}) != expanded) {
+            sort_button->SetAttribute("aria-expanded", expanded);
+        }
+    }
 
     if (auto* smenu = document_->GetElementById("ml-sort-menu")) {
         toggle_hidden(smenu, lobby_menu_ != "sort");
@@ -1333,86 +1847,77 @@ void PlayerScreens::update_lobby()
             for (const auto& [k, lbl] : kSorts) {
                 const bool on = lobby_picks_.sort == k && lobby_picks_.only.empty();
                 menu_rml += std::format(
-                    "<button action='ml-sort' value='{}' class='ml-sort-opt {}'>{}</button>",
-                    k, on ? "es-red-left es-red-wash es-text" : "es-soft", markup(lbl));
+                    "<button action='ml-sort' value='{}' class='ml-sort-opt es-soft' aria-pressed='{}'>{}</button>",
+                    k, on ? "true" : "false", markup(lbl));
             }
             menu_rml += "<div class='ml-menu-sep es-line'></div>";
             for (const auto& [k, lbl] : kOnly) {
                 const bool on = lobby_picks_.only == k;
                 menu_rml += std::format(
-                    "<button action='ml-only' value='{}' class='ml-sort-opt {}'>{}</button>",
-                    k, on ? "es-red-left es-red-wash es-text" : "es-soft", markup(lbl));
+                    "<button action='ml-only' value='{}' class='ml-sort-opt es-soft' aria-pressed='{}'>{}</button>",
+                    k, on ? "true" : "false", markup(lbl));
             }
-            smenu->SetInnerRML(menu_rml);
+            set_text(document_, "ml-sort-menu", menu_rml);
         }
     }
 
-    // Slanted Map Picker Overlay. Visibility, wipe, preview and caption motion live in
-    // update_lobby_motion so update_content does not restart them.
     if (lobby_menu_ == "map") {
-        std::string fan_rml;
-        const int total_rows = static_cast<int>(picker_items.size());
-        lobby_band_labels_.clear();
-
-        for (int i = 0; i < total_rows; ++i) {
-            const auto& item = picker_items[i];
-            const bool is_selected = item.isCreate
-                ? false
-                : ((lobby_picks_.map.empty() && item.id == "all") || lobby_picks_.map == item.label);
-            lobby_band_labels_.push_back(item.label);
-            const std::string act = item.isCreate ? "ml-create" : "ml-map";
-            const std::string val = item.isCreate ? std::string("create")
-                                                  : (item.id == "all" ? std::string{} : item.label);
-            const std::string strip_src = ensure_picker_strip_png(
-                cache, data_, item.id, i, total_rows, is_selected);
-            const std::string ico_src = ensure_map_icon_png(
-                cache, data_, item.id, item.isCreate || is_selected);
-            const std::string count_html = item.isCreate
-                ? std::string{}
-                : std::format("<span class='ml-band-n es-soft'>{}</span>", item.count);
-            fan_rml += std::format(
-                "<button action='{}' value='{}' data-preview-map='{}' class='ml-band {}'>"
-                "<img src='/{}' class='ml-band-bg'/>"
-                "<img src='/{}' class='ml-band-ic'/>"
-                "<span class='ml-band-nm {}'>{}</span>{}</button>",
-                act, html_escape(val), html_escape(item.label),
-                is_selected ? "es-red-left" : "",
-                strip_src, ico_src,
-                item.isCreate ? "es-red-2" : "es-text",
-                markup(item.label), count_html);
+        constexpr std::array<std::string_view, 12> poster_order{
+            "infinity", "ascent", "duality", "rook", "triad", "port",
+            "jam", "pitt", "juliett", "bonsai", "plummet", "canyon"};
+        std::array<std::string, poster_order.size()> poster_slots;
+        std::vector<std::string> extra_posters;
+        std::vector<std::string> other;
+        for (const auto& item : picker_items) {
+            const bool selected = !item.isCreate &&
+                ((lobby_picks_.map.empty() && item.id == "all") || lobby_picks_.map == item.label);
+            const auto poster = std::ranges::find(poster_order, item.id);
+            const bool photo = item.id != "range" && ui_.has_asset("ui/menu/maps/" + item.id + "-large.jpg");
+            const std::string count = item.isCreate || item.id == "playlists" ? std::string{} :
+                "<small>" + format_count_word(item.count, "drill", "drills") + "</small>";
+            auto card = std::format("<button action='{}' value='{}' class='ml-map-tile {}' aria-pressed='{}'>"
+                "<menu-clip class='home-photo' data-map='{}' aria-hidden='true'/><div class='ml-map-shade'></div>"
+                "<div class='ml-map-focus'></div><span>{}</span>{}</button>",
+                item.isCreate ? "ml-create" : "ml-map", item.id == "all" ? "" : html_escape(item.label),
+                photo ? "has-art" : "", selected ? "true" : "false", markup(item.id),
+                markup(item.isCreate ? t("Create drill") : item.label), count);
+            if (!photo) other.push_back(std::move(card));
+            else if (poster == poster_order.end()) extra_posters.push_back(std::move(card));
+            else poster_slots[poster - poster_order.begin()] = std::move(card);
         }
-        set_text(document_, "ml-fan-list", fan_rml);
-        if (auto* hbg = document_->GetElementById("ml-fan-head-bg")) {
-            hbg->SetAttribute("src", "/" + ensure_picker_head_png(cache));
+        std::vector<std::string> posters;
+        for (auto& card : poster_slots) {
+            if (!card.empty()) posters.push_back(std::move(card));
         }
-        if (auto* edge = document_->GetElementById("ml-fan-edge")) {
-            edge->SetAttribute("src", "/" + ensure_picker_slash_png(cache));
-        }
-        if (lobby_band_weights_.size() != lobby_band_labels_.size()) {
-            lobby_band_weights_.resize(lobby_band_labels_.size());
-            for (auto& weight : lobby_band_weights_) weight.set(lobby_motion_now_, 1.0);
-        }
-        if (auto* list = document_->GetElementById("ml-fan-list")) {
-            const int rows = list->GetNumChildren();
-            for (int i = 0; i < rows; ++i) {
-                if (auto* child = list->GetChild(i)) {
-                    child->AddEventListener("focus", this);
-                    child->AddEventListener("blur", this);
-                }
+        for (auto& card : extra_posters) posters.push_back(std::move(card));
+        const auto rows = [](const std::vector<std::string>& tiles, std::size_t columns) {
+            std::string html;
+            for (std::size_t i = 0; i < tiles.size(); i += columns) {
+                html += "<div class='ml-map-row'>";
+                const auto end = std::min(tiles.size(), i + columns);
+                for (std::size_t j = i; j < end; ++j) html += tiles[j];
+                for (std::size_t j = end; j < i + columns; ++j) html += "<div class='ml-map-spacer'></div>";
+                html += "</div>";
             }
-        }
+            return html;
+        };
+        auto* maps = document_->GetElementById("ml-fan-list");
+        set_text(document_, "ml-fan-list", "<div class='ml-map-posters'>" + rows(posters, 6) +
+            "</div><div class='ml-map-rest'>" +
+            rows(other, std::clamp<std::size_t>(other.size(), 6, 8)) + "</div>");
+        Rml::ElementList photos;
+        maps->QuerySelectorAll(photos, ".has-art .home-photo");
+        for (auto* photo : photos) update_pause_map_art(*photo, photo->GetAttribute<Rml::String>("data-map", {}));
     }
 
-    // The duels column remains available without a selected drill.
-    toggle_hidden(document_->GetElementById("duels"), !lobby_duels_open_);
-    if (auto* btn = document_->GetElementById("btn-duels-drawer")) {
-        btn->SetClass("es-red-wash", lobby_duels_open_);
-    }
     update_playlists();
+    if (lobby_picks_.map == "Playlists" || !active) update_lobby_board(nullptr);
     if (lobby_picks_.map == "Playlists") return;
 
     // Active Drill Stage + Controls
     toggle_hidden(document_->GetElementById("ml-act"), !active);
+    toggle_hidden(document_->GetElementById("ml-tools"), !active);
+    toggle_hidden(document_->GetElementById("ml-go"), !active);
     if (!active) {
         // Retain the prior pick for clearing the search, but never show its
         // preview or let a hidden result start while there are no matches.
@@ -1421,7 +1926,13 @@ void PlayerScreens::update_lobby()
         if (lobby_menu_ == "gun") lobby_menu_.clear();
         lobby_stats_open_ = false;
         lobby_renaming_ = false;
-        set_text(document_, "ml-title-row", "<h1 id='ml-title' class='es-text'>No drill</h1>");
+        document_->GetElementById("ml-detail-photo")->SetClass("has-art", false);
+        auto* photo = document_->GetElementById("ml-detail-art");
+        if (!photo->GetAttribute<Rml::String>("still", {}).empty()) photo->SetAttribute("still", "");
+        photo->RemoveAttribute("art-map");
+        toggle_hidden(document_->GetElementById("drills-full-map"), true);
+        set_text(document_, "ml-title-row", "<h2 id='ml-title'>No matching drills</h2>");
+        set_text(document_, "ml-detail-fields", {});
         set_text(document_, "ml-facts", {});
         return;
     }
@@ -1451,8 +1962,30 @@ void PlayerScreens::update_lobby()
     if (auto* pimg = document_->GetElementById("ml-plan-img")) {
         const std::string suffix = std::format("{}_t{}_{}_r{}_{}",
             entry.code, tweaks.seconds, tweaks.heads ? 1 : 0, rush.bots, rush.mirror ? 1 : 0);
-        pimg->SetAttribute("src", "/" + ensure_drill_plan_png(cache, data_, plan, suffix, lobby_full_map_));
+        const bool has_map = plan.map && !plan.map->empty();
+        pimg->SetClass("has-plan-art", has_map);
+        auto* full = document_->GetElementById("drills-full-map");
+        toggle_hidden(full, !has_map || !lobby_full_map_);
+        if (!has_map && ui_.has_asset("ui/menu/maps/range-large.jpg")) {
+            pimg->SetProperty("decorator", "image(/ui/menu/maps/range-large.jpg cover)");
+        } else {
+            const auto art = ensure_drill_plan_png(cache, data_, plan, suffix, true, *theme_);
+            const auto decorator = std::format("image(/{} contain)", art);
+            pimg->SetProperty("decorator", decorator);
+            full->GetElementById("drills-full-map-art")->SetProperty("decorator", decorator);
+        }
     }
+
+    auto* photo = document_->GetElementById("ml-detail-art");
+    update_pause_map_art(*photo, entry.mapId);
+    document_->GetElementById("ml-detail-photo")->SetClass("has-art", photo->IsClassSet("has-art"));
+    std::string fields = std::format("<div><span>Map</span><strong>{}</strong></div>"
+        "<div><span>Type</span><strong>{}</strong></div>", markup(entry.mapLabel), markup(entry.typeLabel));
+    if (plan.count > 0 && plan.people) fields += std::format("<div><span>Bots</span><strong>{}</strong></div>", plan.count);
+    if (active->versions.size() == 1 && !entry.difficultyLabel.empty())
+        fields += std::format("<div><span>Difficulty</span><strong>{}</strong></div>", markup(entry.difficultyLabel));
+    set_text(document_, "ml-detail-fields", fields);
+    set_text(document_, "ml-description", markup(entry.description));
 
     // Title or Inline Rename input (Creator drills)
     if (lobby_renaming_ && entry.isCreator) {
@@ -1462,15 +1995,13 @@ void PlayerScreens::update_lobby()
                              html_escape(entry.fullName)));
     } else {
         set_text(document_, "ml-title-row",
-                 std::format("<h1 id='ml-title' class='es-text'>{}</h1>", markup(active->name)));
+                 std::format("<h2 id='ml-title'>{}</h2>", markup(active->name)));
     }
 
     // Facts & Icon Tools
     std::string facts_rml;
-    if (plan.count > 0) {
-        facts_rml += std::format("<span>{}</span>",
-                                 format_count_word(plan.count, plan.people ? "bot" : "target",
-                                                   plan.people ? "bots" : "targets"));
+    if (plan.count > 0 && !plan.people) {
+        facts_rml += std::format("<span>{}</span>", format_count_word(plan.count, "target", "targets"));
     }
     if (plan.spots > 0 && plan.spots != plan.count) {
         facts_rml += std::format("<span>{}</span>", format_count_word(plan.spots, "spot", "spots"));
@@ -1488,28 +2019,26 @@ void PlayerScreens::update_lobby()
         facts_rml += std::format("<span>Played <b class='es-text'>{}</b></span>",
                                  markup(av::sim::format_hours_played(played_s)));
     }
-    facts_rml += "<div class='ml-tools'>";
+    set_text(document_, "ml-facts", facts_rml);
+    std::string tools_rml;
     if (plan.map && !plan.map->empty()) {
-        facts_rml += std::format(
-            "<button action='ml-full' class='ml-tool-btn {}'><img src='/{}' class='ml-tool-ic'/></button>",
-            lobby_full_map_ ? "es-red-wash" : "",
-            ensure_tool_icon_png(cache, "full", lobby_full_map_));
+        tools_rml += "<button action='ml-full' class='es-control'>Full map</button>";
     }
-    facts_rml += std::format(
-        "<button action='ml-fav' class='ml-tool-btn'><img src='/{}' class='ml-tool-ic'/></button>",
-        ensure_tool_icon_png(cache, "fav", active->fav));
-    facts_rml += std::format(
-        "<button action='ml-stats' class='ml-tool-btn {}'><img src='/{}' class='ml-tool-ic'/></button>",
-        lobby_stats_open_ ? "es-red-wash" : "",
-        ensure_tool_icon_png(cache, "stats", lobby_stats_open_));
+    tools_rml += std::format(
+        "<button action='ml-stats' class='es-control {}'>Stats</button>",
+        lobby_stats_open_ ? "es-red-wash" : "");
+    tools_rml += std::format(
+        "<button action='ml-fav' class='es-control' aria-pressed='{}'>{}</button>",
+        active->fav ? "true" : "false", active->fav ? "Favorited" : "Favorite");
+    if (!playlists_.empty())
+        tools_rml += "<button action='ml-add-playlist' class='es-control'>Add to playlist</button>";
     if (entry.isCreator) {
-        facts_rml += std::format(
+        tools_rml += std::format(
             "<button action='ml-rename' class='ml-tool-btn {}'><img src='/{}' class='ml-tool-ic'/></button>",
             lobby_renaming_ ? "es-red-wash" : "",
             ensure_tool_icon_png(cache, "rename", lobby_renaming_));
     }
-    facts_rml += "</div>";
-    set_text(document_, "ml-facts", facts_rml);
+    set_text(document_, "ml-tools", tools_rml);
 
     // Version Switch (Play / Explore or Easy / Hard)
     std::string vers_rml;
@@ -1541,11 +2070,11 @@ void PlayerScreens::update_lobby()
         const int next_len = lengths[std::min<int>(static_cast<int>(lengths.size()) - 1, idx + 1)];
         tweaks_rml += std::format(
             "<div class='ml-step'>"
-            "<button action='ml-len' value='{}' class='ml-step-btn es-muted' {}>&lt;</button>"
+            "<button action='ml-len' value='{}' class='ml-step-btn es-muted' aria-label='Previous value' {}><span class='menu-chevron menu-chevron-left' aria-hidden='true'></span></button>"
             "<div class='ml-step-mid'><div class='ml-step-txt'>"
             "<span class='ml-step-val {}'>{}</span>"
             "<span class='ml-step-cap es-muted'>Round</span></div></div>"
-            "<button action='ml-len' value='{}' class='ml-step-btn es-muted' {}>&gt;</button>"
+            "<button action='ml-len' value='{}' class='ml-step-btn es-muted' aria-label='Next value' {}><span class='menu-chevron' aria-hidden='true'></span></button>"
             "</div>",
             prev_len, idx <= 0 ? "disabled" : "",
             now != def_sec ? "es-red-2" : "es-text",
@@ -1585,11 +2114,11 @@ void PlayerScreens::update_lobby()
             const auto next_v = spec.choices[std::min(last_idx, idx + 1)].first;
             tweaks_rml += std::format(
                 "<div class='ml-step'>"
-                "<button action='ml-track' value='{}:{}' class='ml-step-btn es-muted' {}>&lt;</button>"
+                "<button action='ml-track' value='{}:{}' class='ml-step-btn es-muted' aria-label='Previous value' {}><span class='menu-chevron menu-chevron-left' aria-hidden='true'></span></button>"
                 "<div class='ml-step-mid'><div class='ml-step-txt'>"
                 "<span class='ml-step-val {}'>{}</span>"
                 "<span class='ml-step-cap es-muted'>{}</span></div></div>"
-                "<button action='ml-track' value='{}:{}' class='ml-step-btn es-muted' {}>&gt;</button>"
+                "<button action='ml-track' value='{}:{}' class='ml-step-btn es-muted' aria-label='Next value' {}><span class='menu-chevron' aria-hidden='true'></span></button>"
                 "</div>",
                 spec.key, prev_v, idx <= 0 ? "disabled" : "",
                 now != spec.def ? "es-red-2" : "es-text",
@@ -1600,11 +2129,11 @@ void PlayerScreens::update_lobby()
     if (av::sim::is_aim_rush_card(entry.code)) {
         tweaks_rml += std::format(
             "<div class='ml-step'>"
-            "<button action='ml-ar-bots' value='{}' class='ml-step-btn es-muted' {}>&lt;</button>"
+            "<button action='ml-ar-bots' value='{}' class='ml-step-btn es-muted' aria-label='Previous value' {}><span class='menu-chevron menu-chevron-left' aria-hidden='true'></span></button>"
             "<div class='ml-step-mid'><div class='ml-step-txt'>"
             "<span class='ml-step-val {}'>{}</span>"
             "<span class='ml-step-cap es-muted'>Bots</span></div></div>"
-            "<button action='ml-ar-bots' value='{}' class='ml-step-btn es-muted' {}>&gt;</button>"
+            "<button action='ml-ar-bots' value='{}' class='ml-step-btn es-muted' aria-label='Next value' {}><span class='menu-chevron' aria-hidden='true'></span></button>"
             "</div>"
             "<button action='ml-ar-mirror' class='ml-flag'>"
             "<span class='ml-step-val {}'>{}</span>"
@@ -1639,7 +2168,7 @@ void PlayerScreens::update_lobby()
             const std::string sec_cap = (entry.buyMenu && guns.main && guns.side != guns.ownSide)
                 ? std::format("Start + {}", av::sim::lobby_weapon_name(guns.side))
                 : std::string("Start weapon");
-            gun_btn->SetInnerRML(std::format(
+            set_text(document_, "ml-gun-btn", std::format(
                 "{}<div class='ml-step-txt'><span class='ml-step-val {}'>{}</span>"
                 "<span class='ml-step-cap es-muted'>{}</span></div>"
                 "<img id='ml-gun-chev' src='/{}' class='ml-gun-chev'/>",
@@ -1698,7 +2227,7 @@ void PlayerScreens::update_lobby()
                 "<button action='ml-gun' value='reset' class='ml-gun-reset es-soft' {}>Use drill weapon</button>"
                 "</div>",
                 customized ? "" : "disabled");
-            gun_pop->SetInnerRML(cols_rml);
+            set_text(document_, "ml-gun-popup", cols_rml);
         }
     }
 
@@ -1731,15 +2260,13 @@ void PlayerScreens::update_lobby()
             const std::string rank_cls = "es-rank-" + rank_id;
             const auto prev_r = av::sim::lobby_rank_ids[std::max(0, idx - 1)];
             const auto next_r = av::sim::lobby_rank_ids[std::min(9, idx + 1)];
-            const char* sub_cap = !info.healFrom.empty()
-                ? "Instant heal"
-                : (info.eligible ? "Enemy rank" : "Only you shoot");
-            rank_el->SetInnerRML(std::format(
-                "<button action='ml-rank' value='{}' class='ml-step-btn es-muted' {}>&lt;</button>"
+            const char* sub_cap = info.eligible ? "Enemy rank" : "Only you shoot";
+            set_text(document_, "ml-rank-step", std::format(
+                "<button action='ml-rank' value='{}' class='ml-step-btn es-muted' aria-label='Previous value' {}><span class='menu-chevron menu-chevron-left' aria-hidden='true'></span></button>"
                 "<div class='ml-step-mid ml-rank-mid'>{}<div class='ml-step-txt'>"
                 "<span class='ml-step-val {}'>{}</span>"
                 "<span class='ml-step-cap es-muted'>{}</span></div></div>"
-                "<button action='ml-rank' value='{}' class='ml-step-btn es-muted' {}>&gt;</button>",
+                "<button action='ml-rank' value='{}' class='ml-step-btn es-muted' aria-label='Next value' {}><span class='menu-chevron' aria-hidden='true'></span></button>",
                 prev_r, (!info.eligible || idx <= 0) ? "disabled" : "",
                 rank_img,
                 info.eligible ? rank_cls : "es-muted",
@@ -1811,7 +2338,128 @@ void PlayerScreens::update_lobby()
         set_text(document_, "ml-stats-pan", stats_rml);
     }
 
-    sync_lobby_launch_config();
+    update_lobby_board(&entry);
+}
+
+void PlayerScreens::update_lobby_board(const av::sim::LobbyDrillEntry* entry)
+{
+    if (lobby_board_request_.valid() && lobby_board_request_.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
+        LobbyBoard board{nullptr, lobby_board_token_};
+        try { board.scores = lobby_board_request_.get(); }
+        catch (const std::exception& error) { av::log(av::LogLevel::warning, std::string("Leaderboard failed: ") + error.what()); }
+        // A failed reload keeps the scores already on screen.
+        if (const auto it = lobby_boards_.find(lobby_board_pending_); board.scores.is_null() && it != lobby_boards_.end())
+            it->second.at = board.at;
+        else lobby_boards_[lobby_board_pending_] = std::move(board);
+    }
+    lobby_board_due_ = std::chrono::steady_clock::time_point::max();
+    if (entry && action_ != MenuAction::start) sync_lobby_launch_config();
+    const bool shown = entry && has_leaderboard(*entry);
+    toggle_hidden(document_->GetElementById("ml-board"), !shown);
+    toggle_hidden(document_->GetElementById("ml-goal"), !shown);
+    document_->GetElementById("ml-stage")->SetClass("board-on", shown);
+    if (!shown) return;
+
+    const auto& code = entry->code;
+    const bool same_drill = lobby_board_code_ == code;
+    if (!same_drill) {
+        lobby_board_code_ = code;
+        lobby_board_status_.clear();
+        workshop_play_stale_ = true;
+        if (const auto it = lobby_boards_.find(code); it != lobby_boards_.end() && it->second.scores.is_null()) lobby_boards_.erase(it);
+    }
+    const auto token = workshop_session_ ? workshop_session_->token : std::string{};
+    auto it = lobby_boards_.find(code);
+    if (it != lobby_boards_.end() && it->second.token != token) {
+        lobby_boards_.erase(it);
+        it = lobby_boards_.end();
+    }
+    const auto& capture = Menus::lobby_capture_view();
+    const bool stale = it == lobby_boards_.end() || std::chrono::steady_clock::now() >= it->second.at + std::chrono::seconds(10);
+    if (stale && (capture.empty() || capture == "watch") && !lobby_board_request_.valid()) {
+        lobby_board_pending_ = code;
+        lobby_board_token_ = token;
+        try { lobby_board_request_ = std::async(std::launch::async, [code, token] { return av::workshop::scores(code, token); }); }
+        catch (...) { it = lobby_boards_.emplace(code, LobbyBoard{nullptr, token}).first; it->second.at = std::chrono::steady_clock::now(); }
+    }
+    if (it != lobby_boards_.end() && capture.empty() && !lobby_board_request_.valid())
+        lobby_board_due_ = it->second.at + std::chrono::seconds(10);
+
+    const bool signed_in = workshop_session_ && !workshop_session_->token.empty() && workshop_session_->account_id;
+    const bool signing_in = workshop_sign_in_.valid() || workshop_identity_.valid();
+    const bool loaded = it != lobby_boards_.end() && !it->second.scores.is_null();
+    const auto* scores = loaded ? &it->second.scores : nullptr;
+    const int players = scores ? scores->at("playerCount").get<int>() : 0;
+    const auto* best = scores && signed_in && !scores->at("best").is_null() ? &scores->at("best") : nullptr;
+    const int own_rank = best ? best->at("rank").get<int>() : 0;
+    const bool full = lobby_board_full_;
+
+    const auto row_rml = [&](const nlohmann::json& row, bool own, const std::string& extra) {
+        const int rank = row.at("rank").get<int>();
+        const double seconds = row.at("seconds").get<double>();
+        const auto whole = static_cast<long long>(seconds);
+        const auto time = seconds < 60 ? std::format("{:.1f} s", seconds) : std::format("{}:{:02}", whole / 60, whole % 60);
+        std::string watch;
+        const bool run = rank <= 10 && row.contains("run") && row.at("run").is_boolean() && row.at("run").get<bool>();
+        if (full || run) {
+            watch = std::format("<span class='ml-board-watch'>{}</span>", run
+                ? std::format("<button action='ml-board-watch' place='{0}' player='{1}' score='{2}' class='es-control' aria-label='Watch {1}'>Watch</button>",
+                    rank, markup(row.at("name").get<std::string>()), row.at("score").get<double>()) : std::string{});
+        }
+        return std::format("<div class='ml-board-row{}'><span class='ml-board-rank'>#{}</span><span class='ml-board-name'>{}{}</span>{}"
+            "<span class='ml-board-score'>{}</span><span class='ml-board-time'>{}</span><span class='ml-board-acc'>{}%</span>{}</div>",
+            own ? " own" : "", rank, markup(row.at("name").get<std::string>()), own ? " (you)" : "", extra,
+            format_score(row.at("score").get<double>(), false), time,
+            std::lround(row.at("accuracy").get<double>() * 100), watch);
+    };
+
+    auto* board = document_->GetElementById("ml-board");
+    board->SetClass("full", full);
+    document_->GetElementById("ml-stage")->SetClass("board-full", full);
+    set_text(document_, "ml-board-count", players ? std::format("{} {}, last 14 days", format_score(players, false), players == 1 ? "player" : "players") : "");
+    set_text(document_, "ml-board-toggle", full ? "Close" : "Full leaderboard");
+    toggle_hidden(document_->GetElementById("ml-board-toggle"), !full && !players);
+    toggle_hidden(document_->GetElementById("ml-board-cols"), !full || !players);
+    std::string rows;
+    if (scores) {
+        const auto& top = scores->at("top");
+        for (std::size_t i = 0; i < top.size() && (full || i < 3); ++i)
+            rows += row_rml(top[i], top[i].at("rank") == own_rank, {});
+    }
+    auto* list = document_->GetElementById("ml-board-rows");
+    const float scroll = same_drill ? list->GetScrollTop() : 0.0f;
+    const bool rows_changed = set_text_if_changed(*list, rows);
+    const bool pinned = best && (full || own_rank > 3);
+    set_text(document_, "ml-board-own", pinned
+        ? row_rml(*best, true, std::format("<span class='ml-board-top'>Top {}%</span>",
+            std::max(1, static_cast<int>(std::ceil(own_rank * 100.0 / std::max(players, 1)))))) : "");
+    std::string note = lobby_board_status_;
+    if (note.empty()) {
+        if (it == lobby_boards_.end()) note = "Loading...";
+        else if (!loaded) note = "The leaderboard could not be loaded.";
+        else if (!players) note = signed_in ? "No scores yet. Finish a round to be first." : "No scores yet.";
+        else if (!signed_in && !signing_in)
+            note = menus_.account_profile_.signed_in ? "Leaderboard sign in failed. Sign out and in again at the top right." : "Sign in with Discord to get on the board.";
+        else if (signed_in && !best) note = "Finish a round to get on the board.";
+        else if (full) note = "Pauses, pre-aim aids and changed settings don't count.";
+    }
+    set_text(document_, "ml-board-note", markup(note));
+    if (full) {
+        // The header and own row make room for the scroll bar so the columns line up.
+        document_->UpdateDocument();
+        board->SetClass("scrolls", list->GetScrollHeight() > list->GetClientHeight() + 1.0f);
+        if (rows_changed) list->SetScrollTop(scroll);
+    }
+
+    auto goal = lobby_board_note_;
+    if (goal.empty() && signed_in && loaded) {
+        if (!players) goal = "Be the first on the leaderboard.";
+        else if (!best) goal = "Finish a round to get on the leaderboard.";
+        else if (own_rank == 1) goal = std::format("You're #1. Beat your {}.", format_score(best->at("score").get<double>(), false));
+        else goal = std::format("Score {} to take #1.", format_score(scores->at("top").at(0).at("score").get<double>() + 1, false));
+    }
+    if (const auto& origin = menus_.launch_config_.workshop; origin && origin->share_replay) goal += " If you finish in the top 10, your replay will be posted publicly.";
+    set_text(document_, "ml-goal", markup(goal));
 }
 
 bool PlayerScreens::handle_lobby_action(const std::string& action, Rml::Element* element)
@@ -1822,8 +2470,66 @@ bool PlayerScreens::handle_lobby_action(const std::string& action, Rml::Element*
     const fs::path dir = lobby_data_dir();
     const std::string val = element->GetAttribute<Rml::String>("value", {});
 
+    if (action == "practice-share-lineup" || action == "practice-import-lineup") {
+        if (!practice_active_ || val != practice_map_ || practice_map_.empty() ||
+            action_ != MenuAction::none || menus_.path_.empty()) return true;
+        const bool sharing = action == "practice-share-lineup";
+        const auto index = element->GetAttribute<int>("index", -1);
+        if (sharing && (index < 0 || static_cast<std::size_t>(index) >= practice_poses_.size() ||
+                        !practice_poses_[index].incendiary)) return true;
+        const auto file = pick_practice_lineup_file(static_cast<HWND>(menus_.window_), sharing);
+        if (file.empty()) return true;
+        try {
+            if (sharing) {
+                save_player_json(file, practice_lineup_file(val, practice_poses_[index]));
+            } else {
+                // A single shared pose is small. Bound the read before parsing the file.
+                std::array<char, 4097> contents;
+                std::ifstream stream(file, std::ios::binary);
+                stream.read(contents.data(), contents.size());
+                if (!stream.eof() || stream.bad()) throw std::runtime_error("Cannot read lineup file");
+                const auto pose = read_practice_lineup_file(
+                    nlohmann::json::parse(contents.data(), contents.data() + stream.gcount()), val);
+                if (!pose) {
+                    menus_.error(t("Choose an AIMVAL lineup for this map."));
+                    return true;
+                }
+                if (std::ranges::any_of(practice_poses_, [&](const PracticePose& saved) {
+                    return saved.incendiary && saved.feet == pose->feet &&
+                           std::remainder(saved.view.yaw, 2 * std::numbers::pi) == pose->view.yaw &&
+                           saved.view.pitch == pose->view.pitch;
+                })) {
+                    menus_.error(t("This lineup is already saved."));
+                    return true;
+                }
+                const auto folder = menus_.path_.parent_path() / "practice-positions" / val;
+                const auto destination = folder / std::format("{}-{}.json",
+                    std::chrono::system_clock::now().time_since_epoch().count(), GetCurrentProcessId());
+                save_player_json(destination, practice_lineup_file(val, *pose));
+                document_->GetElementById("practice-detail")->RemoveAttribute("data-map");
+            }
+            menus_.error({});
+        } catch (const std::exception&) {
+            menus_.error(sharing ? t("Could not share this lineup.") : t("Could not import this lineup."));
+        }
+        return true;
+    }
+
     if (handle_playlist_action(action, element)) return true;
 
+    if (action == "ml-board-full") {
+        lobby_board_full_ = !lobby_board_full_;
+        return true;
+    }
+    if (action == "ml-board-watch") {
+        if (workshop_play_.valid() || action_ != MenuAction::none) return true;
+        try {
+            watch_workshop_run(lobby_board_code_, element->GetAttribute<int>("place", 0),
+                element->GetAttribute<Rml::String>("player", ""), element->GetAttribute<double>("score", 0));
+            lobby_board_status_ = "Loading replay...";
+        } catch (const std::exception& error) { lobby_board_status_ = std::string("Could not play the replay: ") + error.what(); }
+        return true;
+    }
     if (action == "ml-toggle-map") {
         if (lobby_menu_ == "map" && lobby_picker_closing_) {
             // Rapid reversal reopens from the displayed wipe progress.
@@ -1838,7 +2544,6 @@ bool PlayerScreens::handle_lobby_action(const std::string& action, Rml::Element*
         }
         lobby_menu_ = "map";
         lobby_picker_closing_ = false;
-        lobby_hovered_map_.clear();
         Menus::configure_lobby_capture({});
         return true;
     }
@@ -1911,6 +2616,8 @@ bool PlayerScreens::handle_lobby_action(const std::string& action, Rml::Element*
         lobby_picks_.sel = val;
         lobby_picks_.at[lobby_picks_.map] = val;
         lobby_renaming_ = false;
+        // Duels sits where the drill's weapon, rank and leaderboard show.
+        lobby_duels_open_ = false;
         lobby_menu_.clear();
         lobby_nav_fade_pending_ = true;
         av::sim::save_lobby_picks(dir / "lobby-picks.json", lobby_picks_);
@@ -1934,6 +2641,26 @@ bool PlayerScreens::handle_lobby_action(const std::string& action, Rml::Element*
     if (action == "ml-stats-close") {
         lobby_stats_open_ = false;
         Menus::configure_lobby_capture({});
+        return true;
+    }
+    if (action == "ml-add-playlist") {
+        auto playlist = std::ranges::find(playlists_, playlist_selected_, &av::sim::Playlist::id);
+        if (playlist == playlists_.end() && !playlists_.empty()) playlist = playlists_.begin();
+        const auto group = std::ranges::find(lobby_groups_, lobby_picks_.sel, &av::sim::LobbyDrillGroup::key);
+        if (playlist != playlists_.end() && group != lobby_groups_.end()) {
+            playlist->items.push_back({group->code, 1});
+            av::sim::save_playlists(dir / "es-playlists-v1.json", playlists_);
+            if (auto* button = document_->QuerySelector("[action=ml-add-playlist]"))
+                button->SetInnerRML(markup("Added to " + playlist->name));
+            return false;
+        }
+        return true;
+    }
+    if (action == "ml-card-star") {
+        if (const auto group = std::ranges::find(lobby_groups_, val, &av::sim::LobbyDrillGroup::key); group != lobby_groups_.end()) {
+            av::sim::toggle_lobby_favorite(*group, menus_.settings_.favorites);
+            menus_.save();
+        }
         return true;
     }
     if (action == "ml-fav") {
@@ -2176,6 +2903,11 @@ bool PlayerScreens::handle_lobby_keydown(Rml::Event& event)
 bool PlayerScreens::dismiss_lobby_overlay()
 {
     if (screen_ != Screen::drills) return false;
+    if (lobby_full_map_) {
+        lobby_full_map_ = false;
+        toggle_hidden(document_->GetElementById("drills-full-map"), true);
+        return true;
+    }
     if (lobby_renaming_) {
         lobby_renaming_ = false;
         update_ = true;
@@ -2196,6 +2928,11 @@ bool PlayerScreens::dismiss_lobby_overlay()
         update_ = true;
         return true;
     }
+    if (lobby_board_full_ && !home_active_ && lobby_picks_.map != "Playlists") {
+        lobby_board_full_ = false;
+        update_ = true;
+        return true;
+    }
     if (lobby_picks_.map == "Playlists" && (playlist_summary_ || playlist_history_open_)) {
         leave_playlist_history();
         update_ = true;
@@ -2212,18 +2949,5 @@ bool PlayerScreens::dismiss_lobby_overlay()
     return false;
 }
 
-
-void PlayerScreens::handle_lobby_hover(Rml::Element* element)
-{
-    if (screen_ != Screen::drills || lobby_menu_ != "map" || lobby_picker_closing_ || !element) {
-        return;
-    }
-    for (auto* el = element; el; el = el->GetParentNode()) {
-        if (el->HasAttribute("data-preview-map")) {
-            lobby_hovered_map_ = el->GetAttribute<Rml::String>("data-preview-map", {});
-            return;
-        }
-    }
-}
 
 } // namespace aimval

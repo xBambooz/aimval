@@ -84,7 +84,8 @@ std::optional<bool> column_optional_bool(sqlite3_stmt* row, int column)
 int user_version(sqlite3* db)
 {
     Query query(db, "PRAGMA user_version");
-    if (sqlite3_step(query.statement) != SQLITE_ROW) return 0;
+    const int code = sqlite3_step(query.statement);
+    if (code != SQLITE_ROW) check(db, code);
     return sqlite3_column_int(query.statement, 0);
 }
 
@@ -171,10 +172,34 @@ void migrate_duel_rounds(sqlite3* db)
     }
 }
 
-void require_schema(sqlite3* db)
+constexpr auto sceneColumns =
+    "session, map_generation, scene, scene_id, bot, won, skipped, outcome, map, opponent,"
+    " damage_dealt, damage_taken, hits_head, hits_body, hits_legs,"
+    " reaction_ms, ttk_ms, first_shot, counter_strafe, played_at";
+
+void write_transaction(sqlite3* db, auto write)
 {
     exec(db, "BEGIN IMMEDIATE");
     try {
+        write();
+        exec(db, "COMMIT");
+    } catch (...) {
+        sqlite3_exec(db, "ROLLBACK", nullptr, nullptr, nullptr);
+        throw;
+    }
+}
+
+void require_schema(sqlite3* db)
+{
+    // Let readers open during a background save. A version stamp alone can hide missing columns or indexes.
+    if (user_version(db) >= 2) {
+        static const auto probe = std::string("SELECT end_reason FROM runs INDEXED BY drill_records LIMIT 0;"
+                                              "SELECT ") + sceneColumns + " FROM duel_rounds LIMIT 0";
+        const int code = sqlite3_exec(db, probe.c_str(), nullptr, nullptr, nullptr);
+        if (code == SQLITE_OK) return;
+        if (code != SQLITE_ERROR) check(db, code);
+    }
+    write_transaction(db, [&] {
         exec(db,
             "CREATE TABLE IF NOT EXISTS runs ("
             " id INTEGER PRIMARY KEY, played_at TEXT DEFAULT CURRENT_TIMESTAMP,"
@@ -188,14 +213,7 @@ void require_schema(sqlite3* db)
         }
         migrate_duel_rounds(db);
         if (user_version(db) < 2) exec(db, "PRAGMA user_version = 2");
-        exec(db, "COMMIT");
-    } catch (...) {
-        try {
-            exec(db, "ROLLBACK");
-        } catch (...) {
-        }
-        throw;
-    }
+    });
 }
 
 DuelSceneRecord read_scene(sqlite3_stmt* row)
@@ -226,11 +244,6 @@ DuelSceneRecord read_scene(sqlite3_stmt* row)
     record.playedAt = column_text(row, 19);
     return record;
 }
-
-constexpr auto sceneColumns =
-    "session, map_generation, scene, scene_id, bot, won, skipped, outcome, map, opponent,"
-    " damage_dealt, damage_taken, hits_head, hits_body, hits_legs,"
-    " reaction_ms, ttk_ms, first_shot, counter_strafe, played_at";
 
 } // namespace
 
@@ -304,6 +317,15 @@ void DrillHistory::append_duel(const DuelSceneInput& round)
     if (sqlite3_step(query.statement) != SQLITE_DONE) throw std::runtime_error(sqlite3_errmsg(db_));
 }
 
+void DrillHistory::append_duels(std::span<const DuelSceneInput> rounds)
+{
+    if (rounds.empty()) return;
+    if (rounds.size() == 1) return append_duel(rounds.front());
+    write_transaction(db_, [&] {
+        for (const auto& round : rounds) append_duel(round);
+    });
+}
+
 std::array<DuelStats, 2> DrillHistory::duel_stats() const
 {
     // Win rate uses all played scenes, including skips. Timing averages exclude skips.
@@ -327,8 +349,13 @@ std::array<DuelStats, 2> DrillHistory::duel_stats() const
 
 std::vector<DuelSceneRecord> DrillHistory::duel_history(std::size_t limit) const
 {
+    // Rank recent inserts first without adding an index to size-limited backups.
+    // LIMIT -1 keeps the reverse scan without discarding out-of-order timestamps.
     const auto sql = std::string("SELECT ") + sceneColumns +
-        " FROM duel_rounds ORDER BY played_at DESC, rowid DESC LIMIT ?1";
+        " FROM duel_rounds WHERE rowid IN ("
+        " SELECT id FROM (SELECT rowid AS id, played_at FROM duel_rounds ORDER BY rowid DESC LIMIT -1)"
+        " ORDER BY played_at DESC, id DESC LIMIT ?1)"
+        " ORDER BY played_at DESC, rowid DESC";
     Query query(db_, sql.c_str());
     query.integer(1, static_cast<std::int64_t>(limit));
     std::vector<DuelSceneRecord> rows;
@@ -500,15 +527,22 @@ std::map<std::string, double, std::less<>> DrillHistory::rank_bests(
     Query query(db_, timed
         ? "SELECT rank, MIN(time) FROM runs WHERE drill=?1 AND end_reason='cleared'"
           " AND time BETWEEN ?2 AND ?3 GROUP BY rank"
-        : "SELECT rank, MAX(score) FROM runs WHERE drill=?1"
-          " AND score BETWEEN ?2 AND ?3 GROUP BY rank");
+        // Seek to the next rank in drill_records, then read its first finite score.
+        : "WITH RECURSIVE ranks(name) AS ("
+          " SELECT MIN(rank) FROM runs WHERE drill=?1"
+          " UNION ALL SELECT (SELECT MIN(rank) FROM runs WHERE drill=?1 AND rank>r.name)"
+          " FROM ranks r WHERE r.name IS NOT NULL)"
+          " SELECT name, (SELECT MAX(score) FROM runs WHERE drill=?1 AND rank=r.name"
+          " AND score BETWEEN ?2 AND ?3) FROM ranks r WHERE name IS NOT NULL");
     query.text(1, drillId);
     query.real(2, std::numeric_limits<double>::lowest());
     query.real(3, std::numeric_limits<double>::max());
     std::map<std::string, double, std::less<>> best;
     int code;
     while ((code = sqlite3_step(query.statement)) == SQLITE_ROW) {
-        best.emplace(column_text(query.statement, 0), sqlite3_column_double(query.statement, 1));
+        if (const auto value = column_optional_real(query.statement, 1)) {
+            best.emplace(column_text(query.statement, 0), *value);
+        }
     }
     if (code != SQLITE_DONE) throw std::runtime_error(sqlite3_errmsg(db_));
     return best;
@@ -525,8 +559,14 @@ std::optional<double> DrillHistory::RunSummary::value(bool timed) const
 std::vector<DrillHistory::RunSummary> DrillHistory::drill_runs(std::string_view drillId,
                                                                std::size_t limit) const
 {
-    Query query(db_, "SELECT id, drill, rank, score, time, COALESCE(played_at, ''), end_reason"
-                     " FROM runs WHERE drill=?1 ORDER BY id DESC LIMIT ?2");
+    // After a round the newest row normally belongs to this drill. Keep both reads in one snapshot.
+    Query query(db_, limit == 1
+        ? "SELECT id, drill, rank, score, time, COALESCE(played_at, ''), end_reason"
+          " FROM runs WHERE id=COALESCE("
+          " (SELECT id FROM runs WHERE id=(SELECT MAX(id) FROM runs) AND drill=?1),"
+          " (SELECT MAX(id) FROM runs WHERE drill=?1)) LIMIT ?2"
+        : "SELECT id, drill, rank, score, time, COALESCE(played_at, ''), end_reason"
+          " FROM runs WHERE drill=?1 ORDER BY id DESC LIMIT ?2");
     query.text(1, drillId);
     query.integer(2, static_cast<std::int64_t>(limit));
     std::vector<RunSummary> rows;

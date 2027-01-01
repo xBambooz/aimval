@@ -11,6 +11,8 @@
 #include <algorithm>
 #include <cmath>
 #include <filesystem>
+#include <numeric>
+#include <set>
 #include <stdexcept>
 #include <string>
 #include <string_view>
@@ -977,22 +979,86 @@ TEST_CASE("Creator import keeps peek spots, runner spots and random peeks stable
 
 TEST_CASE("Creator preserves weighted flash peeks")
 {
-    auto drill = av::sim::new_drill();
-    auto bot = av::sim::new_bot("peek", point(0, 0, -3));
-    bot["peekStrafe"] = "random";
-    bot["flash"]["on"] = true;
-    bot["flash"]["chance"] = 75;
-    bot["flash"]["agent"] = "breach";
-    bot["flash"]["target"] = {{"x", 2}, {"z", -4}};
-    drill["items"].push_back(bot);
-    for (int pass = 0; pass < 2; ++pass) {
-        const auto scene = av::sim::parse_drill(av::sim::export_scenario(drill), "flash");
-        REQUIRE(scene.doc.extras["dispatchers"][0]["routes"].size() == 8);
-        drill = av::sim::import_drill(scene);
-        CHECK(drill["items"][0]["peekStrafe"] == "random");
-        CHECK(drill["items"][0]["flash"]["on"] == true);
-        CHECK(drill["items"][0]["flash"]["chance"] == 75);
-        CHECK(drill["items"][0]["flash"]["agent"] == "breach");
+    for (const auto* order : {"together", "inOrder", "waves"}) {
+        for (int percent = 5; percent <= 100; percent += 5) {
+            CAPTURE(order);
+            CAPTURE(percent);
+            auto drill = av::sim::new_drill();
+            auto bot = av::sim::new_bot("peek", point(0, 0, -3));
+            bot["peekStrafe"] = "random";
+            bot["flash"] = {{"on", true}, {"chance", percent}, {"agent", "breach"},
+                {"target", {{"x", 2}, {"z", -4}}}};
+            drill["items"].push_back(bot);
+            if (std::string_view(order) == "waves") {
+                av::sim::enable_waves(drill);
+            } else {
+                drill["round"]["order"] = order;
+            }
+            const int divisor = std::gcd(100, percent);
+            for (int pass = 0; pass < 2; ++pass) {
+                CAPTURE(pass);
+                const auto exported = av::sim::export_scenario(drill);
+                const auto& doc = exported["scene"]["doc"];
+                const auto& routes = doc["dispatchers"][0]["routes"];
+                REQUIRE(routes.size() == 2 * 100 / divisor);
+                std::set<std::string> templates;
+                std::set<std::string> flashers;
+                for (const auto& actor : doc["actors"]) {
+                    for (const auto& behavior : actor["behaviors"]) {
+                        if (behavior.contains("flashStops")) flashers.insert(actor["id"]);
+                    }
+                }
+                int flashes = 0;
+                for (const auto& route : routes) {
+                    const auto id = route["templateId"].get<std::string>();
+                    templates.insert(id);
+                    if (flashers.contains(id)) ++flashes;
+                }
+                CHECK(flashes == 2 * percent / divisor);
+                const bool quarter_step = percent % 25 == 0;
+                CHECK(flashers.size() == (quarter_step ? 2 * percent / divisor : 2));
+                CHECK(templates.size() == (quarter_step ? routes.size() : 4));
+                CHECK(doc["actors"].size() == templates.size());
+
+                drill = av::sim::import_drill(av::sim::parse_drill(exported, "flash"));
+                REQUIRE(drill["items"].size() == 1);
+                const auto& imported = drill["items"][0];
+                CHECK(imported["peekStrafe"] == "random");
+                CHECK(imported["flash"]["on"] == true);
+                CHECK(imported["flash"].value("chance", 100) == percent);
+                CHECK(imported["flash"]["agent"] == "breach");
+            }
+        }
+    }
+}
+
+TEST_CASE("Creator preserves flash weights for multiple bots in a shared queue")
+{
+    for (const auto* goal : {"score", "clear"}) {
+        CAPTURE(goal);
+        auto drill = av::sim::new_drill();
+        drill["round"]["order"] = "inOrder";
+        drill["round"]["goal"] = goal;
+        auto runner = av::sim::new_bot("cross", point(0, 0, -3));
+        runner["flash"]["on"] = true;
+        runner["flash"]["chance"] = 5;
+        drill["items"].push_back(runner);
+        auto rusher = av::sim::new_bot("patrol", point(4, 0, -3));
+        rusher["flash"]["on"] = true;
+        rusher["flash"]["chance"] = 95;
+        drill["items"].push_back(rusher);
+        drill["items"].push_back(av::sim::new_bot("still", point(-4, 0, -3)));
+
+        const auto exported = av::sim::export_scenario(drill);
+        const auto& doc = exported["scene"]["doc"];
+        CHECK(doc["actors"].size() == 5);
+        CHECK(doc["dispatchers"][0]["routes"].size() == (std::string_view(goal) == "clear" ? 3 : 41));
+        const auto imported = av::sim::import_drill(av::sim::parse_drill(exported, "flash-queue"));
+        REQUIRE(imported["items"].size() == 3);
+        CHECK(imported["round"]["order"] == "inOrder");
+        CHECK(imported["items"][0]["flash"]["chance"] == 5);
+        CHECK(imported["items"][1]["flash"]["chance"] == 95);
+        CHECK(imported["items"][2]["move"] == "still");
     }
 }
 
@@ -1015,7 +1081,7 @@ TEST_CASE("Creator import round trips every shipped creator scenario")
     for (const auto* name : {"creator-fracture-drill-300-hp-tracking",
              "creator-fracture-drill-hold-a-site", "creator-haven-a-long-hold", "creator-icebox-hold-site",
              "creator-sunset-drill-top-mid-holding"}) {
-        CAPTURE(name);
+        CAPTURE(std::string_view{name});
         const auto scenario = std::filesystem::path(AV_UPSTREAM_DIR) / "scenarios"
             / (std::string(name) + ".json");
         if (!std::filesystem::exists(scenario)) {
@@ -1731,4 +1797,35 @@ TEST_CASE("Creator Hunter v1 and v2 round trip, toHunter2 and walk grid")
     REQUIRE(exportedReplay->walk.has_value());
     REQUIRE(exportedReplay->gridKey.has_value());
     CHECK(exportedReplay->gridKey->find(":w") != std::string::npos);
+}
+
+TEST_CASE("sim_studio: bots with no look are drawn as a stable random agent")
+{
+    std::set<std::string_view> seen;
+    for (std::uint32_t actor = 1; actor <= 200; ++actor) {
+        const auto agent = av::sim::random_drill_agent(7, actor);
+        CHECK(agent == av::sim::random_drill_agent(7, actor));
+        CHECK(agent != "bot");
+        seen.insert(agent);
+    }
+    CHECK(seen.size() > 20);
+}
+
+TEST_CASE("sim_studio: every random drill agent has a body pack")
+{
+    const auto packs = std::filesystem::path(AV_TEST_SOURCE_ROOT) / "content/agents";
+    if (!std::filesystem::exists(packs / "default.pack")) {
+        MESSAGE("agent packs are not installed");
+        return;
+    }
+    std::set<std::string_view> seen;
+    for (std::uint32_t actor = 0; actor < 5000; ++actor)
+        seen.insert(av::sim::random_drill_agent(7, actor));
+    CHECK(seen.size() == 29); // every name in kAgents
+    for (const auto agent : seen) {
+        CAPTURE(agent);
+        // The renderer draws "phoenix" with default.pack.
+        const auto pack = agent == "phoenix" ? std::string("default") : std::string(agent);
+        CHECK(std::filesystem::exists(packs / (pack + ".pack")));
+    }
 }

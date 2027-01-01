@@ -6,29 +6,49 @@
 #include "av/render/render_mt/render_jobs.hpp"
 #include "buy_menu_input.hpp"
 #include "combat_report.hpp"
+#include "moderation.hpp"
+#include "duel_preview.hpp"
+#include "agents/agent_data.hpp"
 #include "agent_death_presentation.hpp"
 #include "death_camera.hpp"
 #ifdef AIMVAL_FRAME_WARP
 #include "frame_warp.hpp"
 #endif
 #include "drill_session.hpp"
+#include "actor_actions.hpp"
+#include "practice_lineups.hpp"
 #include "drill_draw.hpp"
+#include "drill_render_shape_policy.hpp"
 #include "agent_world_fx.hpp"
-#include "rope_visual.hpp"
+#include "agent_cue_player.hpp"
+#include "hush_world_fx.hpp"
+#include "jett_world_fx.hpp"
+#include "reyna_world_fx.hpp"
+#include "neon_world_fx.hpp"
+#include "raze_world_fx.hpp"
+#include "iso_world_fx.hpp"
 #include "ingame_hud.hpp"
+#include "replay_bar.hpp"
 #include "kill_banner.hpp"
+#include "map_use_prompt.hpp"
 #include "loading_motion.hpp"
 #include "map_offscreen.hpp"
 #include "map_session.hpp"
+#include "rope_visual.hpp"
 #include "online_session.hpp"
+#include "observed_presentation.hpp"
 #include "discord_presence.hpp"
 
+#include "av/core/file_layers.hpp"
 #include "av/core/clock.hpp"
 #include "av/core/json.hpp"
 #include "av/core/log.hpp"
 #include "av/input/raw_input.hpp"
+#include "av/net/map_assets.hpp"
+#include "av/net/transport.hpp"
 #include "av/render/d3d11_renderer.hpp"
 #include "crosshair.hpp"
+#include "crosshair_profile.hpp"
 #include "observer_crosshair.hpp"
 
 #include "overlay.hpp"
@@ -48,7 +68,9 @@
 #include <fstream>
 #include <functional>
 #include <future>
+#include <glm/ext/matrix_transform.hpp>
 #include <glm/geometric.hpp>
+#include <glm/gtc/type_ptr.hpp>
 #include <limits>
 #include <map>
 #include <numeric>
@@ -84,7 +106,7 @@ struct Frame {
     av::ViewmodelInput weapon;
     std::shared_ptr<av::Viewmodel> viewmodel;
     av::CrosshairInput hud;
-    std::shared_ptr<const nlohmann::json> observed_profile;
+    std::shared_ptr<const nlohmann::json> crosshair_profile;
     bool observing{};
     bool arenaWaiting{}, arenaFighting{};
     std::vector<av::sim::HitShape> shapes;
@@ -92,17 +114,33 @@ struct Frame {
     // static shapes the old player_pose call produced, for the before overlay.
     std::vector<av::sim::HitShape> test_shapes;
     std::vector<av::sim::HitShape> test_static_shapes;
+    // Pins non-static string_views in online agent instances across frame moves/overlap.
+    std::array<std::shared_ptr<const std::string>, 2> duel_look_storage;
+    std::vector<std::shared_ptr<const std::string>> drill_appearance_storage;
     std::vector<av::agents::Instance> agents;
-    // Owns the opponent's skin ids while agents holds views into them.
-    av::net::SlotSkins remote_skins;
     std::vector<DrillTracer> tracers;
     std::vector<DrillDecal> decals;
     std::vector<av::sim::DrillFlashThrow> flash_throws;
     std::vector<CloudburstVisual> clouds;
-    // Map ropes deformed by the players hanging on them, built once per frame.
-    std::vector<RopeVisual> ropes;
+    std::vector<JettCloud> jett_clouds;
+    std::int64_t jett_tick{};
+    std::array<ReynaWorld, 2> reyna_world; // the viewer, then the opponent
+    std::int64_t reyna_source_tick{};
+    std::array<NeonWorld, 2> neon_world;
+    std::int64_t neon_tick{};
+    std::array<RazeWorld, 2> raze_world;
+    std::int64_t raze_source_tick{};
+    std::int64_t iso_tick = -1;
+    std::optional<std::pair<std::uint32_t, std::uint32_t>> iso_duel;
+    std::vector<IsoActor> iso_actors;
     std::int64_t drill_tick{};
     av::sim::AbilityState abilities;
+    std::array<av::sim::HushWorld, 2> hush_world; // the viewer, then the opponent
+    std::int64_t hush_tick{};
+    std::optional<av::net::DeathmatchBoundary> deathmatch_boundary;
+    std::optional<av::net::DeathmatchWallState> deathmatch_walls;
+    std::vector<HushBody> hush_bodies; // bones filled in once the agents are posed
+    std::optional<MapDrawGeometry> map_geometry;
     av::sim::DrillSpecialView special;
     std::vector<ShieldBot> living_bots;
     std::string smoke_text;
@@ -111,17 +149,22 @@ struct Frame {
     bool nearsight = false;
     std::shared_ptr<const av::sim::FlashRules> flash_rules;
     std::vector<DrillHitBurst> bursts;
+    std::optional<PredictedSparkFrame> predicted_sparks;
     std::vector<DrillBloodImpact> blood_impacts;
-    std::vector<BloodAnchorPose> blood_anchors;
+    std::vector<ActorHitPose> blood_anchors;
+    const av::sim::DrillBodies* exact_hit_bodies{};
     std::uint64_t effects_epoch{};
     std::vector<DrillKillEvent> kills;
-    std::string kill_skin;
+    std::string kill_skin, viewmodel_skin, viewmodel_weapon, requested_viewmodel_skin;
+    std::uint64_t viewpoint_actor{};
     bool kill_banner{};
     std::optional<CombatReport> combat_report;
     std::optional<double> death_age;
     float fade{};
     std::optional<DamageIndicator> damage_indicator;
     IngameHudData ingame_hud;
+    std::shared_ptr<const av::sim::ThrowPath> practice_preview;
+    std::optional<ReplayBar> replay;
     double drill_seconds{};
     // Render time on the session clock, for agent animation (drill_seconds steps per tick).
     double agent_seconds{-1};
@@ -129,23 +172,32 @@ struct Frame {
     bool script_target{};
     unsigned script_shots{};
     unsigned hit_roll_stage{};
-    std::string room_status;
+    std::string room_status;  // spectator line
+    MatchTitle match_title;
+    Menus::PlayerMenu player_menu;
+    bool online_frame{};
     bool room_ready{};
     std::optional<av::net::Tick> duel_smoke_tick;
     OverlayNetworkStats network_stats;
     std::optional<av::net::ShotView> remote_view;
+    std::optional<DisplayedDuelTarget> prediction_target;
+    // The immutable bodies definition is loaded once before the render thread
+    // starts and lives until that thread is stopped.
+    const av::sim::DrillBodies* prediction_target_bodies{};
+    bool prediction_target_drawn{};
     // Dev aid (AIMVAL_FRAME_DUMP with --auto-walk): numbered PNG of this frame.
     std::optional<unsigned> dump_index;
     std::uint64_t buy_requested_at{};
 };
 
 void place_agent_head(av::agents::Instance& agent, std::span<const av::sim::HitShape> shapes,
-                      const av::sim::DrillBodies& bodies)
+                      const av::sim::DrillBodies& bodies, bool compact_skulls = false)
 {
     unsigned head = 0;
     for (std::size_t i = 0; i < shapes.size(); ++i) {
         const auto& shape = shapes[i];
-        if (shape.zone == av::sim::HitZone::head && bodies.is_skull(i) && head < agent.head.size()) {
+        if (shape.zone == av::sim::HitZone::head && (compact_skulls || bodies.is_skull(i)) &&
+            head < agent.head.size()) {
             const auto axis = shape.orientation * av::sim::Vec3(0, 1, 0);
             agent.head[head++] = {glm::vec3(shape.center), glm::vec3(axis),
                                   float(shape.radius), float(shape.halfLength)};
@@ -185,6 +237,7 @@ nlohmann::json run(Options options, const Settings& settings,
     av::RawInput input(&window);
     // Developer diagnostic only: read one WM_INPUT message at a time instead of the buffer.
     const bool standard_raw_input = std::getenv("AIMVAL_RAW_INPUT_STANDARD") != nullptr;
+    input.set_standard_retrieval(standard_raw_input);
     input.set_diagnostics(std::getenv("AIMVAL_INPUT_DIAGNOSTICS") != nullptr);
     // Keep NVAPI loaded until D3D11 has released the Reflex device.
     std::optional<av::Latency> latency_owner;
@@ -195,6 +248,12 @@ nlohmann::json run(Options options, const Settings& settings,
         : options.smoke && options.play_test ? SIZE{2560, 1440} : SIZE{};
     av::D3D11Renderer renderer(window.handle(), options.stretched, fixed_size);
     auto& latency = latency_owner.emplace(renderer.device());
+    // AMD releases its DX11 driver interface before the renderer/device unwinds,
+    // including exception paths. NVAPI keeps its existing longer lifetime.
+    struct AmdLatencyScope {
+        av::Latency& latency;
+        ~AmdLatencyScope() { latency.shutdown_amd(); }
+    } amd_latency_scope{latency};
     Overlay overlay(renderer, av::executable_folder(), settings.trace_frames);
     const bool solo = !options.online.solo.map.empty();
     const bool duel_smoke = !options.online.smoke_role.empty();
@@ -212,6 +271,8 @@ nlohmann::json run(Options options, const Settings& settings,
         }
         if (options.menu_capture == Screen::connecting) {
             menus->room_request.map = menus->selected().map;
+        } else if (options.menu_capture == Screen::server_agent_picker) {
+            menus->open_server_agent_picker();
         }
     }
     if (options.play_test) {
@@ -228,16 +289,20 @@ nlohmann::json run(Options options, const Settings& settings,
     if (baseline_enabled && (options.frames < 2 || options.frames > Results::baseline_capacity))
         throw std::runtime_error("AIMVAL_RENDER_BASELINE requires --frames 2..65536");
     Results results(std::max({pass_window, settings.trace_frames}), baseline_enabled);
+    static const bool compact_drill_render_shapes =
+        !Options::env_flag_true(std::getenv("AIMVAL_DRILL_FULL_RENDER_SHAPES"));
+    std::array<std::uint64_t, 3> drill_render_pose_counts{};
+    std::uint64_t drill_render_shapes_avoided = 0;
     results.window = pass_window;
     std::unique_ptr<av::MapGpuProfiler> pass_profiler;
     nlohmann::json live_pass_timings;
-    // Render MT visibility stage. Declared before every map so it outlives them; the
-    // draw site hands it to the map only while the threaded pipeline is active.
+    // Pools outlive maps and the render thread. Lazily create each once on the
+    // render owner, including when settings switch Lowest to Valorant at runtime.
     std::unique_ptr<av::render_mt::RenderJobPool> visibility_jobs;
-    if (options.render_mt_request) {
-        const auto config = av::render_mt::resolve(*options.render_mt_request, options.threaded,
-                                                   render_mt_installed);
-        if (av::render_mt::enabled(config.effective, av::render_mt::Stage::visibility)) {
+    std::unique_ptr<av::render_mt::RenderJobPool> pose_jobs;
+    const auto ensure_render_mt_pools = [&] {
+        const auto config = options.render_mt_selection();
+        if (!visibility_jobs && av::render_mt::enabled(config.effective, av::render_mt::Stage::visibility)) {
             av::render_mt::JobPoolConfig pool;
             pool.workers = options.render_mt_workers;
             pool.max_tasks = std::max(1u, options.render_mt_workers) * 2;
@@ -247,7 +312,17 @@ nlohmann::json run(Options options, const Settings& settings,
             av::log(av::LogLevel::info, std::format("render-mt visibility stage active: workers={}",
                                                     options.render_mt_workers));
         }
-    }
+        if (!pose_jobs && av::render_mt::enabled(config.effective, av::render_mt::Stage::animation)) {
+            av::render_mt::JobPoolConfig pool;
+            pool.workers = options.render_mt_workers;
+            pool.max_tasks = std::max(1u, options.render_mt_workers) * 2;
+            pool.min_grain = 1;
+            pool.inline_threshold = 1;
+            pose_jobs = std::make_unique<av::render_mt::RenderJobPool>(pool);
+            av::log(av::LogLevel::info, std::format("render-mt agent pose stage active: workers={}",
+                                                    options.render_mt_workers));
+        }
+    };
     std::unique_ptr<av::StaticMap> map;
     std::string loaded_map;
     std::string expected_drill_map;
@@ -265,14 +340,27 @@ nlohmann::json run(Options options, const Settings& settings,
     std::array<DrillSkin, 3> slot_skins;
     std::array<SlotLoadStatus, 3> slot_load_status;
     std::array<std::string, 3> loaded_slot_weapons;
+    struct WeaponLoad {
+        std::string skin_key, model, selected;
+        // Frozen speculative appearance hints. They do not change asset identity
+        // or grant entitlement; the live input still selects the authorized look.
+        std::array<bool, 2> warm_buddies{};
+        std::string warm_arms_agent;
+        bool observed{};
+        bool operator==(const WeaponLoad& other) const {
+            return skin_key == other.skin_key && model == other.model && selected == other.selected &&
+                observed == other.observed && (!observed || warm_arms_agent == other.warm_arms_agent);
+        }
+    };
     struct WeaponPresentation {
         DrillSkin skin;
         SlotLoadStatus status;
         std::shared_ptr<av::Viewmodel> model;
+        // The equipped choice this was loaded for. A temporary skin has no key.
+        WeaponLoad request;
     };
     std::map<std::string, WeaponPresentation, std::less<>> weapon_presentations;
     DrillSkin drill_skin;
-    SlotLoadStatus drill_skin_status;
     std::string active_skin;
     std::optional<DrillSession> drill;
     std::shared_ptr<const av::sim::FlashRules> flash_rules;
@@ -289,22 +377,39 @@ nlohmann::json run(Options options, const Settings& settings,
     std::unique_ptr<av::StaticMap> staged_online_map;
     std::optional<MapPose> staged_online_pose;
     std::string staged_online_name;
-    std::uint32_t attempted_online_load = 0;
+    std::optional<MapLoadIdentity> attempted_online_load;
     std::future<RoomConnection> connecting;
+    std::unique_ptr<QuickHostSession> active_quick_arena;
     std::future<std::unique_ptr<av::StaticMap>> map_preload;
     std::future<std::shared_ptr<av::net::MovementMap>> terrain_load;
     std::string map_preload_name;
     std::optional<std::uint64_t> connect_started;
     std::future<nlohmann::json> party_request;
     std::future<nlohmann::json> party_heartbeat;
-    // In-match all chat runs beside the menu party requests, which only run while a menu is open.
     std::future<nlohmann::json> match_chat_request;
     auto next_match_chat_poll = std::chrono::steady_clock::now();
+    struct ChatChannel {
+        LobbyChat history;
+        std::future<nlohmann::json> request;
+        std::deque<MatchChatMessage> pending;
+        std::chrono::steady_clock::time_point next_poll{};
+        std::optional<MatchChatMessage> sending;
+    } match_chat_channel, global_chat_channel;
+    std::pair<av::net::Tag, std::uint64_t> match_chat_session{}, match_chat_request_session{};
+    PlayerRankPoll player_ranks;
+    bool rank_poll_pending = false;
+    bool ranks_available = false;
+    std::string match_chat_error;
+    std::chrono::steady_clock::time_point match_chat_error_at;
+    MatchChatScope match_chat_error_scope{};
+    std::chrono::steady_clock::time_point chat_cleared_at{};
+    int chat_clear_generation{};
     bool match_chat_was_open = false;
     // Dev aid for the match chat check: AIMVAL_TEST_MATCH_CHAT sends one line once chat is ready.
     const char* test_match_chat = std::getenv("AIMVAL_TEST_MATCH_CHAT");
     bool test_match_chat_sent = false;
     std::string party_operation;
+    bool party_pick_agent = false;
     bool update_restart_pending = false;
     auto next_party_refresh = std::chrono::steady_clock::now();
     auto next_party_heartbeat = next_party_refresh;
@@ -313,6 +418,7 @@ nlohmann::json run(Options options, const Settings& settings,
     std::optional<std::chrono::steady_clock::time_point> duel_smoke_round;
     std::mutex displayed_mutex;
     std::optional<av::net::ShotView> displayed;
+    std::optional<DisplayedDuelTarget> displayed_target;
     std::optional<DrillAudio> audio;
     // Rope audio edges: attach and detach once per change, slide on a speed scaled cadence.
     bool rope_attached_audio = false;
@@ -321,8 +427,26 @@ nlohmann::json run(Options options, const Settings& settings,
         (options.capture && !options.smoke && !options.play_test &&
          !options.menu_capture && !options.menu_flow && !options.latency_report);
     std::optional<DrillDraw> drill_draw;
+    // Agents, collision and map (map_preload) of the likely next drill, loaded behind the menus.
+    std::future<void> drill_preload;
+    std::string likely_map, tried_map;
+    std::uint64_t likely_map_at = 0;
     std::optional<AgentWorldFx> agent_world_fx;
     bool agent_world_fx_tried = false;
+    std::optional<HushWorldFx> hush_world_fx;
+    bool hush_world_fx_tried = false;
+    std::optional<JettWorldFx> jett_world_fx;
+    bool jett_world_fx_tried = false;
+    std::optional<ReynaWorldFx> reyna_world_fx;
+    bool reyna_world_fx_tried = false;
+    std::optional<av::sim::ReynaRules> reyna_rules;
+    std::optional<NeonWorldFx> neon_world_fx;
+    bool neon_world_fx_tried = false;
+    std::optional<RazeWorldFx> raze_world_fx;
+    bool raze_world_fx_tried = false;
+    std::optional<IsoWorldFx> iso_world_fx;
+    decltype(Frame::iso_duel) iso_duel;
+    HushWorldClock hush_clock;
     std::optional<KillBanner> kill_banner;
     const CollectionCatalog catalog = CollectionCatalog::load(av::executable_folder() / "data");
     std::optional<IngameHud> ingame_hud;
@@ -403,7 +527,7 @@ nlohmann::json run(Options options, const Settings& settings,
     unsigned banner_test_signaled = 0;
     unsigned peak_visible_bots = 0;
     std::optional<double> capture_started;
-    bool captured = false;
+    std::atomic_bool captured = false;
     int buy_menu_frames = 0;
     std::atomic_bool death_captured = false;
     nlohmann::json duel_smoke_image;
@@ -425,6 +549,11 @@ nlohmann::json run(Options options, const Settings& settings,
     // logs the rendered camera per frame as CSV, and AIMVAL_FRAME_DUMP saves each frame of an
     // --auto-walk as a numbered PNG in that folder. Dumping steps the session a fixed 1/60 s per
     // frame, so two runs walk the same path and their frames compare pixel for pixel.
+    ReplayControls replay_controls;
+    const bool replay_test = options.play_test && options.smoke && std::getenv("AIMVAL_TEST_REPLAY");
+    const bool watch_test = replay_test && Menus::lobby_capture_view() == "watch";
+    nlohmann::json watch_report;
+    std::size_t watch_frame = 0;
     std::optional<std::filesystem::path> frame_dump;
 #ifdef AIMVAL_FRAME_WARP
     const char* benchmark_mode = std::getenv("AIMVAL_FRAME_WARP_BENCH");
@@ -440,7 +569,8 @@ nlohmann::json run(Options options, const Settings& settings,
     constexpr bool warp_benchmark = false;
 #endif
     if (const char* dir = std::getenv("AIMVAL_FRAME_DUMP");
-        dir && *dir && (options.auto_walk || warp_benchmark)) {
+        dir && *dir && (options.auto_walk || warp_benchmark || replay_test ||
+            (options.menu_capture && Menus::lobby_capture_view() == "practice"))) {
         frame_dump = std::filesystem::path(dir);
         std::filesystem::create_directories(*frame_dump);
     }
@@ -481,16 +611,17 @@ nlohmann::json run(Options options, const Settings& settings,
     UINT frame_texture_w{}, frame_texture_h{};
 #ifdef AIMVAL_FRAME_WARP
     FrameWarp frame_warp;
-    av::InputSample late_input;
+    auto& late_input = input.late_sample();
 #endif
     const auto draw = [&](Frame& frame) {
+        ensure_render_mt_pools();
         if (baseline_enabled && frame.baseline_enqueued_ns)
             frame.baseline.queue_wait_ns = av::monotonic_ns() - frame.baseline_enqueued_ns;
         if (options.threaded) {
             BaselineScope sample(baseline_enabled ? &frame.baseline.dxgi_wait_ns : nullptr);
             stage_tracker.set(RenderStage::wait_latency, frame.id);
             AV_TRACY_ZONE("Render::wait_for_frame");
-            renderer.wait_for_frame();
+            (void)renderer.wait_for_frame();
         }
         const bool match_overlay_visible = menus && menus->match_overlay_visible();
         const bool buy_menu_visible = menus && menus->buy_menu_visible();
@@ -510,7 +641,7 @@ nlohmann::json run(Options options, const Settings& settings,
                 : window_aspect, draw_settings.aspect_method, draw_settings.screen_scaling)
             : options.stretched ? ScreenLayout{1., 1., 4. / 3., .75, 1.} : ScreenLayout{};
         // The in-round menus take window mouse coordinates, so they show unstretched.
-        const bool menu_over = match_overlay_visible || buy_menu_visible || frame.combat_report;
+        const bool menu_over = match_overlay_visible || buy_menu_visible;
         renderer.set_width_scale(shaped && !menu_over ? applied_hud_stretch(screen) : 1.);
         stage_tracker.set(RenderStage::resize, frame.id);
         {
@@ -523,7 +654,7 @@ nlohmann::json run(Options options, const Settings& settings,
         if (online && menus && !frame.room_ready) {
             AV_TRACY_ZONE("Render::connecting_ui");
             stage_tracker.set(RenderStage::ui, frame.id);
-            menus->draw_connecting(renderer);
+            menus->draw_connecting(renderer, options.vsync);
             return;
         }
         stage_tracker.set(RenderStage::render, frame.id);
@@ -585,6 +716,7 @@ nlohmann::json run(Options options, const Settings& settings,
                     std::clamp(menus->settings().agent_shadows, 0, 1));
             }
         }
+        auto frame_environment = map_environment;
         auto layout = render_scale_layout(renderer.width(), renderer.height(),
             menus ? menus->settings().render_scale : render_scale_default);
         // The game frame in the back buffer (the rest is black bars) and the 3D size: the frame
@@ -604,7 +736,10 @@ nlohmann::json run(Options options, const Settings& settings,
         // port: app/site/next/js/Dc2Dm9E6.js:2 (renderSize) @91eb5be. The 3D
         // scene draws at the scaled size and finish upscales it to the full back
         // buffer, so the HUD, crosshair and menus below stay at native size.
-        scene.reset(renderer.device(), layout.scene_width, layout.scene_height, video.samples, aa == 1);
+        {
+            BaselineScope baseline_scope(baseline_enabled ? &frame.baseline.scene_target_ns : nullptr);
+            scene.reset(renderer.device(), layout.scene_width, layout.scene_height, video.samples, aa == 1);
+        }
         video.samples = 1;
         const av::agents::GroundShadows* agent_shadows = nullptr;
         {
@@ -618,16 +753,18 @@ nlohmann::json run(Options options, const Settings& settings,
                     effective_agent_shadows, frame.agents, frame.map_camera);
             }
             if (drill_draw) {
-                drill_draw->set_blood_anchors(frame.blood_anchors);
+                drill_draw->set_hit_poses(frame.exact_hit_bodies, frame.blood_anchors);
             }
             std::optional<std::array<float, 3>> muzzle_view;
             if (frame.viewmodel && frame.hud.scope == 0) {
                 frame.viewmodel->prepare(frame.weapon);
                 muzzle_view = frame.viewmodel->muzzle_view_position();
             }
-            if (drill_draw && !frame.tracers.empty()) {
+            if (drill_draw) {
                 drill_draw->resolve_tracers(frame.tracers, frame.map_camera,
-                                            frame.weapon.fov_horizontal, muzzle_view);
+                    frame.weapon.fov_horizontal, float(layout.scene_width) / layout.scene_height,
+                    muzzle_view, frame.effects_epoch, frame.viewmodel_skin, frame.viewmodel_weapon,
+                    frame.viewpoint_actor, frame.requested_viewmodel_skin);
             }
         }
         if (drill && drill_draw && !agent_world_fx_tried) {
@@ -638,15 +775,110 @@ nlohmann::json run(Options options, const Settings& settings,
                 av::log(av::LogLevel::warning, std::string("agent world fx off: ") + e.what());
             }
         }
+        const bool hush_playing = std::ranges::any_of(frame.hush_world, &av::sim::HushWorld::active);
+        if (hush_playing && drill_draw && !hush_world_fx_tried) {
+            hush_world_fx_tried = true;
+            try {
+                if (const auto file = av::FileLayers::upward(av::executable_folder())
+                                          .resolve("agent-effects/hush-vfx/descriptor.json")) {
+                    hush_world_fx.emplace(renderer.device(), file->parent_path());
+                }
+            } catch (const std::exception& e) {
+                av::log(av::LogLevel::warning, std::string("Hush effects off: ") + e.what());
+            }
+        }
+        if (hush_world_fx && !hush_playing) hush_world_fx->reset();
+        if (!frame.jett_clouds.empty() && drill_draw && !jett_world_fx_tried) {
+            jett_world_fx_tried = true;
+            try {
+                if (const auto file = av::FileLayers::upward(av::executable_folder())
+                                          .resolve("agent-effects/jett-vfx/descriptor.json")) {
+                    jett_world_fx.emplace(renderer.device(), file->parent_path());
+                }
+            } catch (const std::exception& e) {
+                av::log(av::LogLevel::warning, std::string("Jett effects off: ") + e.what());
+            }
+        }
+        const auto* map_solid = frame.map_geometry && frame.map_geometry->solid
+            ? &*frame.map_geometry->solid : nullptr;
+        const bool reyna_playing = std::ranges::any_of(frame.reyna_world, &ReynaWorld::active);
+        if (reyna_playing && drill_draw && !reyna_world_fx_tried) {
+            reyna_world_fx_tried = true;
+            try {
+                if (const auto file = av::FileLayers::upward(av::executable_folder())
+                                          .resolve("agent-effects/reyna-vfx/descriptor.json")) {
+                    reyna_world_fx.emplace(renderer.device(), file->parent_path());
+                }
+            } catch (const std::exception& e) {
+                av::log(av::LogLevel::warning, std::string("Reyna effects off: ") + e.what());
+            }
+        }
+        if (reyna_world_fx && !reyna_playing) reyna_world_fx->reset();
+        if (reyna_playing && reyna_rules) {
+            for (auto& world : frame.reyna_world) world.orb_life = std::llround(reyna_rules->orbSeconds * av::sim::tick_rate);
+            // The orb she would use grows, as nearest() in the sim picks it.
+            const av::sim::Vec3 eye{frame.map_camera.eye[0], frame.map_camera.eye[1], frame.map_camera.eye[2]};
+            double closest = reyna_rules->orbSearchMeters;
+            for (const auto& orb : frame.reyna_world[0].orbs) {
+                if (frame.reyna_world[0].charges <= 0) break;
+                const double away = glm::distance(orb.position, eye);
+                if (away <= closest && (!map_solid || map_solid->sight_clear(eye, orb.position))) {
+                    closest = away;
+                    frame.reyna_world[0].aimed = orb.id;
+                }
+            }
+        }
+        const bool neon_playing = std::ranges::any_of(frame.neon_world, &NeonWorld::active);
+        if (neon_playing && drill_draw && !neon_world_fx_tried) {
+            neon_world_fx_tried = true;
+            try {
+                if (const auto file = av::FileLayers::upward(av::executable_folder())
+                                          .resolve("agent-effects/neon-vfx/descriptor.json")) {
+                    neon_world_fx.emplace(renderer.device(), file->parent_path());
+                }
+            } catch (const std::exception& e) {
+                av::log(av::LogLevel::warning, std::string("Neon effects off: ") + e.what());
+            }
+        }
+        if (neon_world_fx && !neon_playing) neon_world_fx->reset();
+        const bool raze_playing = std::ranges::any_of(frame.raze_world, &RazeWorld::active);
+        if (raze_playing && drill_draw && !raze_world_fx_tried) {
+            raze_world_fx_tried = true;
+            try {
+                if (const auto file = av::FileLayers::upward(av::executable_folder())
+                                          .resolve("agent-effects/raze-vfx/descriptor.json")) {
+                    raze_world_fx.emplace(renderer.device(), file->parent_path());
+                }
+            } catch (const std::exception& e) {
+                av::log(av::LogLevel::warning, std::string("Raze effects off: ") + e.what());
+            }
+        }
+        if (raze_world_fx && !raze_playing) raze_world_fx->reset();
+        std::vector<CloudburstVisual> jett_interiors;
+        if (jett_world_fx) {
+            const av::sim::Vec3 eye{frame.map_camera.eye[0], frame.map_camera.eye[1], frame.map_camera.eye[2]};
+            std::erase_if(frame.clouds, [&](const CloudburstVisual& cloud) {
+                if (!cloud.jett) return false;
+                if (!cloud.ball && glm::distance(cloud.position, eye) < cloud.radius) {
+                    jett_interiors.push_back(cloud);
+                }
+                return true;
+            });
+        }
+        if (iso_world_fx && (frame.iso_tick < 0 || iso_duel != frame.iso_duel)) {
+            iso_world_fx->reset();
+        }
+        iso_duel = frame.iso_duel;
         auto& orbs = frame.abilities.iso.orbs;
         if (!agent_world_fx) {
             std::erase_if(orbs, [&](const auto& orb) { return orb.until <= frame.drill_tick; });
         }
         const float background[] = {0.035f, 0.047f, 0.060f, 1.0f};
-        const auto draw_shapes = [&](ID3D11RenderTargetView* target,
+        const auto draw_shapes = [&, map_environment = frame_environment](ID3D11RenderTargetView* target,
                                      ID3D11DepthStencilView* depth, unsigned w, unsigned h) {
             scene_size = {w, h};
             static const av::sim::FlashRules empty_flash;
+            drill_draw->set_agent_pose_jobs(options.threaded ? pose_jobs.get() : nullptr);
             drill_draw->draw(renderer.context(), target, depth, w, h, frame.map_camera,
                              map_environment,
                              drill ? drill->render_blocks() : std::span<const av::sim::Triangle>{},
@@ -657,15 +889,157 @@ nlohmann::json run(Options options, const Settings& settings,
                              frame.bursts, video.anisotropy, video.ssao, map != nullptr,
                              frame.blood_impacts, frame.effects_epoch,
                              {}, 0, frame.clouds,
-                             agent_world_fx ? std::span<const av::sim::IsoOrb>{} : std::span<const av::sim::IsoOrb>{orbs},
-                             frame.agent_seconds, frame.ropes);
+                             agent_world_fx || iso_world_fx
+                                 ? std::span<const av::sim::IsoOrb>{} : std::span<const av::sim::IsoOrb>{orbs},
+                             frame.agent_seconds,
+                             frame.predicted_sparks ? frame.predicted_sparks->sparks()
+                                                    : std::span<const PredictedWorldSpark>{});
+            if (frame.prediction_target) {
+                if (drill_draw->has_agents()) {
+                    frame.prediction_target->count = 0;
+                    // Use the exact posed rig used to draw this frame. Never
+                    // publish bind-pose or analytical proxies for a rigged actor.
+                    const auto* rig = drill_draw->agent_posed_rig(frame.prediction_target->life.actor);
+                    const auto* bodies = frame.prediction_target_bodies;
+                    const auto names = drill_draw->agent_bone_names();
+                    if (rig && bodies && rig->bone_count <= rig->joints.size() &&
+                        rig->bone_count <= names.size()) {
+                        const auto posed_names = names.first(rig->bone_count);
+                        bool complete = true;
+                        for (std::size_t i = 0; i < av::sim::DrillBodies::shapeCount; ++i) {
+                            if (std::ranges::find(posed_names, bodies->shape_bone(i)) == posed_names.end()) {
+                                complete = false;
+                                break;
+                            }
+                        }
+                        if (complete) {
+                            const auto posed = bodies->place_from_bones(
+                                std::span<const glm::mat4>(rig->joints.data(), rig->bone_count),
+                                rig->model, rig->scale, frame.prediction_target->shapes, posed_names);
+                            frame.prediction_target->count = posed.size();
+                        }
+                    }
+                }
+                frame.prediction_target_drawn = frame.prediction_target->count > 0;
+            }
             // Reyna, Iso and Raze ability effects and the Counter Raze rocket, from the openVaim port.
             if (drill && agent_world_fx) {
                 agent_world_fx->draw(renderer.context(), target,
                                      depth ? depth : drill_draw->arena_depth(), w, h,
                                      frame.map_camera, frame.drill_seconds,
                                      frame.drill_tick, frame.abilities, frame.living_bots,
-                                     &frame.special);
+                                     &frame.special, reyna_world_fx && reyna_world_fx->loaded(),
+                                     raze_world_fx && raze_world_fx->loaded(),
+                                     iso_world_fx.has_value(),
+                                     reyna_world_fx && reyna_world_fx->owns_devour_beam());
+            }
+            if (hush_world_fx && hush_playing) {
+                const auto bones = drill_draw->agent_bone_names();
+                const auto bone = [&](const char* name) { return static_cast<std::size_t>(std::ranges::find(bones, name) - bones.begin()); };
+                const auto splitter = bone("Splitter"), spine2 = bone("Spine2"), head = bone("Head");
+                std::erase_if(frame.hush_bodies, [&](HushBody& body) {
+                    const auto* rig = drill_draw->agent_posed_rig(body.id);
+                    if (!rig || (std::max)({splitter, spine2, head}) >= rig->bone_count) return true;
+                    body.splitter = rig->model * rig->joints[splitter];
+                    body.spine2 = rig->model * rig->joints[spine2];
+                    body.head = rig->model * rig->joints[head];
+                    return false;
+                });
+                hush_world_fx->draw(renderer.context(), target, depth ? depth : drill_draw->arena_depth(), w, h,
+                                    frame.map_camera, frame.hush_tick, frame.hush_world, frame.hush_bodies,
+                                    map_solid);
+            }
+            if (jett_world_fx) {
+                auto* const world_depth = depth ? depth : drill_draw->arena_depth();
+                jett_world_fx->draw(renderer.context(), target, world_depth, w, h,
+                                    frame.map_camera, frame.jett_tick, frame.jett_clouds, map_solid);
+                // The camera smoke overlay must composite over the exterior particles.
+                drill_draw->draw_clouds(renderer.context(), target, world_depth, w, h,
+                                        frame.map_camera, jett_interiors);
+            }
+            if (reyna_world_fx && reyna_playing) {
+                auto& opponent = frame.reyna_world[1];
+                if (const auto* rig = opponent.active ? drill_draw->agent_posed_rig(remote_agent_id) : nullptr) {
+                    const auto bones = drill_draw->agent_bone_names();
+                    const auto pose = [&](const char* name) -> std::optional<glm::mat4> {
+                        const auto slot = static_cast<std::size_t>(std::ranges::find(bones, name) - bones.begin());
+                        if (slot >= bones.size() || slot >= rig->bone_count) return std::nullopt;
+                        return rig->model * rig->joints[slot];
+                    };
+                    opponent.spine = pose("Spine4");
+                    opponent.head = pose("Head");
+                    opponent.hand = pose("L_Hand");
+                }
+                reyna_world_fx->draw(renderer.context(), target, depth ? depth : drill_draw->arena_depth(), w, h,
+                                     frame.map_camera, frame.hush_tick, frame.reyna_source_tick, frame.reyna_world);
+            }
+            if (neon_world_fx && neon_playing) {
+                auto& [own, opponent] = frame.neon_world;
+                if (own.active && frame.viewmodel && frame.hud.scope == 0) {
+                    if (const auto hand = frame.viewmodel->ability_socket("R_Hand")) {
+                        own.view_hand = glm::make_mat4(hand->data());
+                    }
+                }
+                if (const auto* rig = opponent.active ? drill_draw->agent_posed_rig(remote_agent_id) : nullptr) {
+                    const auto bones = drill_draw->agent_bone_names();
+                    const auto names = NeonWorldFx::bone_names();
+                    for (std::size_t i = 0; i < names.size(); ++i) {
+                        const auto bone = std::ranges::find(bones, names[i]);
+                        const auto slot = static_cast<std::size_t>(bone - bones.begin());
+                        if (bone != bones.end() && slot < rig->bone_count) {
+                            opponent.bones[i] = rig->model * rig->joints[slot];
+                        }
+                    }
+                }
+                neon_world_fx->draw(renderer.context(), target, depth ? depth : drill_draw->arena_depth(), w, h,
+                                    frame.map_camera, frame.neon_tick, frame.neon_world);
+            }
+            if (raze_world_fx && raze_world_fx->loaded() && raze_playing) {
+                auto& opponent = frame.raze_world[1];
+                if (opponent.active) {
+                    if (const auto* rig = drill_draw->agent_posed_rig(remote_agent_id)) {
+                        const auto bones = drill_draw->agent_bone_names();
+                        constexpr std::array names{"L_Foot", "R_Knee", "Spine1"};
+                        for (std::size_t i = 0; i < names.size(); ++i) {
+                            const auto slot = std::ranges::find(bones, names[i]);
+                            const auto index = static_cast<std::size_t>(slot - bones.begin());
+                            if (slot != bones.end() && index < rig->bone_count) {
+                                opponent.launch_bones[i] = rig->model * rig->joints[index];
+                            }
+                        }
+                    }
+                }
+                raze_world_fx->draw(renderer.context(), target,
+                                    depth ? depth : drill_draw->arena_depth(), w, h,
+                                    frame.map_camera, frame.hush_tick, frame.raze_source_tick,
+                                    frame.raze_world);
+            }
+            if (iso_world_fx && frame.iso_tick >= 0) {
+                const auto bones = drill_draw->agent_bone_names();
+                auto hand = std::ranges::find(bones, "L_WeaponPoint");
+                if (hand == bones.end()) hand = std::ranges::find(bones, "L_Hand");
+                const auto slot = static_cast<std::size_t>(hand - bones.begin());
+                for (auto& actor : frame.iso_actors) {
+                    if (actor.local) {
+                        if (frame.viewmodel && frame.hud.scope == 0) {
+                            if (const auto socket = frame.viewmodel->ability_socket("L_Hand")) {
+                                actor.castBone = glm::make_mat4(socket->data());
+                            }
+                        }
+                        continue;
+                    }
+                    const auto* rig = drill_draw->agent_posed_rig(actor.id);
+                    if (rig && slot < rig->bone_count && hand != bones.end()) {
+                        actor.castBone = rig->model * rig->joints[slot];
+                    }
+                }
+                iso_world_fx->draw(renderer.context(), target, depth ? depth : drill_draw->arena_depth(), w, h,
+                                   frame.map_camera, frame.iso_tick, frame.iso_actors, orbs);
+            }
+            if (frame.deathmatch_boundary || (frame.deathmatch_walls && frame.deathmatch_walls->standing)) {
+                drill_draw->draw_deathmatch_barrier(renderer.context(), target, depth, w, h, frame.map_camera,
+                    frame.deathmatch_boundary ? &*frame.deathmatch_boundary : nullptr,
+                    frame.deathmatch_walls ? &*frame.deathmatch_walls : nullptr, frame.drill_seconds);
             }
         };
         {
@@ -678,11 +1052,12 @@ nlohmann::json run(Options options, const Settings& settings,
                 if (menus && !legacy_video_controls_enabled && !map->has_lightmaps()) {
                     video.shadows = options.map_video.shadows;
                 }
-                if (drill) map->set_doors(map_door_transforms(drill->map_doors()));
-                else if (online) map->set_doors(map_door_transforms(online->map_doors()));
+                map->set_doors(frame.map_geometry
+                    ? std::span<const av::MapDoorTransform>(frame.map_geometry->doors)
+                    : std::span<const av::MapDoorTransform>{});
                 map->set_render_jobs(options.threaded ? visibility_jobs.get() : nullptr);
                 map_stats = map->draw(renderer.context(), scene.target(), layout.scene_width,
-                                       layout.scene_height, frame.map_camera, map_environment,
+                                       layout.scene_height, frame.map_camera, frame_environment,
                                        video, use_pvs, -1,
                                        drill_draw ? av::MapOpaquePass(draw_shapes) : av::MapOpaquePass{},
                                        agent_shadows, pass_profiler.get());
@@ -702,7 +1077,7 @@ nlohmann::json run(Options options, const Settings& settings,
                     renderer.context(), scene.target(), layout.scene_width, layout.scene_height,
                     frame.map_camera, frame.drill_seconds, frame.flash_throws, *frame.flash_rules,
                     frame.nearsight, [&](av::sim::Vec3 from, av::sim::Vec3 to) {
-                        return drill->flash_blocked(from, to);
+                        return map_solid && !map_solid->sight_clear(from, to);
                     });
             }
         }
@@ -720,13 +1095,35 @@ nlohmann::json run(Options options, const Settings& settings,
         } else if (map && scene.samples() == 1 && frame.frame_warp_sensitivity != 0 && !menu_over &&
             !frame.observing && !frame.death_age && frame.fade == 0 && window.focused() &&
             frame_warp.ready(renderer.device())) {
-            late_input = input.drain(true);
-            if (late_input.dx || late_input.dy) {
+            const auto* late = input.drain_late();
+            if (late && !frame.ingame_hud.scoreboard.empty()) {
+                late_input.clear_wheel();
+                input.discard_wheel();
+            }
+            const auto changes_look_gain = [&](const av::KeyEdge& edge) {
+                if (!menus || edge.key == 0) return false;
+                const auto& binds = menus->settings().binds;
+                const auto bound = [&](const char* action) {
+                    const auto keys = binds.find(action);
+                    return keys != binds.end() && std::ranges::any_of(*keys, [&](const auto& key) {
+                        return key == edge.key;
+                    });
+                };
+                if (bound("ads") || bound("adsZoom2")) return true;
+                constexpr const char* weapon_actions[]{"reload", "equipPrimary", "equipSecondary",
+                                                        "equipMelee", "equipLast"};
+                return edge.down && std::ranges::any_of(weapon_actions, bound);
+            };
+            // Reproject only when a single gain applies to every motion event.
+            if (late && std::ranges::none_of(late->edges, changes_look_gain) &&
+                std::ranges::any_of(late->events, [](const av::InputEvent& event) {
+                    return event.kind == av::InputEvent::Kind::motion;
+                })) {
                 constexpr double radians = std::numbers::pi / 180;
                 av::ViewAngles late_view;
                 late_view.yaw = frame.map_camera.yaw / radians;
                 late_view.pitch = frame.map_camera.pitch / radians;
-                late_view.apply_look(late_input, frame.frame_warp_sensitivity,
+                late_view.apply_look(*late, frame.frame_warp_sensitivity,
                                      settings.pitch_limit, 1, frame.frame_warp_invert);
                 auto target = frame.map_camera;
                 target.yaw = static_cast<float>(late_view.yaw * radians);
@@ -745,7 +1142,7 @@ nlohmann::json run(Options options, const Settings& settings,
             weapon.anisotropy = video.anisotropy;
             weapon.valorant_lighting = video.valorant_lighting;
             if (map && video.valorant_lighting) {
-                weapon.map_lighting = map->viewmodel_lighting(frame.map_camera, map_environment, video);
+                weapon.map_lighting = map->viewmodel_lighting(frame.map_camera, frame_environment, video);
             }
             frame.viewmodel->draw(renderer.context(), scene.target(), layout.scene_width,
                                   layout.scene_height, weapon);
@@ -767,10 +1164,13 @@ nlohmann::json run(Options options, const Settings& settings,
             if (!frame_view || frame_texture_w != fw || frame_texture_h != fh) {
                 frame_view.Reset();
                 frame_texture.Reset();
-                const D3D11_TEXTURE2D_DESC desc{fw, fh, 1, 1, DXGI_FORMAT_R8G8B8A8_UNORM, {1, 0},
+                const D3D11_TEXTURE2D_DESC desc{fw, fh, 1, 1, DXGI_FORMAT_R8G8B8A8_TYPELESS, {1, 0},
                     D3D11_USAGE_DEFAULT, D3D11_BIND_RENDER_TARGET, 0, 0};
+                // Typeless, so the kill banner can blend through an sRGB view as in the window.
+                const CD3D11_RENDER_TARGET_VIEW_DESC view_desc(D3D11_RTV_DIMENSION_TEXTURE2D,
+                                                              DXGI_FORMAT_R8G8B8A8_UNORM);
                 if (FAILED(renderer.device()->CreateTexture2D(&desc, nullptr, &frame_texture)) ||
-                    FAILED(renderer.device()->CreateRenderTargetView(frame_texture.Get(), nullptr,
+                    FAILED(renderer.device()->CreateRenderTargetView(frame_texture.Get(), &view_desc,
                                                                      &frame_view))) {
                     throw std::runtime_error("Create game frame texture");
                 }
@@ -789,11 +1189,12 @@ nlohmann::json run(Options options, const Settings& settings,
             AV_TRACY_ZONE("Render::ui");
             gpu_pass(av::MapPass::ui);
         stage_tracker.set(RenderStage::ui, frame.id);
+        constexpr unsigned hidden = 0;
         // Whiteout covers the scene and viewmodel. The HUD stays legible above it.
-        if (drill_draw && frame.flash_rules && !frame.combat_report && frame.fade == 0 &&
+        if (drill_draw && !frame.combat_report && frame.fade == 0 &&
             frame.blind.from >= 0) {
             const double age = frame.drill_seconds - frame.blind.from;
-            if (age >= 0 && age < frame.blind.seconds + .05) {
+            if (age >= 0 && age < frame.blind.seconds + 1) { // draw_blind ends each fade itself
                 drill_draw->draw_blind(renderer.context(), hud_target, hud_w, hud_h,
                                        frame.map_camera, frame.blind, frame.drill_seconds);
             }
@@ -803,11 +1204,54 @@ nlohmann::json run(Options options, const Settings& settings,
             hud.stretch = static_cast<float>(screen.stretch_x);
             hud.movement_error_px *= hud_h;
             hud.firing_error_px *= hud_h;
-            crosshair->draw(renderer.context(), hud_target, hud_w, hud_h,
-                            frame.observed_profile ? *frame.observed_profile : profile, hud);
+            if (!(hidden & 16))
+                crosshair->draw(renderer.context(), hud_target, hud_w, hud_h,
+                                *frame.crosshair_profile, hud);
         }
         if (ingame_hud && frame.ingame_hud.active && frame.fade < 1) {
-            ingame_hud->draw(renderer.context(), hud_target, hud_w, hud_h, frame.ingame_hud);
+            frame.ingame_hud.kill_banner = frame.kill_banner;
+            frame.ingame_hud.minimap = map && !(hidden & 1) ? &map->minimap() : nullptr;
+            if (frame.practice_preview) {
+                const auto& camera = frame.map_camera;
+                const av::sim::Vec3 eye{camera.eye[0], camera.eye[1], camera.eye[2]};
+                const auto forward = av::map_forward(camera.yaw, camera.pitch);
+                const av::sim::Vec3 front{forward[0], forward[1], forward[2]};
+                const auto right = glm::normalize(glm::cross(front, av::sim::Vec3{0, 1, 0}));
+                const auto up = glm::cross(right, front);
+                const double tan_y = std::tan(camera.fov_16_9 * std::numbers::pi / 360) * 9 / 16;
+                const double tan_x = tan_y * layout.scene_width / layout.scene_height;
+                const auto roll_cos = std::cos(camera.roll);
+                const auto roll_sin = std::sin(camera.roll);
+                const auto project = [&](av::sim::Vec3 point) -> std::optional<std::array<float, 2>> {
+                    const auto delta = point - eye;
+                    const auto depth = glm::dot(front, delta);
+                    if (depth <= .1) return std::nullopt;
+                    const double x = glm::dot(right, delta), y = glm::dot(up, delta);
+                    return std::array{float((x * roll_cos - y * roll_sin) / (depth * tan_x)),
+                                      float((x * roll_sin + y * roll_cos) / (depth * tan_y))};
+                };
+                if (frame.practice_preview) {
+                    auto& projected = frame.ingame_hud.practice_path;
+                    projected.clear();
+                    projected.reserve(frame.practice_preview->points.size());
+                    for (const auto point : frame.practice_preview->points) projected.push_back(project(point));
+                }
+            }
+            frame.ingame_hud.scoreboard.offset_x = game_frame.TopLeftX;
+            frame.ingame_hud.scoreboard.offset_y = game_frame.TopLeftY;
+
+        }
+        if (ingame_hud && frame.fade < 1) {
+            const bool show_title = !match_overlay_visible && !buy_menu_visible &&
+                !frame.combat_report && frame.ingame_hud.scoreboard.empty() && frame.player_menu.name.empty();
+            ingame_hud->draw(renderer.context(), hud_target, hud_w, hud_h, frame.ingame_hud,
+                             frame.match_title, show_title,
+                             double(av::monotonic_ns()) / 1e9);
+            if (menus && frame.ingame_hud.chat_open) {
+                menus->set_chat_settings_viewport({float(renderer.width()), float(renderer.height()),
+                    game_frame.TopLeftX, game_frame.TopLeftY, float(hud_w), float(hud_h)},
+                    ingame_hud->chat_layout(), frame.ingame_hud.chat_view.generation);
+            }
         }
         // The kill banner and the combat report never show together, so the banner draws
         // first and stays inside the game frame.
@@ -826,7 +1270,10 @@ nlohmann::json run(Options options, const Settings& settings,
             ID3D11RenderTargetView* window_target = renderer.target();
             renderer.context()->OMSetRenderTargets(1, &window_target, nullptr);
         }
-        if (frame.combat_report && frame.fade < 1 && !match_overlay_visible && !buy_menu_visible) {
+        if (menus) menus->player_menu = std::move(frame.player_menu);
+        if (menus && !menus->player_menu.name.empty() && !match_overlay_visible && !buy_menu_visible) {
+            menus->draw_online_hud(renderer, frame.room_status);
+        } else if (frame.combat_report && frame.fade < 1 && !match_overlay_visible && !buy_menu_visible) {
             menus->draw_combat_report(renderer, *frame.combat_report, 1 - frame.fade);
         } else if (!frame.room_status.empty() && frame.fade < 1 && !match_overlay_visible && !buy_menu_visible) {
             menus->draw_online_hud(renderer, frame.room_status);
@@ -869,7 +1316,8 @@ nlohmann::json run(Options options, const Settings& settings,
             std::fputs(frame.smoke_text.c_str(), smoke_log.get());
             std::fflush(smoke_log.get());
         }
-        if (solo && options.output && !captured && frame.room_ready && frame.network_stats.rtt_ms
+        if (solo && options.output && !captured && frame.room_ready && (frame.network_stats.rtt_ms
+            )
             && (!options.buy_menu || (buy_menu_visible && ++buy_menu_frames > 4))) {
             const bool knife_kill = melee_test && std::ranges::any_of(frame.ingame_hud.killfeed,
                 [](const auto& row) {
@@ -888,6 +1336,8 @@ nlohmann::json run(Options options, const Settings& settings,
                 }
             }
         }
+        if (ingame_hud && frame.replay)
+            ingame_hud->draw_replay(*frame.replay, renderer.width(), renderer.height());
         if (frame.dump_index && frame_dump) {
             char name[32];
             std::snprintf(name, sizeof name, "frame_%05u.png", *frame.dump_index);
@@ -1003,9 +1453,13 @@ nlohmann::json run(Options options, const Settings& settings,
         stage_tracker.set(RenderStage::post_present, frame.id);
         marker(frame, FrameStep::present_end, LatencyMarker::present_end);
         const auto baseline_post_start = baseline_enabled ? av::monotonic_ns() : 0;
-        if (visible && !frame.room_status.empty()) {
+        if (visible && frame.online_frame) {
             std::scoped_lock lock(displayed_mutex);
             displayed = frame.remote_view;
+            if (frame.prediction_target_drawn && frame.prediction_target && displayed &&
+                frame.prediction_target->view == *displayed)
+                displayed_target = std::move(frame.prediction_target);
+            else displayed_target.reset();
         }
         if (visible) {
             if (frame.buy_requested_at && frame.viewmodel) {
@@ -1085,6 +1539,22 @@ nlohmann::json run(Options options, const Settings& settings,
         }
         if (baseline_enabled) {
             frame.baseline.post_present_ns = av::monotonic_ns() - baseline_post_start;
+            if (map) {
+                frame.baseline.post_depth_copy_count = map_stats.post_depth_copy_count;
+                frame.baseline.post_depth_copy_bytes = map_stats.post_depth_copy_bytes;
+                frame.baseline.post_depth_direct_count = map_stats.post_depth_direct_count;
+                frame.baseline.post_depth_direct_bytes = map_stats.post_depth_direct_bytes;
+                frame.baseline.post_depth_borrowed_count = map_stats.post_depth_borrowed_count;
+                frame.baseline.post_direct_resolve_count = map_stats.post_direct_resolve_count;
+            }
+            if (map && map_stats.map_shader_diagnostics) {
+                frame.baseline.map_shader_local_lights = map_stats.map_shader_local_lights;
+                frame.baseline.map_shader_unlayered_eligible = map_stats.map_shader_unlayered_eligible;
+                frame.baseline.map_shader_unlayered_draws = map_stats.map_shader_unlayered_draws;
+                frame.baseline.map_shader_standard_draws = map_stats.map_shader_standard_draws;
+                frame.baseline.map_shader_arena_draws = map_stats.map_shader_arena_draws;
+                frame.baseline.map_shader_general_draws = map_stats.map_shader_general_draws;
+            }
             if (map) frame.baseline.visible_batches = map_stats.drawn;
             results.capture_baseline(frame.id, frame.trace, frame.baseline, options.threaded, visible);
         }
@@ -1101,6 +1571,29 @@ nlohmann::json run(Options options, const Settings& settings,
         start_render_thread(0);
     }
     const auto root = av::executable_folder();
+    std::optional<av::sim::CloudburstRules> scene_cloud_rules;
+    std::optional<av::sim::IsoRules> scene_iso_rules;
+    const auto load_reyna_rules = [&] {
+        if (!reyna_rules) reyna_rules = av::sim::AbilityRules::load(
+            av::read_json(root / "data/rulesets/upstream.json")).reyna;
+    };
+    std::optional<av::sim::NeonRules> neon_rules;
+    const auto neon_input = [&](const av::sim::AbilityView& view, const av::sim::PlayerState& player) {
+        NeonWorld world;
+        if (view.agent != av::sim::AgentId::neon) return world;
+        if (!neon_rules) {
+            neon_rules = av::sim::AbilityRules::load(av::read_json(root / "data/rulesets/upstream.json")).neon;
+        }
+        world.active = true;
+        world.high_gear = view.highGear;
+        world.sliding = view.sliding;
+        world.feet = player.position;
+        world.velocity = player.velocity;
+        world.yaw = player.view.yaw;
+        world.slide_ready = neon_rules->slide && view.sprinting && !view.sliding && player.grounded &&
+            std::hypot(player.velocity.x, player.velocity.z) >= neon_rules->slideMinSpeed;
+        return world;
+    };
     const PlayerSettings default_player;
     const auto player_settings = [&]() -> const PlayerSettings& {
         return menus ? menus->settings() : (options.player ? *options.player : default_player);
@@ -1108,6 +1601,7 @@ nlohmann::json run(Options options, const Settings& settings,
     const auto update_audio_volume = [&] {
         if (audio) {
             audio->set_volume(player_settings().volume, menus ? menus->ui_prefs().sfx_volume : 1.0f);
+            audio->set_announcer_volume(player_settings().announcer_volume);
             audio->set_ambience_volume(player_settings().ambience_volume);
         }
     };
@@ -1130,28 +1624,62 @@ nlohmann::json run(Options options, const Settings& settings,
         }
         return menus->ui_prefs();
     };
-    // Warm one equipped skin per gun during loading, including guns outside the current loadout.
-    const auto load_weapon = [&](std::string_view weapon, std::string_view skin_key,
-                                 std::string_view model, const UiPreferences& preferences,
-                                 bool required) -> const WeaponPresentation& {
-        if (const auto found = weapon_presentations.find(weapon);
-            found != weapon_presentations.end()) return found->second;
-
-        WeaponPresentation loaded;
+    const auto equipped_skin = [](const UiPreferences& preferences, std::string_view skin_key) {
         auto selected = preferences.equipped_skin(skin_key);
         if (skin_key == "melee" && selected == "default") selected.clear();
-        const std::wstring model_id(model.begin(), model.end());
-        const auto skin = select_drill_skin(root, model_id, {selected.begin(), selected.end()});
+        return selected;
+    };
+    const auto weapon_load = [&](std::string_view skin_key, std::string_view model,
+                                 const UiPreferences& preferences) {
+        WeaponLoad request{std::string(skin_key), std::string(model), equipped_skin(preferences, skin_key)};
+        // Buddy preferences are per account. Warm only explicitly selected supported
+        // IDs, independent of account/entitlement checks used by live presentation.
+        if (preferences.buddy_selections.is_object()) {
+            for (const auto& account : preferences.buddy_selections) {
+                if (!account.is_object()) continue;
+                const auto found = account.find(request.skin_key);
+                if (found == account.end() || !found->is_string()) continue;
+                const auto& id = found->get_ref<const std::string&>();
+                request.warm_buddies[0] |= id == "immortal";
+                request.warm_buddies[1] |= id == "radiant";
+            }
+        }
+        if (!preferences.agent.empty() && preferences.agent != "none")
+            request.warm_arms_agent = std::string(normalize_duel_agent(preferences.agent));
+        return request;
+    };
+    const auto warm_weapon_appearance = [](av::Viewmodel& model, const WeaponLoad& request) {
+        av::ViewmodelInput appearance;
+        appearance.arms_agent = request.warm_arms_agent;
+        // Warm on the unpublished model's loading thread, not on draw.
+        model.warm_appearance(appearance);
+        constexpr std::array<const char*, 2> ids{"immortal", "radiant"};
+        for (std::size_t i = 0; i < ids.size(); ++i) {
+            if (!request.warm_buddies[i]) continue;
+            appearance.gun_buddy = ids[i];
+            model.warm_appearance(appearance);
+        }
+    };
+    const auto strict_weapon_load = [&](bool required) {
+        return required && (options.play_test || !options.viewmodel.empty());
+    };
+    const auto build_weapon = [&](const WeaponLoad& request, bool required) {
+        WeaponPresentation loaded;
+        loaded.request = request;
+        const std::wstring model_id(request.model.begin(), request.model.end());
+        const auto skin = select_drill_skin(root, model_id,
+            {request.selected.begin(), request.selected.end()});
         const auto load = [&](const DrillSkin& candidate) {
             if (candidate.pack.empty()) return;
             loaded.model = std::make_shared<av::Viewmodel>(
                 renderer.device(), candidate.pack, root, candidate.id);
+            warm_weapon_appearance(*loaded.model, request);
             loaded.skin = candidate;
         };
         try {
             load(skin);
         } catch (const std::exception& error) {
-            if (required && (options.play_test || !options.viewmodel.empty())) throw;
+            if (strict_weapon_load(required)) throw;
             av::log(av::LogLevel::warning, std::format("Viewmodel pack {} failed to load: {}",
                                                        skin.pack.string(), error.what()));
             loaded.status = {true, error.what()};
@@ -1166,7 +1694,67 @@ nlohmann::json run(Options options, const Settings& settings,
                 }
             }
         }
-        return weapon_presentations.emplace(weapon, std::move(loaded)).first->second;
+        return loaded;
+    };
+    // Only the coordinator installs completed viewmodels. The worker owns its request
+    // and builds a new model using the D3D device, without touching active slots or audio.
+    std::string preloaded_weapon;
+    WeaponLoad preload_request;
+    std::future<WeaponPresentation> weapon_preload;
+    WeaponLoad requested_weapon;
+    bool requested_weapon_strict = false;
+    std::future<WeaponPresentation> weapon_demand;
+    const auto ready = [](const auto& job) {
+        return job.valid() && job.wait_for(std::chrono::seconds(0)) == std::future_status::ready;
+    };
+    const auto cached_weapon = [&](std::string_view weapon, const WeaponLoad& request, bool required)
+        -> const WeaponPresentation* {
+        const auto found = weapon_presentations.find(weapon);
+        if (found == weapon_presentations.end()) return nullptr;
+        const auto& loaded = found->second;
+        if ((!request.observed && loaded.request.skin_key.empty()) || (loaded.request == request &&
+            (!strict_weapon_load(required) || !loaded.status.fell_back))) return &loaded;
+        return nullptr;
+    };
+    const auto poll_weapon = [&](std::string_view weapon, const WeaponLoad& request, bool required)
+        -> const WeaponPresentation* {
+        if (const auto* cached = cached_weapon(weapon, request, required)) return cached;
+        if (weapon_preload.valid() && preloaded_weapon == weapon && preload_request == request) {
+            if (!ready(weapon_preload)) return nullptr;
+            auto loaded = weapon_preload.get();
+            if (!strict_weapon_load(required) || !loaded.status.fell_back) {
+                return &weapon_presentations.insert_or_assign(std::string(weapon), std::move(loaded)).first->second;
+            }
+        }
+        if (weapon_demand.valid()) {
+            if (!ready(weapon_demand)) return nullptr;
+            if (requested_weapon == request && requested_weapon_strict == strict_weapon_load(required)) {
+                return &weapon_presentations.insert_or_assign(std::string(weapon), weapon_demand.get()).first->second;
+            }
+            // A superseded load may have failed. Only the current request can report that failure.
+            weapon_demand = {};
+        }
+        requested_weapon = request;
+        requested_weapon_strict = strict_weapon_load(required);
+        weapon_demand = std::async(std::launch::async, [&, request, required] {
+            return build_weapon(request, required);
+        });
+        return nullptr;
+    };
+    const auto make_weapon = [&](const WeaponLoad& request, bool required) {
+        if (weapon_preload.valid() && !preloaded_weapon.empty() && request == preload_request) {
+            auto loaded = weapon_preload.get();
+            if (!strict_weapon_load(required) || !loaded.status.fell_back) return loaded;
+        }
+        return build_weapon(request, required);
+    };
+    const auto load_weapon = [&](std::string_view weapon, std::string_view skin_key,
+                                 std::string_view model, const UiPreferences& preferences,
+                                 bool required) -> const WeaponPresentation& {
+        if (const auto found = weapon_presentations.find(weapon);
+            found != weapon_presentations.end()) return found->second;
+        return weapon_presentations.emplace(weapon, make_weapon(
+            weapon_load(skin_key, model, preferences), required)).first->second;
     };
     // Which loaded slot viewmodels carry an inspect clip; every session needs this after it is
     // created or its slots change, or its inspect press is dropped.
@@ -1183,34 +1771,59 @@ nlohmann::json run(Options options, const Settings& settings,
         slot_viewmodels[slot] = loaded.model;
     };
     const auto sync_slot_viewmodels = [&](auto&& slot_weapon, auto&& skin_key,
-                                          auto&& viewmodel_weapon) {
+                                          auto&& viewmodel_weapon, const UiPreferences& preferences,
+                                          bool required = true) {
         for (int slot = 0; slot < 3; ++slot) {
             const std::string_view weapon = slot_weapon(slot);
             if (weapon == loaded_slot_weapons[slot]) continue;
-            const auto found = weapon_presentations.find(weapon);
-            if (found != weapon_presentations.end()) {
-                set_slot_viewmodel(slot, weapon, found->second);
-            } else if (weapon.empty()) {
+            if (weapon.empty()) {
                 set_slot_viewmodel(slot, weapon, {});
             } else {
                 set_slot_viewmodel(slot, weapon,
                     load_weapon(weapon, skin_key(slot), viewmodel_weapon(slot),
-                                active_ui_prefs(), true));
+                                preferences, required));
             }
         }
     };
-    const auto warm_buy_viewmodels = [&](const UiPreferences& preferences) {
+    std::uint64_t next_weapon_warm = 0;
+    const auto advance_weapon_preload = [&](bool schedule) {
+        if (!weapon_preload.valid() && !schedule) return;
+        if (weapon_preload.valid() && !ready(weapon_preload)) return;
+        if (!weapon_preload.valid() && weapon_demand.valid()) return;
+        const auto now = av::monotonic_ns();
+        if (!weapon_preload.valid() && now < next_weapon_warm) return;
+        next_weapon_warm = now + 100'000'000;
+        const auto preferences = active_ui_prefs();
+        if (weapon_preload.valid()) {
+            auto loaded = weapon_preload.get();
+            if (!preloaded_weapon.empty() &&
+                preload_request.selected == equipped_skin(preferences, preload_request.skin_key) &&
+                !cached_weapon(preloaded_weapon, preload_request, false)) {
+                weapon_presentations.insert_or_assign(preloaded_weapon, std::move(loaded));
+            }
+        }
+        if (!schedule || weapon_demand.valid()) return;
         for (const auto& group : av::sim::buy_groups()) {
             for (const auto gun : group.items) {
-                if (!av::sim::buy_is_armor(gun)) {
-                    load_weapon(gun, gun, gun, preferences, false);
-                }
+                if (av::sim::buy_is_armor(gun)) continue;
+                auto request = weapon_load(gun, gun, preferences);
+                if (cached_weapon(gun, request, false)) continue;
+                preloaded_weapon = gun;
+                preload_request = std::move(request);
+                weapon_preload = std::async(std::launch::async, [&, request = preload_request] {
+                    const bool background = SetThreadPriority(GetCurrentThread(), THREAD_MODE_BACKGROUND_BEGIN);
+                    auto loaded = build_weapon(request, false);
+                    if (background) SetThreadPriority(GetCurrentThread(), THREAD_MODE_BACKGROUND_END);
+                    return loaded;
+                });
+                return;
             }
         }
     };
     const auto warm_weapon_audio = [&] {
-        for (const auto& [weapon, loaded] : weapon_presentations) {
-            audio->preload(weapon, loaded.skin.id);
+        for (std::size_t slot = 0; slot < loaded_slot_weapons.size(); ++slot) {
+            if (!loaded_slot_weapons[slot].empty())
+                audio->preload(loaded_slot_weapons[slot], slot_skins[slot].id);
         }
     };
     int armor_points = 0;
@@ -1236,65 +1849,192 @@ nlohmann::json run(Options options, const Settings& settings,
     const auto duel_buy_state = [&] {
         BuyState state;
         state.gun = std::string(online->start_weapon());
-        state.armor = !online->bought_armor().empty() ? online->bought_armor()
-            : armor_points > 25 ? "heavy" : armor_points > 0 ? "light" : "";
+        state.deathmatch = online->client().latest().deathmatchActive;
+        if (!state.deathmatch) {
+            state.armor = !online->bought_armor().empty() ? online->bought_armor()
+                : armor_points > 25 ? "heavy" : armor_points > 0 ? "light" : "";
+        }
         state.key = buy_key_label();
         return state;
     };
-    const auto sync_drill_weapons = [&] {
+    const auto sync_drill_slots = [&](const UiPreferences& preferences) {
         sync_slot_viewmodels(
             [&](int slot) -> std::string_view { return drill->slot_weapon(slot); },
             [&](int slot) { return drill->skin_key(slot); },
-            [&](int slot) { return drill->viewmodel_weapon(slot); });
+            [&](int slot) { return drill->viewmodel_weapon(slot); }, preferences);
         drill->set_tracer_skins({slot_skins[0].id, slot_skins[1].id, slot_skins[2].id});
         drill->set_inspect_clips(inspect_clip_flags());
+    };
+    const auto sync_drill_weapons = [&] {
+        sync_drill_slots(active_ui_prefs());
         if (audio) warm_weapon_audio();
     };
     bool carried_loadout = false;
-    if (menus) menus->try_practice_skin = [&](const std::string& key, const std::string& id) -> bool {
-        if (!drill || online) return false;
-        std::string weapon = key;
-        std::string model = key;
+    struct PracticeSkinRequest {
+        std::string weapon;
+        WeaponLoad load;
+        std::string failure;
+        bool operator==(const PracticeSkinRequest&) const = default;
+    };
+    std::optional<PracticeSkinRequest> selected_practice_skin;
+    PracticeSkinRequest loading_practice_skin;
+    const auto practice_skin_request = [&](const std::string& key, const std::string& id) {
+        PracticeSkinRequest request{key, weapon_load(key, key, active_ui_prefs()), {}};
+        request.load.selected = id;
         for (int slot = 0; slot < 3; ++slot) {
             if (drill->skin_key(slot) == key) {
-                weapon = drill->slot_weapon(slot);
-                model = drill->viewmodel_weapon(slot);
+                request.weapon = drill->slot_weapon(slot);
+                request.load.model = drill->viewmodel_weapon(slot);
                 break;
             }
         }
-        const auto& selected = id == "default" ? model : id;
+        return request;
+    };
+    const auto load_practice_skin = [&](const WeaponLoad& request) {
+        const auto& selected = request.selected == "default" ? request.model : request.selected;
         const std::wstring selected_wide(selected.begin(), selected.end());
+        WeaponPresentation candidate;
+        candidate.request = request;
+        if (candidate.request.skin_key == "melee" && candidate.request.selected == "default")
+            candidate.request.selected.clear();
         try {
-            WeaponPresentation candidate;
             candidate.skin = select_drill_skin(root, selected_wide, selected_wide);
-            if (candidate.skin.pack.empty()) return false;
-            candidate.model = std::make_shared<av::Viewmodel>(
-                renderer.device(), candidate.skin.pack, root, candidate.skin.id);
-            if (audio) audio->preload(weapon, candidate.skin.id);
-            const auto& loaded = weapon_presentations.insert_or_assign(weapon, std::move(candidate)).first->second;
-            for (int slot = 0; slot < 3; ++slot) {
-                if (drill->skin_key(slot) == key) set_slot_viewmodel(slot, weapon, loaded);
+            if (!candidate.skin.pack.empty()) {
+                candidate.model = std::make_shared<av::Viewmodel>(
+                    renderer.device(), candidate.skin.pack, root, candidate.skin.id);
+                warm_weapon_appearance(*candidate.model, request);
             }
-            drill->set_tracer_skins({slot_skins[0].id, slot_skins[1].id, slot_skins[2].id});
-            drill->set_inspect_clips(inspect_clip_flags());
-            return true;
         } catch (const std::exception&) {
-            return false;
+        }
+        return candidate;
+    };
+    std::future<WeaponPresentation> practice_skin_job;
+    const auto install_practice_skin = [&](const PracticeSkinRequest& request, WeaponPresentation candidate) {
+        if (!candidate.model) return false;
+        if (audio) audio->preload(request.weapon, candidate.skin.id);
+        const auto& loaded = weapon_presentations.insert_or_assign(request.weapon, std::move(candidate)).first->second;
+        for (int slot = 0; slot < 3; ++slot) {
+            if (drill->skin_key(slot) == request.load.skin_key) set_slot_viewmodel(slot, request.weapon, loaded);
+        }
+        drill->set_tracer_skins({slot_skins[0].id, slot_skins[1].id, slot_skins[2].id});
+        drill->set_inspect_clips(inspect_clip_flags());
+        return true;
+    };
+    std::shared_ptr<const av::sim::ThrowPath> practice_preview;
+    std::optional<PracticePose> practice_found;
+    std::future<std::optional<PracticePose>> practice_search;
+    std::jthread practice_worker;
+    std::uint64_t practice_follow_at{};
+    if (menus) menus->practice_action = [&](std::string_view action) {
+        if (!drill || online || menus->selected().type != "practice") return MenuAction::none;
+        const auto& player = drill->round().player();
+        if (action == "practice-save") {
+            menus->store_practice_pose(player);
+            return MenuAction::none;
+        }
+        if (action == "practice-use-found" && practice_found) {
+            menus->select_practice_pose(*practice_found);
+            return MenuAction::start;
+        }
+        if (action == "practice-save-found" && practice_found) {
+            menus->store_practice_pose(*practice_found);
+            return MenuAction::none;
+        }
+        const auto eye = drill->movement().interpolate(player, player, 1.0).eye;
+        auto projectiles = *drill->camera_world();
+        projectiles.set_dynamic_triangles({});
+        if (action == "practice-find") {
+            if (!menus->practice_can_find || practice_search.valid()) return MenuAction::none;
+            practice_found.reset();
+            menus->practice_has_result = false;
+            const auto yaw = static_cast<float>(player.view.yaw);
+            const auto pitch = static_cast<float>(player.view.pitch);
+            const auto dir = av::map_forward(yaw, pitch);
+            const av::sim::Vec3 aim{dir[0], dir[1], dir[2]};
+            const auto hit = projectiles.raycast_solid(eye, aim, 2500.f);
+            if (!hit || aim.y >= 0 || std::abs(hit->normal.y) < drill->movement().capsule().walkableNormal) {
+                menus->practice_hint = "Aim at the ground, then pause to find a lineup.";
+                return MenuAction::none;
+            }
+            const auto tables = root / "data/practice";
+            const auto& map_id = menus->selected().map;
+            const auto reach_file = tables / (map_id + ".reach.bin");
+            const auto stand_file = tables / (map_id + ".stand.bin");
+            const auto target = eye + aim * hit->distance;
+            auto collision = drill->collision();
+            collision.set_dynamic_triangles({});
+            const auto capsule = drill->movement().capsule();
+            const av::sim::PlayerState standing{};
+            const double standing_eye = drill->movement().interpolate(standing, standing, 1.0).eye.y;
+            menus->practice_hint = "Searching for an Incendiary lineup";
+            std::promise<std::optional<PracticePose>> result;
+            practice_search = result.get_future();
+            practice_worker = std::jthread([result = std::move(result), world = std::move(projectiles),
+                collision = std::move(collision), capsule, standing_eye, current = player.position,
+                target, reach_file, stand_file](std::stop_token stop) mutable {
+                    try {
+                        if (!lineup_target_reachable(reach_file, target)) {
+                            result.set_value(std::nullopt);
+                            return;
+                        }
+                        result.set_value(find_incendiary_lineup(world, collision, capsule, standing_eye,
+                            current, target, read_lineup_stands(stand_file), stop));
+                    } catch (...) {
+                        result.set_exception(std::current_exception());
+                    }
+                });
+            return MenuAction::none;
+        }
+        if (action == "practice-preview" || action == "practice-follow") {
+            if (action == "practice-preview" || !practice_preview) {
+                auto path = av::sim::incendiary_path(eye, player.view, projectiles);
+                if (!path.landing) {
+                    menus->practice_hint = "No landing point from this aim.";
+                    return MenuAction::none;
+                }
+                practice_preview = std::make_shared<const av::sim::ThrowPath>(std::move(path));
+            }
+            practice_follow_at = action == "practice-follow" ? av::monotonic_ns() : 0;
+            return MenuAction::resume;
+        }
+        return MenuAction::none;
+    };
+    if (menus) menus->try_practice_skin = [&](const std::string& key, const std::string& id,
+                                             std::string failure) -> bool {
+        if (!drill || online) return false;
+        selected_practice_skin = practice_skin_request(key, id);
+        selected_practice_skin->failure = std::move(failure);
+        return true;
+    };
+    const auto advance_practice_skin = [&](std::uint64_t previous_frame) {
+        if (ready(practice_skin_job)) {
+            auto loaded = practice_skin_job.get();
+            if (selected_practice_skin == loading_practice_skin) {
+                const bool was_threaded = bool(render_thread);
+                stop_render_thread();
+                if (install_practice_skin(loading_practice_skin, std::move(loaded))) {
+                    menus->equip_collection_skin(loading_practice_skin.load.skin_key,
+                                                 loading_practice_skin.load.selected);
+                } else {
+                    menus->error(loading_practice_skin.failure);
+                }
+                selected_practice_skin.reset();
+                if (was_threaded) start_render_thread(previous_frame);
+            }
+        }
+        if (selected_practice_skin && !practice_skin_job.valid()) {
+            loading_practice_skin = *selected_practice_skin;
+            practice_skin_job = std::async(std::launch::async, [&, request = loading_practice_skin.load] {
+                return load_practice_skin(request);
+            });
         }
     };
-    const auto start_with_carry = [&](bool reuse_active_viewmodel) {
+    const auto start_with_carry = [&] {
         const auto saved = av::sim::carried_buy(menus->settings().drill_loadouts,
             drill->id(), drill->buy_original());
         carried_loadout = drill->buy_allowed() && !saved.empty();
-        const bool carried = drill->apply_carry(saved);
-        if (reuse_active_viewmodel && !carried && viewmodel) {
-            const auto& weapon = drill->active_weapon();
-            const auto it = weapon_presentations.try_emplace(weapon,
-                WeaponPresentation{drill_skin, drill_skin_status, viewmodel}).first;
-            set_slot_viewmodel(drill->active_slot(), weapon, it->second);
-        }
-        sync_drill_weapons();
-        if (drill->buy_allowed()) warm_buy_viewmodels(active_ui_prefs());
+        (void)drill->apply_carry(saved);
+        sync_drill_slots(active_ui_prefs());
     };
     std::optional<CreatorRecordingLaunch> active_creator_recording;
     bool record_saved = false;
@@ -1318,6 +2058,11 @@ nlohmann::json run(Options options, const Settings& settings,
     bool retry_started = false;
     const auto show_results = [&](const SessionPresentation::Result& run) {
         workshop_score_eligible = false;
+        if (menus->selected().type == "practice") {
+            if (audio) audio->stop_ambience();
+            menus->set_screen(Screen::drills);
+            return;
+        }
         const auto& result = run.stats;
         const auto show_summary = [&](DrillResult summary) {
             if (drill && menus->settings().movement_hud != MovementHudMode::off &&
@@ -1381,12 +2126,21 @@ nlohmann::json run(Options options, const Settings& settings,
     const auto refuse_buy = [&] { buy_notice_until = av::monotonic_ns() + 2'000'000'000; };
     bool awaiting_agent_release = false;
     bool dismissedRoster = false;
+    ScoreboardMenu scoreboardMenu(window.handle());
+    ScoreboardCursor scoreboardCursor;
     int rosterStart = 0;
     int rosterSelection = 0;
     std::uint64_t rosterSession = 0;
-    bool followSkins = true, followCrosshair = true;
+    bool followCrosshair = true;
+    bool observing_previous = false, observed_appearance_valid = false;
+    std::uint64_t observed_actor = 0;
+    std::uint32_t observed_room_generation = 0;
+    std::array<std::string, 3> observed_weapons{};
+    std::string observed_arms;
     av::net::SlotSkins observedSkins{};
     std::string observedWire;
+    std::shared_ptr<const nlohmann::json> player_crosshair;
+    std::optional<MinimapSightCache> minimap_cache;
     std::shared_ptr<const nlohmann::json> observedProfile;
     double watchAttempt = -1;
     unsigned menu_frames = 0;
@@ -1465,8 +2219,8 @@ nlohmann::json run(Options options, const Settings& settings,
         }
         done.get();
     };
-    // AIMVAL_LOADING_DUMP=<dir> saves presented loading frames with their elapsed
-    // milliseconds. A play test then keeps the real hold so the frames are native.
+    // AIMVAL_LOADING_DUMP=<dir> saves actual presented loading frames with elapsed time.
+    // It also captures a final ready frame; normal play does not hold for a cosmetic animation.
     const char* dump_dir = std::getenv("AIMVAL_LOADING_DUMP");
     std::optional<std::filesystem::path> loading_dump;
     if (dump_dir && *dump_dir) {
@@ -1490,8 +2244,8 @@ nlohmann::json run(Options options, const Settings& settings,
     };
     // Skip a frame during a texture decode so message dispatch and room updates keep running.
     const auto pump_loading_screen = [&](std::uint64_t started, int step, bool connecting,
-                                         bool measurable) {
-        if (!loading_frames) return;
+                                         bool /*measurable*/) {
+        if (!loading_frames || IsIconic(window.handle())) return;
         const auto now = av::monotonic_ns();
         if (last_loading_present_ns && now - last_loading_present_ns < 15'000'000) return;
         std::unique_lock lock(av::upload_context_mutex, std::try_to_lock);
@@ -1499,14 +2253,12 @@ nlohmann::json run(Options options, const Settings& settings,
         last_loading_present_ns = now;
         const auto elapsed = static_cast<double>(now - started) / 1e6;
         menus->loading_step = step;
-        // Past the fill and hold bound the route has no further progress events, so keep
-        // the sweep moving instead of resting on a full bar for the rest of the stage.
-        menus->loading_fill = loading::stage_fill(
-            elapsed, measurable && !loading::local_complete(elapsed));
+        // Only actual ready state can mark completion; wall time is decorative.
+        menus->loading_fill = loading::ready_marker(false);
         if (connecting) {
-            menus->draw_connecting(renderer);
+            menus->draw_connecting(renderer, options.vsync);
         } else {
-            menus->draw_loading(renderer);
+            menus->draw_loading(renderer, options.vsync);
         }
         if (loading_dump && (last_loading_dump_ms < 0 ||
                              elapsed - last_loading_dump_ms >= 250.0)) {
@@ -1514,42 +2266,33 @@ nlohmann::json run(Options options, const Settings& settings,
             save_loading_frame(last_loading_dump_ms, step);
         }
     };
-    // openVaim app/site/next/js/ChJ6FlD4.js @e2f5531: the bar fills no faster than 900 ms
-    // (z7) and the screen holds 280 ms (j7) after the fill reaches 100.
+    // The last real load stage has completed; never make a fast load wait for a
+    // bar or camera animation. Native capture can request one final ready frame.
     const auto finish_loading = [&](std::uint64_t started, int step) {
         if (!loading_frames) return;
         menus->loading_step = step;
-        for (;;) {
+        menus->loading_fill = loading::ready_marker(true);
+        if (loading_dump && !IsIconic(window.handle())) {
             const auto elapsed = static_cast<double>(av::monotonic_ns() - started) / 1e6;
-            menus->loading_fill = loading::local_fill(elapsed);
-            menus->draw_loading(renderer);
-            const bool complete = loading::local_complete(elapsed);
-            if (loading_dump && (last_loading_dump_ms < 0 ||
-                                 elapsed - last_loading_dump_ms >= 100.0 || complete)) {
-                last_loading_dump_ms = static_cast<int>(elapsed);
-                if (complete) {
-                    // The PNG readback returns the last presented frame. Present the
-                    // completion state once more so the final dump shows it.
-                    menus->draw_loading(renderer);
-                }
-                save_loading_frame(last_loading_dump_ms, step);
-            }
-            if (complete) break;
-            if (!window.pump_messages()) {
-                quit_during_load = true;
-                break;
-            }
-            input.drain(false);
-            Sleep(15);
+            menus->draw_loading(renderer, options.vsync);
+            // Present/readback staging may still reference the previous target.
+            // Repeat only in capture mode; normal play never waits here.
+            menus->draw_loading(renderer, options.vsync);
+            last_loading_dump_ms = static_cast<int>(elapsed);
+            save_loading_frame(last_loading_dump_ms, step);
         }
         if (loading_dump) {
-            // Marker for the capture script: this load has presented its final frame. Written
-            // after the hold so a slow load is not cut off by a fixed sleep.
-            std::ofstream(*loading_dump / "loading-done.txt") << last_loading_dump_ms << "\n";
+            std::filesystem::create_directories(*loading_dump);
+            std::ofstream(*loading_dump / "loading-done.txt")
+                << (IsIconic(window.handle()) ? -1 : last_loading_dump_ms) << "\n";
         }
+        if (!window.pump_messages()) quit_during_load = true;
+        input.drain(false);
         menus->loading_fill = -1;
     };
     bool foreground = true;
+    bool fullscreen_selected = false;
+    bool exclusive_requested = false;
     unsigned pacing_fps{};
     bool pacing_configured = false;
     unsigned background_cap{};
@@ -1573,10 +2316,334 @@ nlohmann::json run(Options options, const Settings& settings,
         online_in_summary = true;
         return true;
     };
+    const auto notify_chat = [&](const LobbyChat& history, LobbyChat::Added added,
+                                 MatchChatScope scope, bool live = false) {
+        if (!menus || !added.others) return;
+        menus->remember_chat_authors(history, added);
+        if (added.history) return;
+        const auto& settings = menus->settings().chat;
+        const auto& lines = history.lines();
+        const auto name = menus->chat_player_name();
+        const auto recent = std::span(lines).last(std::min(added.lines, lines.size()));
+        int unread = 0;
+        bool sound = false;
+        for (const auto& line : recent) {
+            const bool quiet = menus->chat_quiet(line.sender);
+            if (!line.you && chat_visibility(settings, scope, line, false, live, quiet) == ChatVisibility::normal)
+                ++unread;
+            sound |= chat_notify(settings, scope, line, name, added.history, live, quiet);
+        }
+        menus->count_chat_unread(scope, unread);
+        if (audio && sound) (void)audio->ui_sound("chat", static_cast<float>(settings.volume) / 100.f);
+    };
+    const auto pump_ingame_chat = [&](bool local_match_chat, bool chat_round_live,
+                                      const decltype(match_chat_session)& chat_session,
+                                      const av::InputSample& sample, bool allow_shortcuts) {
+        const auto now = std::chrono::steady_clock::now();
+        const auto show_error = [&](MatchChatScope scope, std::string_view error) {
+            match_chat_error = error;
+            match_chat_error_at = now;
+            match_chat_error_scope = scope;
+        };
+        const auto queue_chat = [&](MatchChatMessage message) {
+            auto& channel = message.scope == MatchChatScope::match ? match_chat_channel : global_chat_channel;
+            if (channel.pending.size() >= 5) {
+                show_error(message.scope, "Slow down");
+                return;
+            }
+            if (message.scope == MatchChatScope::match && !local_match_chat) {
+                show_error(message.scope, "Match chat is unavailable");
+                return;
+            }
+            const auto& history = message.scope == MatchChatScope::private_chat
+                ? menus->private_chat : channel.history;
+            if (message.operation.empty() && history.max_length() > 0 &&
+                std::ranges::count_if(message.text, [](char c) { return !utf8_continuation(c); }) >
+                    history.max_length()) {
+                show_error(message.scope, "Message is too long");
+                return;
+            }
+            menus->confirm_chat_send(message);
+            channel.pending.push_back(std::move(message));
+        };
+        auto message = menus->take_scoped_match_chat();
+        if (menus->chat_deferred && (menus->chat_deferred_ready || now >= menus->chat_deferred_until)) {
+            if (!message && menus->match_chat_editor().text == menus->chat_deferred->draft)
+                message = std::exchange(menus->chat_deferred, std::nullopt);
+            else menus->chat_deferred.reset();
+        }
+        if (message) {
+            const auto kind = parse_chat_command(message->text).kind;
+            std::string error;
+            if (message->operation.empty()) menus->resolve_chat_command(*message, local_match_chat, error);
+            if (error == "Player not found" && !menus->chat_deferred &&
+                kind == ChatCommandKind::whisper &&
+                menus->chat_deferred_until == std::chrono::steady_clock::time_point{}) {
+                menus->chat_deferred = *message;
+                menus->chat_deferred_ready = false;
+                menus->chat_deferred_until = now + std::chrono::seconds(5);
+                global_chat_channel.next_poll = {};
+            } else if (!error.empty()) {
+                show_error(message->scope, error);
+            } else if (!message->text.empty() || !message->operation.empty()) {
+                bool dispatched = false;
+                if (!dispatched) {
+                    if (kind == ChatCommandKind::unknown) show_error(message->scope, "Unknown command");
+                    else queue_chat(std::move(*message));
+                }
+            }
+        }
+        if (!menus->chat_deferred) menus->chat_deferred_until = {};
+        auto& local_history = match_chat_channel.history;
+        auto& global_history = global_chat_channel.history;
+        if (test_match_chat && global_history.supported() &&
+            (test_match_chat[0] != '!' || local_match_chat) && !std::exchange(test_match_chat_sent, true))
+            global_chat_channel.pending.push_back({MatchChatScope::global, test_match_chat});
+        const auto update_chat = [&](ChatChannel& channel, LobbyChat& history, MatchChatScope scope) {
+            const bool global = scope == MatchChatScope::global;
+            const bool current = global || (local_match_chat && match_chat_request_session == chat_session);
+            if (channel.request.valid() &&
+                channel.request.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
+                try {
+                    auto response = channel.request.get();
+                    if (!global && std::exchange(rank_poll_pending, false) && current && ranks_available)
+                        player_ranks = read_player_ranks(response);
+                    if (current) {
+                        menus->absorb_chat_servers(response);
+                        if (global && (!channel.sending || channel.sending->operation != "reportChat")) {
+                            const auto private_added = menus->absorb_chat_presence(response);
+                            notify_chat(menus->private_chat, private_added, MatchChatScope::private_chat,
+                                        chat_round_live);
+                        }
+                        if (channel.sending && channel.sending->operation == "reportChat") {
+                            if (response.value("reported", false)) {
+                                show_error(scope, "Report sent");
+                                menus->finish_chat_report(*channel.sending);
+                            }
+                        } else {
+                            const auto fresh = history.absorb(response);
+                            notify_chat(history, fresh, scope, chat_round_live);
+                            if (channel.sending && match_chat_error_scope == scope) match_chat_error.clear();
+                        }
+                    }
+                } catch (const std::exception& error) {
+                    if (!global && std::exchange(rank_poll_pending, false)) player_ranks.clear();
+                    if (current) {
+                        if (channel.sending) {
+                            show_error(channel.sending->scope, error.what());
+                            menus->restore_chat_send(*channel.sending);
+                        }
+                        channel.next_poll = now + std::chrono::seconds(5);
+                        history.disconnected();
+                        if (global) menus->private_chat.disconnected();
+                    }
+                }
+                channel.sending.reset();
+            }
+            if (channel.request.valid() || (!global && !local_match_chat) ||
+                (channel.pending.empty() && now < channel.next_poll)) return;
+
+            if (!channel.pending.empty()) {
+                channel.sending = std::move(channel.pending.front());
+                channel.pending.pop_front();
+            }
+            nlohmann::json command{{"chatSince", history.cursor()}, {"code", history.code()},
+                                   {"client", menus->chat_client()}};
+            std::string nonce;
+            if (local_match_chat) {
+                for (unsigned char byte : chat_session.first) nonce += std::format("{:02x}", byte);
+            }
+            if (global) {
+                command["op"] = channel.sending ? "globalChat" : "globalPoll";
+                menus->add_chat_presence(command);
+                if (!nonce.empty()) command["roomNonce"] = std::move(nonce);
+            } else {
+                match_chat_request_session = chat_session;
+                command["op"] = channel.sending ? "matchChat" : "matchPoll";
+                command["nonce"] = std::move(nonce);
+                command["session"] = std::to_string(chat_session.second);
+                rank_poll_pending = !channel.sending && ranks_available;
+                if (rank_poll_pending) command["playerRanks"] = true;
+            }
+            if (channel.sending) {
+                const auto& message = *channel.sending;
+                command["name"] = menus->chat_player_name();
+                if (message.name_rgb) command["nameRgb"] = message.name_rgb;
+                if (message.reply_to) command["replyTo"] = message.reply_to;
+                if (message.scope == MatchChatScope::private_chat && message.operation.empty()) {
+                    command["op"] = "privateChat";
+                    command["to"] = message.target;
+                }
+                if (message.operation == "duelPost") {
+                    command["op"] = "duelPost";
+                    command["code"] = menus->party_state.value("code", std::string{});
+                    command["ticket"] = menus->party_state.value("ticket", std::string{});
+                } else if (message.operation == "reportChat") {
+                    command["op"] = "reportChat";
+                    command["channel"] = message.scope == MatchChatScope::private_chat ? "private" :
+                        global ? "global" : "match";
+                    command["id"] = message.reply_to;
+                    command["sender"] = message.target;
+                    command.erase("replyTo");
+                } else {
+                    command["text"] = message.text;
+                }
+            }
+            menus->request_chat_servers(command, global ? global_chat_channel.history : match_chat_channel.history);
+            channel.request = std::async(std::launch::async, duel_lobby_request, root,
+                                         std::move(command), options.online.lobby);
+            channel.next_poll = now + std::chrono::seconds(global ? 2 : 1);
+        };
+        update_chat(global_chat_channel, global_history, MatchChatScope::global);
+        update_chat(match_chat_channel, local_history, MatchChatScope::match);
+        const auto chat_bind_pressed = [&](std::string_view name) {
+            const auto keys = menus->settings().binds.find(std::string(name));
+            return keys != menus->settings().binds.end() && keys->is_array() &&
+                any_input_press(sample, [&](unsigned key) {
+                    return key != VK_RETURN && std::ranges::any_of(*keys, [&](const auto& slot) { return slot == key; });
+                });
+        };
+        if (allow_shortcuts && !online_in_summary) {
+            const auto& presets = menus->settings().chat.presets;
+            for (std::size_t i = 0; i < presets.size(); ++i) {
+                const auto preset = chat_trim(presets[i]);
+                if (!preset.empty() && !preset.starts_with('!') && !preset.starts_with('/') &&
+                    chat_bind_pressed(std::format("quickChat{}", i + 1))) {
+                    queue_chat({local_match_chat ? MatchChatScope::match : MatchChatScope::global,
+                                std::string(preset), menus->settings().chat_name_rgb});
+                }
+            }
+        }
+        const bool chat_bind = chat_bind_pressed("allChat");
+        if (allow_shortcuts && chat_bind) {
+            menus->open_match_chat(MatchChatScope::global);
+            return true;
+        }
+        return false;
+    };
+    const auto fill_ingame_chat = [&](IngameHudData& hud, bool chat_round_live,
+                                      std::chrono::steady_clock::time_point now) {
+        const auto& cfg = menus->settings().chat;
+        hud.chat_open = menus->match_chat_open();
+        if (std::exchange(chat_clear_generation, menus->chat_clear) != menus->chat_clear)
+            chat_cleared_at = now;
+        const auto append_chat = [&](const LobbyChat& chat, MatchChatScope scope) {
+            for (const auto& line : chat.lines()) {
+                if (line.at < chat_cleared_at && !line.warning) continue;
+                const auto age = std::chrono::duration<float>(now - line.at).count();
+                const auto received_age = std::chrono::duration<float>(now - line.received).count();
+                if (!hud.chat_open && !menus->settings().keep_match_chat_visible && received_age >= cfg.seconds)
+                    continue;
+                auto visibility = chat_visibility(cfg, scope, line, hud.chat_open,
+                                                  chat_round_live, menus->chat_quiet(line.sender));
+                if (visibility == ChatVisibility::hidden) continue;
+                const bool collapsible = visibility == ChatVisibility::filtered ||
+                    visibility == ChatVisibility::duel;
+                const bool expanded = collapsible && hud.chat_open && menus->chat_expanded &&
+                    *menus->chat_expanded == std::pair(scope, line.id);
+                if (expanded) visibility = ChatVisibility::normal;
+                std::string text = line.text;
+                if (visibility == ChatVisibility::filtered) text = "Filtered message";
+                if (visibility == ChatVisibility::duel) text = "Duel post";
+                const auto name = scope == MatchChatScope::global ? chat_display_name(line) :
+                    std::string_view(line.name);
+                ChatHudLine hud_line{std::string(name), std::move(text), line.name_rgb,
+                    age, line.you, scope, {line.id, scope == MatchChatScope::global, line.at}};
+                if (scope == MatchChatScope::private_chat && line.you && !line.to.empty())
+                    hud_line.name = "To " + line.to;
+                hud_line.sender = line.sender;
+                if (scope == MatchChatScope::global) hud_line.source = line.source;
+                hud_line.notice = line.notice;
+                hud_line.warning = line.warning;
+                hud_line.received_age = received_age;
+                hud_line.collapsed = collapsible && !expanded;
+                if (visibility == ChatVisibility::normal) {
+                    hud_line.reply_name = line.reply_name;
+                    hud_line.reply_text = line.reply_text;
+                    if (line.duel_until > now) hud_line.duel_code = line.duel_code;
+                    hud_line.server_code = line.server_code;
+                    hud_line.server_label = line.server_label;
+                }
+                hud.chat.push_back(std::move(hud_line));
+            }
+        };
+        append_chat(global_chat_channel.history, MatchChatScope::global);
+        append_chat(options.duel_preview ? menus->duel_chat : match_chat_channel.history, MatchChatScope::match);
+        append_chat(menus->private_chat, MatchChatScope::private_chat);
+        if (!match_chat_error.empty()) {
+            const auto age = std::chrono::duration<float>(now - match_chat_error_at).count();
+            if (age < cfg.seconds) {
+                ChatHudLine warning{"Chat", match_chat_error, 0, age, true, match_chat_error_scope,
+                    {0, match_chat_error_scope == MatchChatScope::global, match_chat_error_at}};
+                warning.warning = true;
+                hud.chat.push_back(std::move(warning));
+            }
+        }
+        std::ranges::stable_sort(hud.chat, std::ranges::greater{}, &ChatHudLine::age);
+        fold_chat_lines(hud.chat, cfg.fold);
+        const auto& editor = menus->match_chat_editor();
+        hud.chat_input = editor.text;
+        hud.chat_caret = editor.caret;
+        hud.chat_settings_open = menus->match_chat_settings_open();
+        hud.chat_name_rgb = menus->settings().chat_name_rgb;
+        hud.keep_chat_visible = menus->settings().keep_match_chat_visible;
+        hud.chat_scope = menus->match_chat_scope();
+        const auto& sending = hud.chat_scope == MatchChatScope::match ? match_chat_channel.history :
+            hud.chat_scope == MatchChatScope::global ? global_chat_channel.history : menus->private_chat;
+        hud.chat_view.round_live = chat_round_live;
+        menus->publish_chat_view(hud.chat_view, sending.max_length());
+    };
+    const auto handle_chat_join = [&] {
+        if (menus && menus->chat_join) {
+            auto [code, server] = std::move(*menus->chat_join);
+            menus->chat_join.reset();
+            if (!menus->party_busy && !menus->connecting && menus->party_command.is_null()) {
+                menus->duel_lobby_action(server ? "play" : "join", code);
+                if (!menus->party_command.is_null()) {
+                    menus->close_match_chat();
+                    stop_render_thread();
+                    if (audio) {
+                        audio->stop_ambience();
+                        audio->mixer.stop();
+                    }
+                    online.reset();
+                    drill.reset();
+                    staged_online_map.reset();
+                    menus->close_match_overlay();
+                    menus->close_buy_menu();
+                    menus->set_screen(Screen::online);
+                    return true;
+                }
+            }
+        }
+        return false;
+    };
     const auto online_match_controls = [&] {
-        return MatchOverlayControls{online->host(), online->paused(),
-            online->client().latest().duel.has_value(), online->host(), online->host(),
+        auto controls = MatchOverlayControls{online->host(), online->paused(),
+            online->client().latest().duel.has_value(), false,
             online->map(), online->status()};
+        const auto& client = online->client();
+        const auto self = std::ranges::find(client.roster(), client.id(), &av::net::ArenaRow::session);
+        controls.can_spectate = self != client.roster().end();
+        controls.spectating = client.watching() || (controls.can_spectate && self->spectator);
+        controls.map_picker = !controls.host && online->can_change_map() && !controls.spectating;
+        if (client.latest().deathmatchActive) controls.duel = controls.host = false;
+        if (const auto& duel = online->client().latest().duel) {
+            controls.scene = duel->round;
+            controls.scene_limit = duel->sceneLimit;
+        }
+        if (controls.host || controls.map_picker)
+            controls.available_maps = local_available_maps(false, controls.map, av::net::duel_map_ids());
+        if (online->mode() == "practice") {
+            controls.duel = false;
+            controls.map_picker = controls.host;
+            controls.practice_code = online->code();
+            controls.practice_agents = online->allowed_agents();
+            controls.practice_agent = online->duel_body_look();
+            if (controls.host)
+                controls.available_maps = local_available_maps(false, controls.map, av::sim::upstream_map_ids());
+        }
+        return controls;
     };
     const auto local_match_controls = [&](std::string status = {}) {
         MatchOverlayControls controls;
@@ -1587,7 +2654,12 @@ nlohmann::json run(Options options, const Settings& settings,
         controls.available_maps = local_available_maps(drill.has_value(), controls.map, all_maps);
         return controls;
     };
-    const auto dismiss_buy_menu = [&](unsigned key) {
+    const auto buy_sound = [&](const char* name) { if (audio) (void)audio->ui_sound(name); };
+    const auto open_buy_menu = [&] { menus->open_buy_menu(); buy_sound("shop_open"); };
+    std::string pending_drill_buy;
+    const auto dismiss_buy_menu = [&](unsigned key, bool sound = true) {
+        pending_drill_buy.clear();
+        if (sound) buy_sound("shop_close");
         menus->close_buy_menu();
         if (drill) drill->resume();
         previous_frame_time = av::monotonic_ns();
@@ -1600,27 +2672,61 @@ nlohmann::json run(Options options, const Settings& settings,
             if (online_in_summary && menus->screen() != Screen::duel_summary) {
                 online.reset();
                 online_in_summary = false;
+                menus->enable_match_chat_key(false);
+                if (menus->match_chat_open()) menus->close_match_chat();
             }
+            if (handle_chat_join()) continue;
+            if (audio && !drill && !online) audio->map_doors({});
+            if (!drill || online || menus->screen() == Screen::drills || menus->screen() == Screen::results)
+                selected_practice_skin.reset();
+            advance_practice_skin(id - 1);
             if (const auto close = menus->poll_buy_close(); close && menus->buy_menu_open()) {
                 dismiss_buy_menu(*close);
             }
-            if (const auto item = menus->poll_buy(); !item.empty() && menus->buy_menu_open()) {
-                const bool armor = av::sim::buy_is_armor(item);
-                if (!armor && !buy_script.empty()) {
+            if (menus->poll_buy_hover() && menus->buy_menu_open()) buy_sound("shop_hover");
+            if (!menus->buy_menu_open() || !drill || online) pending_drill_buy.clear();
+            auto item = menus->poll_buy();
+            if (!item.empty() && menus->buy_menu_open()) {
+                if (!av::sim::buy_is_armor(item) && !buy_script.empty()) {
                     buy_timed_item = item;
                     buy_timed_ns = buy_timed_previous = av::monotonic_ns();
                     buy_timed_gap = 0;
                     buy_timed_frames = 0;
                 }
+                if (drill && !online && !av::sim::buy_is_armor(item)) {
+                    pending_drill_buy = std::exchange(item, {});
+                }
+            }
+            if (item.empty() && !pending_drill_buy.empty()) {
+                const auto& gun = pending_drill_buy;
+                if (gun == drill->active_weapon() || !av::sim::buy_is_gun(gun) ||
+                    poll_weapon(gun, weapon_load(gun, gun, active_ui_prefs()), true)) {
+                    item = std::exchange(pending_drill_buy, {});
+                }
+            }
+            if (!item.empty() && menus->buy_menu_open()) {
+                const bool armor = av::sim::buy_is_armor(item);
                 if (online) {
                     if (!online->can_buy()) {
                         refuse_buy();
+                        buy_sound("shop_error");
                         menus->close_buy_menu();
                     } else if (armor) {
+                        if (item != duel_buy_state().armor) buy_sound("shop_buy");
                         online->buy_armor(item);
                         menus->set_buy_state(duel_buy_state());
                     } else {
-                        if (item != online->start_weapon()) online->buy_weapon(item);
+                        const bool bought = item != online->start_weapon();
+                        if (bought) {
+                            if (audio) {
+                                const auto request = weapon_load(item, item, active_ui_prefs());
+                                const auto skin = select_drill_skin(root, {item.begin(), item.end()},
+                                    {request.selected.begin(), request.selected.end()});
+                                audio->preload(item, skin.id);
+                            }
+                            online->buy_weapon(item);
+                        }
+                        buy_sound(bought ? "shop_buy" : "shop_close");
                         menus->close_buy_menu();
                     }
                     first_game_frame = true;
@@ -1628,6 +2734,8 @@ nlohmann::json run(Options options, const Settings& settings,
                     // Saving a loadout can change the error text drawn by the buy menu.
                     stop_render_thread();
                     bool bought = true;
+                    bool model_unavailable = false;
+                    const bool purchase = item != (armor ? drill_buy_state().armor : drill->active_weapon());
                     if (armor) {
                         bought = drill->buy_armor(item);
                         if (bought) {
@@ -1635,7 +2743,10 @@ nlohmann::json run(Options options, const Settings& settings,
                             menus->remember_drill_buy(drill->id(), item, drill->buy_original());
                         }
                     } else if (item != drill->active_weapon()) {
-                        bought = drill->buy_weapon(item);
+                        const auto loaded = weapon_presentations.find(item);
+                        model_unavailable = loaded != weapon_presentations.end() && !loaded->second.model;
+                        if (model_unavailable) weapon_presentations.erase(loaded);
+                        bought = !model_unavailable && drill->buy_weapon(item);
                         if (bought) {
                             workshop_score_eligible = false;
                             menus->remember_drill_buy(drill->id(), item, drill->buy_original());
@@ -1643,13 +2754,25 @@ nlohmann::json run(Options options, const Settings& settings,
                         }
                     }
                     auto state = drill_buy_state();
-                    if (!bought) state.notice = std::string(av::sim::buyRefusedNotice);
+                    if (model_unavailable) state.notice = "Weapon model unavailable";
+                    else if (!bought) state.notice = std::string(av::sim::buyRefusedNotice);
                     menus->set_buy_state(std::move(state));
+                    if (!bought) buy_sound("shop_error");
+                    else if (purchase) buy_sound("shop_buy");
                     if (bought && !armor) {
-                        dismiss_buy_menu(0);
+                        dismiss_buy_menu(0, !purchase);
                     }
                     if (options.threaded) start_render_thread(id - 1);
                 }
+            }
+            if (pending_drill_buy.empty() && ready(weapon_demand))
+                weapon_demand = {};
+            if (id > 1 && !map_preload.valid() && !drill_preload.valid() &&
+                !terrain_load.valid() && !connecting.valid()) {
+                const bool can_warm = !menus->open() &&
+                    (online ? online->can_buy() && !online->client().watching() && observedSkins == av::net::SlotSkins{}
+                            : drill && drill->buy_allowed() && !drill->watching());
+                advance_weapon_preload(can_warm && !practice_skin_job.valid());
             }
             const auto request = menus->poll_match_overlay();
             const auto overlay_action = request.action;
@@ -1685,7 +2808,20 @@ nlohmann::json run(Options options, const Settings& settings,
                 menus->escape();
                 input.drain(false);
                 continue;
+            } else if (online && (overlay_action == MatchOverlayAction::spectate ||
+                                  overlay_action == MatchOverlayAction::play)) {
+                online->arena_choice(overlay_action == MatchOverlayAction::play
+                    ? av::net::ArenaChoice::play : av::net::ArenaChoice::spectate);
+                menus->close_match_overlay();
+                awaiting_escape_release = true;
+                input.drain(false);
+                continue;
             } else if (overlay_action == MatchOverlayAction::resume) {
+                if (menus->cancel_host_map_picker()) {
+                    awaiting_escape_release = true;
+                    input.drain(false);
+                    continue;
+                }
                 workshop_score_eligible = false;
                 menus->close_match_overlay();
                 if (drill) drill->resume();
@@ -1696,20 +2832,26 @@ nlohmann::json run(Options options, const Settings& settings,
                 online->pause();
             } else if (online && online->host() && overlay_action == MatchOverlayAction::unpause) {
                 online->resume();
-            } else if (online && online->host() && overlay_action == MatchOverlayAction::change_map) {
-                online->request_map(request.map);
+            } else if (online && overlay_action == MatchOverlayAction::change_map) {
+                const auto controls = online_match_controls();
+                if (std::ranges::find(controls.available_maps, request.map) != controls.available_maps.end())
+                    online->request_map(request.map);
+            } else if (online && online->mode() == "practice" &&
+                       overlay_action == MatchOverlayAction::practice_agent) {
+                online->select_practice_agent(request.map);
             } else if (!online && overlay_action == MatchOverlayAction::change_map) {
                 const auto allowed = local_match_controls().available_maps;
                 if (!request.map.empty() &&
                     !(drill && (drill->playback_active() || drill->playback_finished())) &&
                     !active_creator_recording &&
                     std::ranges::find(allowed, request.map) != allowed.end()) {
+                    selected_practice_skin.reset();
                     stop_render_thread();
                     menus->connecting_map = request.map;
                     menus->loading_step = 0;
                     menus->loading_fill = -1;
                     const auto load_started = av::monotonic_ns();
-                    menus->draw_loading(renderer);
+                    menus->draw_loading(renderer, options.vsync);
                     try {
                         const auto target_map = request.map;
                         const std::wstring map_id(target_map.begin(), target_map.end());
@@ -1733,7 +2875,7 @@ nlohmann::json run(Options options, const Settings& settings,
                             load_off_window_thread([&] {
                                 drill.emplace(root, chosen, menus->settings().rank,
                                     menus->ui_prefs().agent, menus->movement_ruleset());
-                                start_with_carry(false);
+                                start_with_carry();
                                 if (!drill_draw) {
                                     drill_draw.emplace(renderer.device(), root);
                                 }
@@ -1749,7 +2891,10 @@ nlohmann::json run(Options options, const Settings& settings,
                             view.pitch = next_pose.camera.pitch * degrees;
                         }
                         if (audio) {
-                            if (drill) warm_weapon_audio();
+                            if (drill) {
+                                warm_weapon_audio();
+                                audio->preload_map_doors(drill->map_doors());
+                            }
                             audio->stop_ambience();
                             (void)audio->start_ambience(target_map);
                         }
@@ -1818,14 +2963,41 @@ nlohmann::json run(Options options, const Settings& settings,
                 discord_link->set(discord::describe(place, discord_start));
             }
         }
+        if (active_quick_arena) {
+            if (!online && !connecting.valid()) {
+                active_quick_arena.reset();
+            } else {
+                active_quick_arena->poll();
+                if (active_quick_arena->state() == QuickHostSession::State::failed)
+                    active_quick_arena.reset();
+            }
+        }
         const bool focused = warp_benchmark || window.focused();
         const bool minimized = IsIconic(window.handle());
+        const bool fullscreen = options.window.fullscreen && options.window.borderless &&
+                                !options.window.no_activate && !options.window.hidden;
+        const bool exclusive = fullscreen && window.focused();
+        if (fullscreen != fullscreen_selected || exclusive != exclusive_requested || renderer.exclusive_lost()) {
+            if (render_thread && !render_thread->drain()) break;
+            fullscreen_selected = fullscreen;
+            exclusive_requested = fullscreen && window.focused();
+            std::scoped_lock lock(av::upload_context_mutex);
+            renderer.set_fullscreen(fullscreen, exclusive_requested);
+        }
         const bool menu_open = menus && menus->open();
+        if (!online && !drill) minimap_cache.reset();
         const bool match_overlay = menus && menus->match_overlay_open();
         if (menu_open || match_overlay) workshop_score_eligible = false;
         const bool buy_menu = menus && menus->buy_menu_open();
         const bool ui_overlay = match_overlay || buy_menu;
         const bool match_chat = menus && menus->match_chat_open();
+        if (menu_open && match_chat) menus->close_match_chat();
+        bool input_blocked = ui_overlay;
+        const bool rosterCursor = bool(scoreboardMenu.hits);
+        if (rosterCursor && (menu_open || input_blocked || match_chat || !focused || !online)) {
+            scoreboardMenu.reset();
+            scoreboardCursor.reacquire = true;
+        }
         const auto& player = player_settings();
         const auto new_background_cap = !focused && !options.perf_idle && player.limit_fps_background
             ? static_cast<unsigned>(player.max_fps_background) : 0U;
@@ -1847,24 +3019,52 @@ nlohmann::json run(Options options, const Settings& settings,
                               foreground);
         }
         if (menu_open) {
+            // A rendered menu frame paces before its message-dispatched input,
+            // not after it. Keep a foreground room connection/auto-restart pump
+            // responsive; those paths do not acquire a normal render slot.
+            if (minimized || (menus->connecting && background_cap) ||
+                (!menus->connecting && !pending_auto_restart))
+                latency.sleep();
+            else
+                latency.before_input();
+            const bool summary_chat = online_in_summary && online && !options.duel_preview;
+            if (summary_chat) menus->enable_match_chat_key(true, online->match_chat_available());
+            menus->set_amd_anti_lag_available(latency.amd_available());
             if (!window.pump_messages()) {
                 break;
             }
             input.drain(false);
-            if (background_cap && !minimized) latency.sleep();
-            {
+            if (!minimized) {
+                if (summary_chat) {
+                    const auto session = std::pair(online->room_nonce(), online->client().id());
+                    const bool allow_shortcuts = window.focused() && !menus->take_match_chat_capture();
+                    (void)pump_ingame_chat(online->match_chat_available(), false, session, input.sample(), allow_shortcuts);
+                }
                 // Resizing can unbind the target while a room's map is preloading.
                 std::unique_lock lock(av::upload_context_mutex, std::defer_lock);
-                if (map_preload.valid()) lock.lock();
+                if (map_preload.valid() || drill_preload.valid()) lock.lock();
                 if (!renderer.resize()) {
                     if (lock.owns_lock()) lock.unlock();
                     Sleep(25);
                     continue;
                 }
             }
-            if (menus->connecting) {
+            if (!minimized && menus->connecting) {
                 // The room result below still decides when the map may appear.
                 pump_loading_screen(connect_started.value_or(av::monotonic_ns()), 0, true, false);
+            }
+            if (ready(practice_search)) {
+                try {
+                    auto found = practice_search.get();
+                    if (!practice_worker.get_stop_token().stop_requested() && menus->selected().type == "practice") {
+                        practice_found = std::move(found);
+                        menus->practice_has_result = practice_found.has_value();
+                        menus->practice_hint = practice_found ? "Incendiary lineup found" : "No Incendiary lineup reached this spot.";
+                    }
+                } catch (const std::exception&) {
+                    if (!practice_worker.get_stop_token().stop_requested() && menus->selected().type == "practice")
+                        menus->practice_hint = "Could not search this map.";
+                }
             }
             MenuAction action = MenuAction::none;
             const bool auto_restart = std::exchange(pending_auto_restart, false);
@@ -1873,13 +3073,17 @@ nlohmann::json run(Options options, const Settings& settings,
                 action = MenuAction::start;
             } else if (!menus->connecting) {
                 if (online_in_summary) online->poll_history(menus->settings().profile_directory);
-                if (online && menus->match_settings()) {
+                if (online && (menus->match_settings() || menus->match_agent_picker_open())) {
                     const auto now = av::monotonic_ns();
                     online->step({}, menus->settings(), settings,
                         static_cast<double>(now - previous_frame_time) / 1e9, {}, false,
                         audio ? &*audio : nullptr);
                     previous_frame_time = now;
                     if (show_duel_summary()) continue;
+                    if (menus->match_agent_picker_open() && !online->match_agent_picker_mask()) {
+                        menus->set_screen(Screen::playing);
+                        first_game_frame = true;
+                    }
                     if (!online->handles_disconnect() &&
                         online->client().status() == av::net::Client::Status::timedOut) {
                         stop_render_thread();
@@ -1894,7 +3098,20 @@ nlohmann::json run(Options options, const Settings& settings,
                         continue;
                     }
                 }
-                if (!drill) {
+            }
+            if (!auto_restart && !menus->connecting && !minimized) {
+                if (!renderer.wait_for_frame(&window)) {
+                    break;
+                }
+                std::unique_lock preload_lock(av::upload_context_mutex, std::defer_lock);
+                if (map_preload.valid() || drill_preload.valid()) {
+                    Sleep(1); // Let a waiting texture upload in between two menu frames.
+                    preload_lock.lock();
+                }
+                if (drill && menus->screen() == Screen::pause && scene.target()) {
+                    // Restore the frozen scene before each translucent menu frame.
+                    scene.finish(renderer.context(), renderer.target(), 0);
+                } else if (!drill) {
                     const float bg[] = {0.035f, 0.043f, 0.059f, 1.0f};
                     renderer.clear(bg);
                 }
@@ -1902,6 +3119,20 @@ nlohmann::json run(Options options, const Settings& settings,
                 action = menus->draw(renderer, settings.fov_16_9, latency.available());
                 if (menus->take_local_start()) action = MenuAction::connect;
                 update_audio_volume();
+                if (summary_chat && ingame_hud && menus->screen() == Screen::duel_summary) {
+                    IngameHudData summary_hud;
+                    fill_ingame_chat(summary_hud, false, std::chrono::steady_clock::now());
+                    const auto w = renderer.width(), h = renderer.height();
+                    ingame_hud->draw(renderer.context(), renderer.target(), w, h, summary_hud, {}, false,
+                                     double(av::monotonic_ns()) / 1e9);
+                    if (summary_hud.chat_open) {
+                        menus->set_chat_settings_viewport({float(w), float(h), 0.f, 0.f, float(w), float(h)},
+                            ingame_hud->chat_layout(), summary_hud.chat_view.generation);
+                    }
+                }
+                if (menus->take_home_chat_sound() && audio) {
+                    (void)audio->ui_sound("chat", static_cast<float>(menus->settings().chat.volume) / 100.f);
+                }
                 if (std::exchange(duel_smoke_begin, false)) {
                     menus->duel_name = duel_smoke_host ? "Install host" : "Install guest";
                     if (duel_smoke_host) {
@@ -1946,8 +3177,64 @@ nlohmann::json run(Options options, const Settings& settings,
                     !menus->using_rml()) {
                     throw std::runtime_error("RmlUi menu harness fell back to ImGui");
                 }
-                if (options.play_test && !drill) {
+                static const char* menu_wait = std::getenv("AIMVAL_TEST_MENU_SECONDS");
+                const bool test_waits = options.play_test && !drill && menu_wait &&
+                    av::monotonic_ns() - session_start < std::strtod(menu_wait, nullptr) * 1e9;
+                if (options.play_test && !drill && !test_waits && !watch_test) {
                     action = MenuAction::start;
+                }
+                const auto done = [](const auto& job) {
+                    return !job.valid() || job.wait_for(std::chrono::seconds(0)) == std::future_status::ready;
+                };
+                if (menus->screen() == Screen::drills && !online && !menus->connecting && !connecting.valid() &&
+                    !free_camera && done(map_preload) && done(drill_preload)) {
+                    if (drill_preload.valid()) drill_preload.get();
+                    if (map_preload.valid()) {
+                        if (auto loaded = map_preload.get()) {
+                            map = std::move(loaded);
+                            loaded_map = std::exchange(map_preload_name, {});
+                            tried_map.clear();
+                        }
+                    }
+                    const auto wanted = test_waits ? menus->selected().map : menus->likely_drill_map();
+                    if (std::exchange(likely_map, wanted) != wanted) likely_map_at = av::monotonic_ns();
+                    // Wait for the choice to settle, and never retry a map that failed.
+                    if (action == MenuAction::none && !wanted.empty() && wanted != tried_map &&
+                        (!map || loaded_map != wanted) &&
+                        av::monotonic_ns() - likely_map_at > 400'000'000 &&
+                        (test_waits || (options.capture && !options.play_test && !options.smoke &&
+                                        !options.menu_flow && !options.menu_capture && !duel_smoke && !solo))) {
+                        tried_map = map_preload_name = wanted;
+                        map.reset(); // Never hold two maps in video memory.
+                        loaded_map.clear();
+                        map_preload = std::async(std::launch::async, [&, wanted]() -> std::unique_ptr<av::StaticMap> {
+                            try {
+                                const std::wstring map_id(wanted.begin(), wanted.end());
+                                return std::make_unique<av::StaticMap>(renderer.device(),
+                                    map_pack(root, map_id), map_sky(root, map_id));
+                            } catch (const std::exception& error) {
+                                av::log(av::LogLevel::warning, std::string("Map preload: ") + error.what());
+                                return nullptr;
+                            }
+                        });
+                        drill_preload = std::async(std::launch::async,
+                                                   [&, wanted, ruleset = menus->movement_ruleset()] {
+                            try {
+                                auto collision = std::async(std::launch::async, [&] {
+                                    preload_drill_map(root, wanted, ruleset);
+                                });
+                                if (!drill_draw) drill_draw.emplace(renderer.device(), root);
+                                collision.get();
+                            } catch (const std::exception& error) {
+                                av::log(av::LogLevel::warning, std::string("Drill preload: ") + error.what());
+                            }
+                        });
+                    }
+                    if (action == MenuAction::none && id > 1 && !map_preload.valid() &&
+                        !drill_preload.valid() && !terrain_load.valid()) {
+                        advance_weapon_preload(wanted.empty() || wanted == tried_map ||
+                                              (map && loaded_map == wanted));
+                    }
                 }
                 if (options.menu_flow) {
                     constexpr MenuAction sequence[]{MenuAction::start, MenuAction::resume,
@@ -1965,13 +3252,17 @@ nlohmann::json run(Options options, const Settings& settings,
                      menus->duel_chat.lines().size() >= test_chat_wait &&
                      ++lobby_capture_settle >= 20);
                 // Let the loopback lobby respond and the opening map picker settle.
+                const bool capture_png = options.menu_capture && options.output;
+                const char* capture_control = capture_png ? std::getenv("AIMVAL_TEST_MENU_CONTROL") : nullptr;
+                const bool fixture_ready = !capture_control || menus->capture_open_control(capture_control);
+                const bool settle_capture = capture_png && std::getenv("AIMVAL_TEST_MENU_SETTLE");
                 const char* playlist_scroll = std::getenv("AIMVAL_TEST_PLAYLIST_SCROLL");
                 const unsigned capture_frames = options.menu_capture == Screen::drills &&
                     Menus::lobby_capture_view() == "playlist-edit" && playlist_scroll &&
                     std::string_view(playlist_scroll) == "1" ? unsigned(options.frames) :
-                    options.menu_capture == Screen::drills &&
-                    !options.online.lobby.empty() ? std::min(60u, unsigned(options.frames)) : 2u;
-                if (options.menu_capture && options.output && menu_frames + 1 >= capture_frames &&
+                    settle_capture || (options.menu_capture == Screen::drills && !options.online.lobby.empty())
+                        ? std::min(60u, unsigned(options.frames)) : 2u;
+                if (capture_png && fixture_ready && menu_frames + 1 >= capture_frames &&
                     lobby_capture_ready && (options.menu_capture != Screen::servers ||
                         (menus->directory_capture_ready() && ++lobby_capture_settle >= 3))) {
                     save_render_target_png(*options.output, renderer.device(),
@@ -1985,8 +3276,13 @@ nlohmann::json run(Options options, const Settings& settings,
                 cap = options.cap_fps.value_or(cap);
                 if (options.reflex != reflex) pacing_configured = false;
                 (void)renderer.present(options.vsync);
-                if (display.monitor != options.window.monitor || display.borderless != options.window.borderless)
+                if (display.monitor != options.window.monitor || display.borderless != options.window.borderless) {
+                    // The next pass enters fullscreen again, on the new monitor.
+                    renderer.set_fullscreen(false, false);
+                    fullscreen_selected = false;
+                    exclusive_requested = false;
                     window.set_display(options.window);
+                }
             }
             if (restart_test && restart_test_results_at && !auto_restart && action != MenuAction::start &&
                 av::monotonic_ns() - restart_test_results_at > 2'000'000'000) {
@@ -2000,7 +3296,10 @@ nlohmann::json run(Options options, const Settings& settings,
                     break;
                 }
             }
-            if (!background_cap) Sleep(12);
+            if (!minimized && (menus->connecting ? !background_cap :
+                menu_needs_idle_wait(loop_cap, options.vsync, foreground))) {
+                Sleep(12);
+            }
 #ifdef AIMVAL_DISTRIBUTION_TEST
             if (const char* enabled = std::getenv("AIMVAL_TEST_UPDATE_RESTART"); enabled && *enabled &&
                 menus->update_watcher.available()) {
@@ -2012,8 +3311,12 @@ nlohmann::json run(Options options, const Settings& settings,
                 if (!menus->party_state.is_null()) menus->duel_lobby_action("leave");
             }
             if (action == MenuAction::quit ||
-                (options.menu_capture && ++menu_frames >= options.frames)) {
+                (!minimized && options.menu_capture && ++menu_frames >= options.frames)) {
                 break;
+            }
+            if (online && action == MenuAction::swap_agent) {
+                online->select_match_agent(menus->server_agent_choice());
+                first_game_frame = true;
             }
             if ((online || drill || free_camera) && menus->screen() == Screen::playing &&
                 options.threaded && !render_thread) {
@@ -2035,7 +3338,7 @@ nlohmann::json run(Options options, const Settings& settings,
                         const auto fresh = menus->duel_chat.absorb(response);
                         if (fresh.lines) menus->refresh_party();
                         if (audio) {
-                            if (fresh.others) (void)audio->ui_sound("chat");
+                            notify_chat(menus->duel_chat, fresh, MatchChatScope::match);
                             if (same_lobby && after > before) (void)audio->ui_sound("join");
                             if (same_lobby && after < before) (void)audio->ui_sound("leave");
                             if (response.value("started", false) &&
@@ -2061,9 +3364,14 @@ nlohmann::json run(Options options, const Settings& settings,
                             if (response.contains("players") && response["players"].is_array()) {
                                 for (const auto& player : response.at("players")) {
                                     const int seat_color = std::clamp(player.value("color", 0), 0, 7);
-                                    if (player.value("you", false)) menus->duel_own_color = seat_color;
-                                    else {
+                                    const std::string seat_agent(normalize_duel_agent(
+                                        player.value("agent", std::string{"vulcan"})));
+                                    if (player.value("you", false)) {
+                                        menus->duel_own_color = seat_color;
+                                        menus->duel_own_agent = seat_agent;
+                                    } else {
                                         menus->duel_opponent_color = seat_color;
+                                        menus->duel_opponent_agent = seat_agent;
                                         opponent_name = player.value("name", std::string{});
                                     }
                                 }
@@ -2075,17 +3383,26 @@ nlohmann::json run(Options options, const Settings& settings,
                                 response.value("weapon", std::string{})};
                             menus->room_request.ticket = response.value("ticket", std::string{});
                             menus->room_request.opponent_name = std::move(opponent_name);
-                            if (response.contains("ticket")) menus->party_state = std::move(response);
-                            action = MenuAction::connect;
+                            if (party_pick_agent && !response.contains("ticket") && !response.contains("players") &&
+                                (menus->room_request.mode == "duels" || menus->room_request.mode == "duelpool")) {
+                                menus->open_server_agent_picker();
+                            } else {
+                                if (response.contains("ticket")) menus->party_state = std::move(response);
+                                action = MenuAction::connect;
+                            }
                         }
                     } else {
                         for (const auto& player : response.at("players")) {
                             const int seat_color = std::clamp(player.value("color", 0), 0, 7);
+                            const std::string seat_agent(normalize_duel_agent(
+                                player.value("agent", std::string{"vulcan"})));
                             if (player.at("you") == true) {
                                 menus->adopt_duel_name(player.at("name").get<std::string>());
                                 menus->duel_own_color = seat_color;
+                                menus->duel_own_agent = seat_agent;
                             } else {
                                 menus->duel_opponent_color = seat_color;
+                                menus->duel_opponent_agent = seat_agent;
                             }
                         }
                         if (menus->party_state != response) {
@@ -2111,6 +3428,7 @@ nlohmann::json run(Options options, const Settings& settings,
                     }
                 } catch (const std::exception& error) {
                     if (options.smoke || duel_smoke) throw;
+                    if (party_operation == "poll") menus->duel_chat.disconnected();
                     if (party_operation == "leave") {
                         update_restart_pending = false;
                         menus->party_state = nullptr;
@@ -2158,6 +3476,7 @@ nlohmann::json run(Options options, const Settings& settings,
                 }
                 if (!command.is_null()) {
                     party_operation = command.at("op").get<std::string>();
+                    party_pick_agent = command.erase("pickAgent") != 0;
                     if (party_operation != "host" && party_operation != "join" &&
                         party_operation != "list" && !menus->party_state.is_null()) {
                         command["chatSince"] = menus->duel_chat.cursor();
@@ -2180,13 +3499,17 @@ nlohmann::json run(Options options, const Settings& settings,
                     menus->duel_opponent_color = menus->quick_host->opponent_color();
                     menus->room_request = {conn.code, conn.map, conn.mode, {}, conn.weapon, {}, {},
                                            menus->quick_host->opponent_name()};
-                    menus->quick_host.reset();
+                    if (menus->quick_host->arena())
+                        active_quick_arena = std::move(menus->quick_host);
+                    else
+                        menus->quick_host.reset();
+                    action = MenuAction::none; // The Duel wins over a drill start on the same pass.
                     menus->connecting = true;
                     menus->connecting_map = conn.map;
                     menus->loading_step = 0;
                     menus->loading_fill = -1;
                     menus->error({});
-                    menus->draw_connecting(renderer);
+                    menus->draw_connecting(renderer, options.vsync);
                     connect_started = av::monotonic_ns();
                     connecting = std::async(std::launch::async,
                         [c = std::move(conn)]() mutable { return std::move(c); });
@@ -2201,10 +3524,10 @@ nlohmann::json run(Options options, const Settings& settings,
                 menus->loading_step = 0;
                 menus->loading_fill = -1;
                 menus->error({});
-                menus->draw_connecting(renderer);
+                menus->draw_connecting(renderer, options.vsync);
                 connect_started = av::monotonic_ns();
                 const auto hinted_map = menus->connecting_map;
-                if (!hinted_map.empty() && (loaded_map != hinted_map || !map)) {
+                if (!hinted_map.empty() && !map_preload.valid() && (loaded_map != hinted_map || !map)) {
                     const std::wstring map_id(hinted_map.begin(), hinted_map.end());
                     map_preload_name = hinted_map;
                     map_preload = std::async(std::launch::async, [&, map_id] {
@@ -2253,18 +3576,25 @@ nlohmann::json run(Options options, const Settings& settings,
                                     map_pack(root, map_id), map_sky(root, map_id));
                             });
                         }
+                        tried_map.clear();
+                        if (drill_preload.valid()) {
+                            load_off_window_thread([&] { drill_preload.get(); }, {}, [&] {
+                                pump_loading_screen(connect_started.value_or(connect_ready_ns), 1, true, false);
+                            });
+                            if (quit_during_load) break;
+                        }
                         stop_render_thread();
                         drill.reset();
                         if (audio) audio->stop_ambience();
                         audio.reset();
                         free_camera.reset();
                         viewmodel.reset();
-                        drill_skin_status = {};
                         loaded_slot_weapons = {};
                         slot_viewmodels = {};
                         slot_skins = {};
                         slot_load_status = {};
                         weapon_presentations.clear();
+                        preloaded_weapon.clear();
                         map_environment = pose.environment;
                         online_wait_camera = pose.camera;
                         loaded_online_weapon = (connection.weapon == "any" || connection.weapon.starts_with("random-"))
@@ -2300,8 +3630,7 @@ nlohmann::json run(Options options, const Settings& settings,
                             sync_slot_viewmodels(
                                 [&](int slot) -> std::string_view { return loadout.weapon(slot); },
                                 [&](int slot) { return loadout.skin_key(slot); },
-                                [&](int slot) { return loadout.viewmodel_weapon(slot); });
-                            warm_buy_viewmodels(preferences);
+                                [&](int slot) { return loadout.viewmodel_weapon(slot); }, preferences);
                             if (!crosshair) crosshair.emplace(renderer.device(), root, true);
                             if (terrain_load.valid()) {
                                 connection.terrain = terrain_load.get();
@@ -2319,7 +3648,6 @@ nlohmann::json run(Options options, const Settings& settings,
                         av::log(av::LogLevel::info, std::format(
                             "Room {} ready in {:.0f} ms (map {})", connection.code,
                             (av::monotonic_ns() - waited_from) / 1'000'000.0, connection.map));
-                        profile = menus->settings().crosshair;
                         drill_skin = slot_skins[loadout.active()];
                         viewmodel = slot_viewmodels[loadout.active()];
                         active_skin = drill_skin.id;
@@ -2337,12 +3665,13 @@ nlohmann::json run(Options options, const Settings& settings,
                     online->set_own_name(menus->duel_identity_name());
                     online->set_skins({slot_skins[0].id, slot_skins[1].id, slot_skins[2].id});
                     online->set_inspect_clips(inspect_clip_flags());
-                    attempted_online_load = 0;
+                    attempted_online_load.reset();
                     staged_online_map.reset();
                     if (!ingame_hud) {
                         ingame_hud.emplace(renderer.device(), root);
                     }
                     displayed.reset();
+                    displayed_target.reset();
                     menus->connecting_map = online->map();
                     menus->loading_step = 2;
                     if (options.threaded) start_render_thread(id - 1);
@@ -2380,8 +3709,22 @@ nlohmann::json run(Options options, const Settings& settings,
                 if (audio) audio->stop_ambience();
                 drill.reset();
                 workshop_score_eligible = false;
-                menus->set_screen(Screen::creator);
+                menus->set_screen(menus->replay_return);
                 continue;
+            }
+            if (action == MenuAction::finish || action == MenuAction::leave ||
+                action == MenuAction::start || action == MenuAction::resume) {
+                if (practice_search.valid()) {
+                    practice_worker.request_stop();
+                    menus->practice_hint.clear();
+                }
+                if (action != MenuAction::resume) {
+                    practice_preview.reset();
+                    practice_follow_at = 0;
+                    practice_found.reset();
+                    menus->practice_hint.clear();
+                    menus->practice_has_result = false;
+                }
             }
             if (action == MenuAction::finish) {
                 if (drill) {
@@ -2398,8 +3741,9 @@ nlohmann::json run(Options options, const Settings& settings,
                 }
             } else if (action == MenuAction::start || action == MenuAction::resume) {
                 workshop_score_eligible = false;
-                bool watching = false;
+                bool watching = action == MenuAction::start && menus->has_workshop_replay();
                 if (action == MenuAction::start) {
+                    selected_practice_skin.reset();
                     if (active_creator_recording) {
                         finish_creator(false);
                         continue;
@@ -2408,81 +3752,50 @@ nlohmann::json run(Options options, const Settings& settings,
                     menus->recording_selection(active_creator_recording ? &active_creator_recording->drill : nullptr);
                 }
 
+                // Clear even on an early continue, quit or exception.
+                struct LoadingSelectionScope {
+                    Menus& menu;
+                    ~LoadingSelectionScope() { menu.loading_drill.reset(); }
+                } loading_selection_scope{*menus};
                 try {
                     const auto load_started = av::monotonic_ns();
+                    bool same_map = false, warm_start = false;
+                    std::string load_stages;
+                    auto stage_started = load_started;
+                    const auto end_stage = [&](std::string_view name) {
+                        const auto now = av::monotonic_ns();
+                        load_stages += std::format(", {} {:.0f} ms", name, (now - stage_started) / 1e6);
+                        stage_started = now;
+                    };
                     if (action == MenuAction::start) {
                         menus->connecting_map.clear();
-                        menus->loading_step = 0;
-                        menus->loading_fill = -1;
-                        menus->draw_loading(renderer);
+                        tried_map.clear();
                         const auto chosen = menus->selected();
                         expected_drill_map = chosen.map;
-                        const auto launch = menus->drill_launch_config();
-                        const auto effective_weapon_utf8 = !launch.start_weapon.empty()
-                            ? launch.start_weapon : chosen.weapon;
-                        const auto map_id = std::wstring(chosen.map.begin(), chosen.map.end());
-                        const auto weapon = std::wstring(
-                            effective_weapon_utf8.begin(), effective_weapon_utf8.end());
+                        same_map = chosen.map.empty() || (map && loaded_map == chosen.map);
+                        // Everything slow is still loaded, so keep the last frame on screen instead.
+                        warm_start = same_map && !drill_preload.valid() && drill_draw;
+                        if (!warm_start) {
+                            const auto& launch = menus->drill_launch_config();
+                            ++menus->loading_drill_serial;
+                            menus->loading_drill = LoadingDrillSelection{chosen, launch.start_weapon,
+                                launch.tweaks, launch.aim_rush, !watching && !active_creator_recording};
+                            menus->loading_step = 0;
+                            menus->loading_fill = -1;
+                            menus->draw_loading(renderer, options.vsync);
+                        }
                         if (audio) audio->stop_ambience();
-                        map.reset();
-                        loaded_map.clear();
-                        map_environment = {};
+                        if (!same_map || chosen.map.empty()) {
+                            map.reset();
+                            loaded_map.clear();
+                            map_environment = {};
+                        }
                         free_camera.reset();
                         viewmodel.reset();
-                        drill_skin_status = {};
                         loaded_slot_weapons = {};
                         slot_viewmodels = {};
                         slot_skins = {};
                         slot_load_status = {};
-                        weapon_presentations.clear();
-                        // A play test can read an isolated Collection selection beside its report.
-                        const auto equipped = active_ui_prefs().equipped_skin(effective_weapon_utf8);
-                        const auto selected = options.viewmodel.empty()
-                            ? std::wstring(equipped.begin(), equipped.end()) : options.viewmodel;
-                        load_off_window_thread([&] {
-                            if (!map_id.empty()) {
-                                const auto pose = map_poses(root / "data", map_id,
-                                                            settings.fov_16_9).front();
-                                map = std::make_unique<av::StaticMap>(renderer.device(),
-                                    map_pack(root, map_id), map_sky(root, map_id));
-                                loaded_map.clear();
-                                for (const wchar_t ch : map_id) loaded_map.push_back(static_cast<char>(ch));
-                                map_environment = pose.environment;
-                            }
-                            drill_skin = select_drill_skin(root,
-                                options.viewmodel.empty() ? weapon : selected, selected);
-                            if (!drill_skin.pack.empty()) {
-                                try {
-                                    viewmodel = std::make_shared<av::Viewmodel>(renderer.device(),
-                                        drill_skin.pack, root, drill_skin.id);
-                                } catch (const std::exception& error) {
-                                    if (options.play_test || !options.viewmodel.empty()) {
-                                        throw;
-                                    }
-                                    av::log(av::LogLevel::warning,
-                                            std::format("Viewmodel pack {} failed to load: {}",
-                                                        drill_skin.pack.string(), error.what()));
-                                    drill_skin_status = {true, error.what()};
-                                    drill_skin = select_drill_skin(root,
-                                        options.viewmodel.empty() ? weapon : selected, L"");
-                                    viewmodel.reset();
-                                    if (!drill_skin.pack.empty()) {
-                                        try {
-                                            viewmodel = std::make_shared<av::Viewmodel>(renderer.device(),
-                                                drill_skin.pack, root, drill_skin.id);
-                                        } catch (const std::exception& fallback_error) {
-                                            av::log(av::LogLevel::warning,
-                                                    std::format("Default viewmodel pack {} failed to load: {}",
-                                                                drill_skin.pack.string(), fallback_error.what()));
-                                            drill_skin = {};
-                                            viewmodel.reset();
-                                        }
-                                    }
-                                }
-                            }
-                            if (!crosshair) crosshair.emplace(renderer.device(), root, true);
-                        }, {}, [&] { pump_loading_screen(load_started, 0, false, true); });
-                        if (quit_during_load) break;
                     } else if (!drill) {
                         continue;
                     } else if (audio) {
@@ -2504,31 +3817,91 @@ nlohmann::json run(Options options, const Settings& settings,
                             .seed = auto_restart ? std::optional<std::uint32_t>(std::random_device{}()) : std::nullopt,
                             .workshop = menus->take_workshop_origin(),
                         };
+                        // A shared Workshop run only replays on the drill's own seed.
+                        if (session_launch.workshop && !session_launch.workshop->builtin) session_launch.seed.reset();
                         if (restart_test && auto_restart &&
                             (!session_launch.seed || chosen.id != restart_test_drill_id || !record_saved)) {
                             throw std::runtime_error("Auto restart test validation failed");
                         }
                         auto replay = session_launch.workshop ? session_launch.workshop->replay : nullptr;
-                        watching = static_cast<bool>(replay);
+                        replay_controls = {};
+                        watching = static_cast<bool>(replay) || replay_test;
                         if (replay) {
+                            if (watch_test) {
+                                watch_report["rules"] = replay->rules();
+                                watch_report["recorded"] = replay->recorded_result();
+                                watch_report["map"] = chosen.map;
+                            }
+                            replay_controls.bar.name = session_launch.workshop->replay_name;
+                            replay_controls.bar.board_score = session_launch.workshop->replay_score;
                             if (!session_launch.workshop->ranked || !replay->agent() || replay->agent()->empty() ||
                                 !replay->movement_ruleset() || replay->movement_ruleset()->empty())
                                 throw std::runtime_error("Invalid Workshop replay metadata");
                             session_launch.workshop->account_id.clear();
+                            session_launch.apply_replay(*replay);
+                            if (replay->rules() != 0)
+                                replay_controls.bar.recorded_score = replay->recorded_result().at("score").get<double>();
                         }
                         if (active_creator_recording)
                             session_launch.creator_scene = std::make_shared<av::sim::DrillFile>(std::move(active_creator_recording->file));
 
-                        menus->loading_step = 1;
-                        menus->draw_loading(renderer);
+                        std::atomic<int> load_step{0};
+                        const std::function<void()> pump = [&] {
+                            if (!warm_start) pump_loading_screen(load_started, load_step, false, true);
+                        };
                         load_off_window_thread([&] {
+                            if (drill_preload.valid()) drill_preload.get();
+                            const auto preferences = active_ui_prefs();
+                            std::erase_if(weapon_presentations, [&](const auto& item) {
+                                const auto& loaded = item.second;
+                                return loaded.request.skin_key.empty() || !loaded.model || loaded.status.fell_back ||
+                                    loaded.request.selected != equipped_skin(preferences, loaded.request.skin_key);
+                            });
+                            // The map, its collision, the guns and the agents do not depend on each other.
+                            auto map_job = std::async(std::launch::async, [&] {
+                                // Finish a preload even if it is for another map: play must not overlap it.
+                                if (map_preload.valid()) {
+                                    auto preloaded = map_preload.get();
+                                    if (std::exchange(map_preload_name, {}) == chosen.map) map = std::move(preloaded);
+                                }
+                                if (chosen.map.empty()) return;
+                                const std::wstring map_id(chosen.map.begin(), chosen.map.end());
+                                map_environment = map_poses(root / "data", map_id,
+                                                            settings.fov_16_9).front().environment;
+                                if (same_map) return;
+                                if (!map) map = std::make_unique<av::StaticMap>(renderer.device(),
+                                    map_pack(root, map_id), map_sky(root, map_id));
+                                loaded_map = chosen.map;
+                                load_step = 1;
+                            });
+                            auto draw_job = std::async(std::launch::async, [&] {
+                                if (!drill_draw) drill_draw.emplace(renderer.device(), root);
+                            });
                             drill.emplace(root, chosen, rank, replay ? *replay->agent() : menus->ui_prefs().agent,
                                           replay ? *replay->movement_ruleset() : menus->movement_ruleset(), std::move(session_launch));
-                            if (replay && (av::sim::agent_name(drill->round().ability_state().agent) != *replay->agent() ||
+                            if (chosen.practice_pose) {
+                                const auto& view = chosen.practice_pose->view;
+                                constexpr double degrees = 180.0 / std::numbers::pi;
+                                drill->set_view_angles(view.yaw * degrees, view.pitch * degrees);
+                            }
+                            // DrillRound maps the rules 2 default agent ("none") to Jett.
+                            const auto agent = drill->round().ability_state().agent;
+                            if (replay && ((av::sim::agent_name(agent) != *replay->agent() &&
+                                            !(replay->rules() != 0 && *replay->agent() == "none" && agent == av::sim::AgentId::jett)) ||
                                            !drill->begin_playback(std::move(*replay)))) {
                                 drill.reset();
                                 throw std::runtime_error("Invalid Workshop replay");
                             }
+                            if (watch_test && !replay) throw std::runtime_error("Watch lost its recording");
+                            if (replay_test && !watch_test) {
+                                av::client::DrillRecording run(static_cast<std::uint32_t>(drill->drill_file().doc.meta.seed));
+                                for (unsigned i = 0; i < 4 * av::sim::tick_rate; ++i)
+                                    run.append(i, av::sim::DrillInput{.fire = i % 64 == 32});
+                                if (!drill->begin_playback(std::move(run))) throw std::runtime_error("Test replay failed");
+                                replay_controls.bar.name = "Ryan";
+                                replay_controls.bar.board_score = 100;
+                            }
+                            if (watching) replay_controls.bar.size = drill->playback_size();
                             if (restart_test && auto_restart) {
                                 retry_started = true;
                                 record_saved = false;
@@ -2536,19 +3909,50 @@ nlohmann::json run(Options options, const Settings& settings,
                             if (options.walk_log) {
                                 drill->set_walk_log(*options.walk_log);
                             }
-                            if (active_creator_recording) sync_drill_weapons();
-                            else if (!replay) start_with_carry(true);
-                            active_skin = drill_skin.id;
-                            if (!drill_draw) {
-                                drill_draw.emplace(renderer.device(), root);
+                            end_stage("session");
+                            if (!options.viewmodel.empty()) {
+                                const std::string id(options.viewmodel.begin(), options.viewmodel.end());
+                                weapon_presentations.insert_or_assign(drill->active_weapon(),
+                                    make_weapon(WeaponLoad{{}, id, id}, true));
                             }
+                            if (active_creator_recording) sync_drill_slots(preferences);
+                            else if (!watching) start_with_carry();
+                            const int slot = drill->active_slot();
+                            const auto& held = load_weapon(drill->active_weapon(), drill->skin_key(slot),
+                                drill->viewmodel_weapon(slot), preferences, true);
+                            viewmodel = held.model;
+                            drill_skin = held.skin;
+                            active_skin = drill_skin.id;
+                            if (!crosshair) crosshair.emplace(renderer.device(), root, true);
+                            end_stage("weapons");
+                            map_job.get();
+                            end_stage("map");
+                            draw_job.get();
                             drill_draw->reset(chosen.map);
-                        }, {}, [&] { pump_loading_screen(load_started, 1, false, true); });
+                            end_stage("agents");
+                        }, {}, pump);
                         if (quit_during_load) break;
+                        if (chosen.type == "practice") {
+                            const auto tables = root / "data/practice";
+                            std::error_code error;
+                            menus->practice_can_find =
+                                std::filesystem::is_regular_file(tables / (chosen.map + ".stand.bin"), error) &&
+                                std::filesystem::is_regular_file(tables / (chosen.map + ".reach.bin"), error);
+                            if (chosen.practice_pose && chosen.practice_pose->incendiary) {
+                                auto world = *drill->camera_world();
+                                world.set_dynamic_triangles({});
+                                const auto& player = drill->round().player();
+                                const auto eye = drill->movement().interpolate(player, player, 1.0).eye;
+                                auto path = av::sim::incendiary_path(eye, chosen.practice_pose->view, world);
+                                if (path.landing) practice_preview = std::make_shared<const av::sim::ThrowPath>(std::move(path));
+                            }
+                        }
                         flash_rules = std::make_shared<const av::sim::FlashRules>(
                             drill->flash_rules());
-                        audio.emplace(root, playback, drill_skin.id);
+                        if (audio) audio->restart(drill_skin.id);
+                        else audio.emplace(root, playback, drill_skin.id);
                         update_audio_volume();
+                        audio->preload_map_doors(drill->map_doors());
                         if (!chosen.map.empty()) (void)audio->start_ambience(chosen.map);
                         warm_weapon_audio();
                         if (!kill_banner) {
@@ -2557,13 +3961,16 @@ nlohmann::json run(Options options, const Settings& settings,
                         if (!ingame_hud) {
                             ingame_hud.emplace(renderer.device(), root);
                         }
+                        end_stage("audio and HUD");
                     } else {
                         drill->resume();
                     }
-                    profile = menus->settings().crosshair;
                     if (action == MenuAction::start) {
-                        finish_loading(load_started, 2);
+                        if (!warm_start) finish_loading(load_started, 2);
                         if (quit_during_load) break;
+                        end_stage("ready");
+                        av::log(av::LogLevel::info, std::format("Drill load {} on {}: {:.0f} ms{}",
+                            drill->id(), loaded_map, (av::monotonic_ns() - load_started) / 1e6, load_stages));
                     }
                     if (options.threaded) {
                         start_render_thread(id - 1);
@@ -2572,18 +3979,20 @@ nlohmann::json run(Options options, const Settings& settings,
                     menus->set_screen(Screen::playing);
                     awaiting_escape_release = (GetAsyncKeyState(VK_ESCAPE) & 0x8000) != 0;
                     awaiting_agent_release = agent_picker_down(menus->settings().binds, [](unsigned key) {
-                        return (GetAsyncKeyState(key) & 0x8000) != 0;
+                        return av::physical_key_down(key);
                     });
                     first_game_frame = true;
                     previous_frame_time = av::monotonic_ns();
                     round_started = previous_frame_time;
                     if (action == MenuAction::start) {
-                        workshop_score_eligible = !drill->playback_active() && drill->workshop_origin().has_value() &&
+                        workshop_score_eligible = !watching && drill->workshop_origin().has_value() &&
                             !options.play_test && !options.smoke && !options.menu_flow &&
                             !options.auto_walk && !options.switch_test && !options.perf_idle &&
-                            buy_script.empty() && !carried_loadout;
-                        if (!drill->playback_active()) drill->begin_ranked_recording(workshop_score_eligible);
-                        if (!online && !active_creator_recording && !options.play_test && !options.smoke &&
+                            buy_script.empty();
+                        // A replay starts with the drill's own weapons, so a carried loadout only counts for the score.
+                        if (!watching) drill->begin_ranked_recording(workshop_score_eligible && !carried_loadout);
+                        if (menus->settings().preaim_analysis && menus->selected().type != "practice" && !watching && !online &&
+                            !active_creator_recording && !options.play_test && !options.smoke &&
                             !options.menu_flow && !options.auto_walk && !options.switch_test &&
                             !options.perf_idle && !options.perf_sweep && buy_script.empty())
                             drill->enable_preaim_analysis();
@@ -2593,7 +4002,8 @@ nlohmann::json run(Options options, const Settings& settings,
                         drill.reset();
                         if (audio) audio->stop_ambience();
                     }
-                    if (action == MenuAction::start) (void)menus->take_workshop_origin();
+                    if (action == MenuAction::start && (!watching || menus->has_workshop_replay()))
+                        (void)menus->take_workshop_origin();
                     if (active_creator_recording) {
                         finish_creator(false);
                         menus->error(error.what());
@@ -2605,15 +4015,54 @@ nlohmann::json run(Options options, const Settings& settings,
                     }
                     menus->loading_fill = -1;
                     // A failed launch must not reopen the previous results as a new run.
-                    if (action == MenuAction::start) menus->set_screen(watching ? Screen::creator : Screen::drills);
+                    if (action == MenuAction::start) menus->set_screen(watching ? menus->replay_return : Screen::drills);
                     menus->error(error.what());
                 }
             }
-            if (drill && !drill->result().complete && !drill->result().playerDied &&
+            if (drill && !drill->watching() && !drill->result().complete && !drill->result().playerDied &&
                 action != MenuAction::finish && action != MenuAction::leave) {
                 drill->advance_angle_aids(menus->settings(), false);
             }
             continue;
+        }
+        const bool viewing = drill && drill->watching();
+        bool sought = false;
+        if (viewing) {
+            std::optional<std::size_t> seek;
+            if (watch_test) {
+                auto& bar = replay_controls.bar;
+                ++watch_frame;
+                bar.paused = bar.ended || watch_frame == 2;
+                bar.speed = watch_frame < 4 ? 0 : 4;
+                if (watch_frame == 5) seek = 1;
+                if (watch_frame == 6) seek = 80;
+            } else if (!replay_test) {
+                POINT cursor{};
+                RECT rect{};
+                const bool active = window.focused() && GetCursorPos(&cursor) &&
+                    ScreenToClient(window.handle(), &cursor) && GetClientRect(window.handle(), &rect) &&
+                    rect.right > 0 && rect.bottom > 0;
+                const auto extent = renderer.extent();
+                seek = replay_controls.poll(active, float(extent.width), float(extent.height),
+                    float(cursor.x) * extent.width / std::max(1L, rect.right),
+                    float(cursor.y) * extent.height / std::max(1L, rect.bottom), player.binds);
+                if (replay_controls.leave) {
+                    stop_render_thread();
+                    input.drain(false);
+                    if (audio) audio->stop_ambience();
+                    drill.reset();
+                    menus->set_screen(menus->replay_return);
+                    continue;
+                }
+            }
+            if (seek && *seek != drill->round().tick()) {
+                const bool restart_renderer = render_thread && *seek < drill->round().tick();
+                if (restart_renderer) stop_render_thread();
+                DrillSession::seek_playback(drill, *seek, audio ? &*audio : nullptr);
+                if (restart_renderer) start_render_thread(id - 1);
+                previous_frame_time = av::monotonic_ns();
+                sought = true;
+            }
         }
         Frame frame{id};
         frame.viewmodel = viewmodel;
@@ -2630,20 +4079,51 @@ nlohmann::json run(Options options, const Settings& settings,
         } else if (!pace_online && !minimized) {
             BaselineScope baseline_scope(baseline_enabled ? &frame.baseline.dxgi_wait_ns : nullptr);
             AV_TRACY_ZONE("Main::wait_for_frame");
-            renderer.wait_for_frame();
+            if (!renderer.wait_for_frame(&window)) {
+                break;
+            }
+        }
+        if (render_thread && !pace_online) {
+            // Release the previous snapshot while the cap holds this frame's input sample.
+            render_thread->begin(id);
         }
         frame.trace.record(FrameStep::sleep);
         {
             AV_TRACY_ZONE("Latency::sleep");
             latency.sleep();
         }
-        if (render_thread && !pace_online) {
-            render_thread->begin(id);
-        }
         marker(frame, FrameStep::simulation_start, LatencyMarker::simulation_start);
 #ifdef AIMVAL_FRAME_WARP
         if (warp_benchmark) frame.benchmark_sim_start_ns = av::monotonic_ns();
 #endif
+        const bool ingame_chat = menus && !options.duel_preview && (online || (drill && !viewing)) &&
+            (!options.smoke || test_match_chat);
+        const auto* chat_duel = online && online->client().latest().duel
+            ? &*online->client().latest().duel : nullptr;
+        const bool chat_round_live = chat_duel && chat_duel->phase == av::net::DuelPhase::fight;
+        const bool local_match_chat = online && online->match_chat_available();
+        const auto chat_session = online ? std::pair(online->room_nonce(), online->client().id())
+                                         : decltype(match_chat_session){};
+        const auto previous_chat_session = std::exchange(match_chat_session, chat_session);
+        ranks_available = local_match_chat && chat_session.second != 0;
+        if (!ranks_available || previous_chat_session != chat_session) {
+            player_ranks.clear();
+            rank_poll_pending = false;
+        }
+        if (chat_session_ended(previous_chat_session, chat_session, bool(online))) {
+            match_chat_channel.history.reset();
+            match_chat_channel.pending.clear();
+            match_chat_channel.next_poll = {};
+            if (menus) menus->clear_match_quiet();
+            if (match_chat_error_scope == MatchChatScope::match) match_chat_error.clear();
+            if (menus && menus->match_chat_open() && menus->match_chat_scope() == MatchChatScope::match)
+                menus->close_match_chat();
+        }
+        bool chat_key_enabled = ingame_chat && !match_overlay && (!input_blocked || buy_menu);
+        if (menus) menus->enable_match_chat_key(chat_key_enabled, local_match_chat);
+        // Both vendor waits were issued by Latency::sleep before simulation.
+        // Keep the Reflex input marker directly before the raw mouse read.
+        if (menus) menus->set_amd_anti_lag_available(latency.amd_available());
         frame.trace.record(FrameStep::pump_messages);
         {
             AV_TRACY_ZONE("Window::pump_messages");
@@ -2653,11 +4133,27 @@ nlohmann::json run(Options options, const Settings& settings,
         }
         // The window pump leaves WM_INPUT queued, so the drain below is the first read of this
         // frame's mouse reports. Reflex INPUT_SAMPLE belongs just ahead of that read.
+        if (menus) menus->enable_match_chat_key(false);
+        const bool pointer_released = (!match_chat_was_open && !scoreboardCursor.reacquire) ||
+            (!av::physical_key_down(VK_LBUTTON) && !av::physical_key_down(VK_RBUTTON) &&
+             !av::physical_key_down(VK_MBUTTON) && !av::physical_key_down(VK_XBUTTON1) &&
+             !av::physical_key_down(VK_XBUTTON2));
+        const bool chat_capturing = (menus && menus->take_match_chat_capture()) ||
+            (match_chat_was_open && !pointer_released);
+        if (chat_capturing && av::physical_key_down(VK_ESCAPE)) awaiting_escape_release = true;
+        const bool release_ready = !scoreboardCursor.reacquire || pointer_released;
+        bool community_cursor=false;
+        const bool allow_capture = scoreboardCursor.capture(
+            !input_blocked && !community_cursor && !chat_capturing, rosterCursor, release_ready);
         marker(frame, FrameStep::input_sample, LatencyMarker::input_sample);
         frame.trace.record(FrameStep::drain);
-        input.set_smooth_aim(player_settings().smooth_aim);
-        input.set_standard_retrieval(standard_raw_input);
+        const av::InputSample chat_input;
         const auto drain_input = [&]() -> const av::InputSample& {
+            if (chat_capturing) {
+                input.drain(false);
+                return chat_input;
+            }
+            if (viewing || !allow_capture) return input.drain(false);
             AV_TRACY_ZONE("Input::drain");
             return input.drain(options.capture && !ui_overlay);
         };
@@ -2697,7 +4193,7 @@ nlohmann::json run(Options options, const Settings& settings,
                 switch_down = switch_up = false;
             }
         }
-        auto scripted = options.play_test && !options.switch_test &&
+        auto scripted = options.play_test && !viewing && !options.switch_test &&
                               !options.play_test_fixed_step && !options.perf_idle && !options.auto_walk
             && buy_script.empty() && !drill_idle_test
             ? drill->scripted_input(menus->settings(), settings) : av::InputSample{};
@@ -2726,7 +4222,7 @@ nlohmann::json run(Options options, const Settings& settings,
                 av::log(av::LogLevel::info, std::format(
                     "Buy script {}: menu={} pause={} capture_wanted={} phase={} status={}", step,
                     menus->buy_menu_open(), menus->match_overlay_open(),
-                    !ui_overlay,
+                    !input_blocked,
                     script_duel ? static_cast<int>(script_duel->phase) : -1,
                     online ? online->status() : std::string()));
                 if (step == "open") {
@@ -2752,7 +4248,8 @@ nlohmann::json run(Options options, const Settings& settings,
             sweep_sample.dx = std::llround(7.0 * std::cos(phase / 600.0));
             sweep_sample.dy = std::llround(2.0 * std::cos(phase / 900.0));
         }
-        const auto& sample = buy_script_open ? buy_script_sample
+        const av::InputSample no_input;
+        const auto& sample = viewing ? no_input : buy_script_open ? buy_script_sample
             : options.perf_sweep ? sweep_sample
             : options.switch_test ? switch_sample
             : options.play_test ? scripted : raw;
@@ -2760,8 +4257,11 @@ nlohmann::json run(Options options, const Settings& settings,
         if (warp_benchmark) frame.benchmark_sample_ns = av::monotonic_ns();
 #endif
         const bool suppress_escape = awaiting_escape_release;
-        const bool tabHeld = window.focused() && (GetAsyncKeyState(VK_TAB) & 0x8000);
-        if (!tabHeld) dismissedRoster = false;
+        const bool scoreboardHeld = !viewing && window.focused() && scoreboard_bind_down(
+            player.binds, sample.wheel, [](unsigned key) {
+                return av::physical_key_down(key);
+            }, sample.hwheel, sample.wheel_runs);
+        if (!scoreboardHeld) dismissedRoster = false;
         const bool testRoster = online && arena_shot_dir && !arena_roster_shot &&
             (arena_waiting_shot || arena_paired_shot);
         static const bool testScoreboard = std::getenv("AIMVAL_TEST_SCOREBOARD") != nullptr;
@@ -2772,8 +4272,29 @@ nlohmann::json run(Options options, const Settings& settings,
             online && online->duel_state().has_value(),
             online && online->pvp_mode());
         const bool uiOverlayOpen = menus && (menus->match_overlay_open() || menus->buy_menu_open());
-        const bool showRoster = scoreboard_visible(scoreboardMode, window.focused(), tabHeld,
+        const bool showRoster = !chat_capturing && scoreboard_visible(scoreboardMode, window.focused(), scoreboardHeld,
             testRoster || testScoreboard, uiOverlayOpen, dismissedRoster);
+        const int cursor_wheel = scoreboardMenu.take_wheel();
+        const bool cursorExit = rosterCursor && !suppress_escape &&
+            (scoreboardMenu.take_escape() ||
+             std::ranges::any_of(exit_keys, [](unsigned key) { return av::physical_key_down(key); }));
+        const bool middlePressed = rosterCursor ? scoreboardMenu.take_middle() :
+            std::ranges::any_of(sample.edges, [](const auto& edge) {
+                return edge.down && edge.key == VK_MBUTTON;
+            });
+        if (online && menus && !match_chat && !ui_overlay && (!rosterCursor || scoreboardMenu.hits) &&
+                ScoreboardCursor::active(showRoster, window.focused() && !scoreboardMenu.focus_interrupted(),
+                    cursorExit, rosterCursor, middlePressed)) {
+            frame.player_menu = scoreboardMenu.update(*online, scoreboardMode,
+                menus->duel_chat, root, options.online.lobby);
+        } else scoreboardMenu.reset();
+        const bool suppress_cursor = scoreboardCursor.suppress(rosterCursor, bool(scoreboardMenu.hits),
+            allow_capture && options.capture && window.focused(), options.capture);
+        if (suppress_cursor) first_game_frame = true;
+        if (cursorExit) {
+            dismissedRoster = awaiting_escape_release = first_game_frame = true;
+            continue;
+        }
         if (online && capture_watch && arena_roster_shot && online->client().latest().arenaWaiting &&
             !online->client().watching() && online->seconds() - watchAttempt > .5) {
             for (const auto& row : online->client().roster()) {
@@ -2783,7 +4304,23 @@ nlohmann::json run(Options options, const Settings& settings,
                 break;
             }
         }
+        if (online && online->client().watching() && window.focused() && allow_capture && options.capture &&
+            !match_chat && !chat_capturing && !uiOverlayOpen && !ui_overlay && !input_blocked && !showRoster && !scoreboardHeld &&
+            !rosterCursor && !community_cursor && online->client().in_arena()) {
+            auto& client = online->client();
+            const auto clicked = [&](unsigned button) {
+                return std::ranges::any_of(sample.edges, [button](const av::KeyEdge& edge) {
+                    return edge.down && edge.key == button;
+                });
+            };
+            const int direction = spectator_switch_direction(
+                clicked(VK_LBUTTON), clicked(VK_RBUTTON), sample.wheel);
+            if (const auto next = spectator_switch_target(client.roster(), client.id(),
+                                                          client.watching(), direction))
+                online->arena_choice(av::net::ArenaChoice::watch, next);
+        }
         constexpr int visibleRows = 16;
+        bool roster_jump = false;
         if (!showRoster) rosterSession = 0;
         if (showRoster && scoreboardMode == ScoreboardMode::arena && showArenaRoster) {
             const auto& roster = online->client().roster();
@@ -2791,7 +4328,14 @@ nlohmann::json run(Options options, const Settings& settings,
             const auto current = std::ranges::find(roster, rosterSession ? rosterSession : self,
                                                    &av::net::ArenaRow::session);
             if (current != roster.end()) rosterSelection = static_cast<int>(current - roster.begin());
-            rosterSelection -= sample.wheel;
+            const auto wheel = roster_scroll(sample, cursor_wheel, player.scroll_jump,
+                window.focused(), rosterCursor || bool(scoreboardMenu.hits), [&](unsigned key) {
+                    const auto jump = player.binds.find("jump");
+                    return jump != player.binds.end() &&
+                        std::ranges::any_of(*jump, [&](const auto& slot) { return slot == key; });
+                });
+            rosterSelection -= wheel.selection;
+            roster_jump = wheel.jump;
             for (const auto& edge : sample.edges) {
                 if (!edge.down) continue;
                 if (edge.key == VK_UP) --rosterSelection;
@@ -2800,14 +4344,16 @@ nlohmann::json run(Options options, const Settings& settings,
                 if (edge.key == VK_NEXT) rosterSelection += visibleRows;
                 if (edge.key == VK_HOME) rosterSelection = 0;
                 if (edge.key == VK_END) rosterSelection = int(roster.size()) - 1;
-                if (edge.key == 'K') followSkins = !followSkins;
                 if (edge.key == 'H') followCrosshair = !followCrosshair;
-                if (edge.key >= '1' && edge.key <= '6' && (online->allowed_agents() & (1u << (edge.key - '0'))))
-                    online->select_agent(static_cast<av::sim::AgentId>(edge.key - '0'));
+                if (edge.key >= '1' && edge.key <= '9' && (online->allowed_agents() & (1u << (edge.key - '0')))) {
+                    const auto picked = static_cast<av::sim::AgentId>(edge.key - '0');
+                    if (!av::sim::agent_name(picked).empty()) online->select_agent(picked);
+                }
                 if (online->client().latest().arenaWaiting) {
                     if (edge.key == 'P') online->arena_choice(av::net::ArenaChoice::practice);
                     if (edge.key == 'F') online->arena_choice(av::net::ArenaChoice::roam);
                 }
+                if (edge.key == 'V') online->arena_choice(av::net::ArenaChoice::rtv);
                 if (edge.key == VK_RETURN && rosterSelection >= 0 && rosterSelection < int(roster.size())
                     && roster[rosterSelection].opponent && roster[rosterSelection].opponent != self
                     && roster[rosterSelection].session != self)
@@ -2817,23 +4363,61 @@ nlohmann::json run(Options options, const Settings& settings,
             rosterSession = roster[rosterSelection].session;
             rosterStart = std::clamp(rosterStart, rosterSelection - visibleRows + 1, rosterSelection);
         }
-        if (menus && online) {
+        if (showRoster) {
+            input.discard_wheel();
+#ifdef AIMVAL_FRAME_WARP
+            raw.clear_wheel();
+#endif
+        }
+        if (menus) {
+            menus->chat_current_server = online ? std::string(online->code()) : std::string{};
+            menus->chat_online = online && online->mode() != "practice" &&
+                (chat_round_live || online->match_chat_available());
+        }
+        if (ingame_chat && pump_ingame_chat(local_match_chat, chat_round_live, chat_session, sample,
+            window.focused() && !chat_capturing && !input_blocked && !showRoster && !match_overlay && !buy_menu)) {
+            input.drain(false);
+            continue;
+        }
+        if (menus && online && options.duel_preview) {
+            const auto preview_error = [&](MatchChatScope scope, std::string_view error) {
+                match_chat_error = error;
+                match_chat_error_at = std::chrono::steady_clock::now();
+                match_chat_error_scope = scope;
+            };
             if (match_chat_request.valid() &&
                 match_chat_request.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
                 try {
                     auto response = match_chat_request.get();
                     const auto fresh = menus->duel_chat.absorb(response);
-                    if (fresh.others && audio) (void)audio->ui_sound("chat");
+                    notify_chat(menus->duel_chat, fresh, MatchChatScope::match, chat_round_live);
                     const auto& lines = menus->duel_chat.lines();
                     for (auto i = lines.size() - std::min(fresh.lines, lines.size()); i < lines.size(); ++i)
                         av::log(av::LogLevel::info, std::format("Match chat: {}: {}", lines[i].name, lines[i].text));
                 } catch (const std::exception& error) {
+                    menus->duel_chat.disconnected();
                     av::log(av::LogLevel::warning, std::format("Match chat: {}", error.what()));
                 }
             }
             const bool chat_ready = !menus->party_state.is_null() && menus->duel_chat.supported();
             if (!match_chat_request.valid() && chat_ready) {
-                auto text = menus->take_match_chat();
+                std::string text;
+                if (auto draft = menus->take_scoped_match_chat()) {
+                    const auto kind = parse_chat_command(draft->text).kind;
+                    std::string error;
+                    menus->resolve_chat_command(*draft, true, error);
+                    if (error.empty() && draft->scope != MatchChatScope::match &&
+                        (!draft->text.empty() || !draft->operation.empty()))
+                        error = "This preview only supports Match chat";
+                    if (error.empty() && draft->scope == MatchChatScope::match) {
+                        if (kind == ChatCommandKind::unknown && !draft->text.empty()) error = "Unknown command";
+                        else if (!draft->text.empty()) {
+                            text = draft->text;
+                            menus->confirm_chat_send(*draft);
+                        }
+                    }
+                    if (!error.empty()) preview_error(draft->scope, error);
+                }
                 if (text.empty() && test_match_chat && !std::exchange(test_match_chat_sent, true))
                     text = test_match_chat;
                 const auto now = std::chrono::steady_clock::now();
@@ -2842,48 +4426,56 @@ nlohmann::json run(Options options, const Settings& settings,
                                            {"code", menus->party_state.at("code")},
                                            {"ticket", menus->party_state.at("ticket")},
                                            {"chatSince", menus->duel_chat.cursor()}};
-                    if (!text.empty()) command["text"] = std::move(text);
+                    if (!text.empty()) {
+                        command["text"] = std::move(text);
+                        if (menus->settings().chat_name_rgb) command["nameRgb"] = menus->settings().chat_name_rgb;
+                    }
                     match_chat_request = std::async(std::launch::async, duel_lobby_request, root,
                                                     std::move(command), options.online.lobby);
                     next_match_chat_poll = now + std::chrono::seconds(1);
                 }
             }
+            menus->enable_match_chat_key(false, chat_ready);
+            bool can_chat = chat_ready;
             const auto& chat_keys = menus->settings().binds.find("allChat");
             const bool chat_bind = chat_keys != menus->settings().binds.end() && chat_keys->is_array() &&
-                std::ranges::any_of(sample.edges, [&](const av::KeyEdge& edge) {
-                    return edge.down && edge.key != 0 &&
-                        std::ranges::any_of(*chat_keys, [&](const nlohmann::json& key) { return key == edge.key; });
+                any_input_press(sample, [&](unsigned key) {
+                    return std::ranges::any_of(*chat_keys, [&](const auto& slot) { return slot == key; });
                 });
-            if (chat_ready && !match_chat && !ui_overlay && !showRoster && chat_bind &&
-                (GetAsyncKeyState(VK_SHIFT) & 0x8000)) {
+            if (can_chat && window.focused() && !chat_capturing && !input_blocked && !showRoster && chat_bind) {
                 menus->open_match_chat();
                 input.drain(false);
                 continue;
             }
         }
-        if (std::exchange(match_chat_was_open, match_chat) && !match_chat) first_game_frame = true;
-        const bool pressed_buy_bind = menus && !match_chat && !showRoster && !(online && online->client().watching()) &&
-            std::ranges::any_of(sample.edges,
-            [&](const av::KeyEdge& edge) {
-                return edge.down && edge.key != awaiting_buy_release &&
-                    matches_buy_bind(menus->settings().binds, edge.key);
+        if (std::exchange(match_chat_was_open, chat_capturing) && !chat_capturing) first_game_frame = true;
+        const bool pressed_buy_bind = menus && !chat_capturing && !showRoster && !(online && online->client().watching()) &&
+            any_input_press(sample, [&](unsigned key) {
+                return key != awaiting_buy_release && matches_buy_bind(player.binds, key);
             });
-        if (awaiting_buy_release && !(GetAsyncKeyState(awaiting_buy_release) & 0x8000)) {
+        if (awaiting_buy_release &&
+            (awaiting_buy_release >= wheel_up_key || !av::physical_key_down(awaiting_buy_release))) {
             awaiting_buy_release = 0;
         }
         if (awaiting_escape_release && !(GetAsyncKeyState(VK_ESCAPE) & 0x8000)) {
             awaiting_escape_release = false;
         }
         if (awaiting_agent_release && menus && !agent_picker_down(menus->settings().binds, [](unsigned key) {
-                return (GetAsyncKeyState(key) & 0x8000) != 0;
-            })) {
+                return key < wheel_up_key && av::physical_key_down(key);
+            }, bool(online))) {
             awaiting_agent_release = false;
         }
-        if (match_chat && std::ranges::any_of(sample.edges, [&](const av::KeyEdge& edge) {
-                return edge.down && std::ranges::find(exit_keys, edge.key) != exit_keys.end();
-            })) {
-            menus->close_match_chat();
-            awaiting_escape_release = true;
+        const bool practice_shortcuts = menus && drill && !online && !viewing && !showRoster &&
+            !first_game_frame && !input_blocked && !match_chat && !chat_capturing && !pressed_buy_bind &&
+            options.capture && !options.menu_flow && !options.play_test && window.focused() &&
+            menus->selected().type == "practice";
+        if (practice_shortcuts && menus->using_rml() && menus->practice_can_find &&
+            practice_shortcut_pressed(player.binds, "practiceFind", sample)) {
+            stop_render_thread();
+            if (audio) audio->mixer.stop();
+            menus->set_practice_held_key(drill->skin_key());
+            menus->practice_action("practice-find");
+            menus->escape();
             input.drain(false);
             continue;
         }
@@ -2892,7 +4484,8 @@ nlohmann::json run(Options options, const Settings& settings,
         if (flow_pause || std::ranges::any_of(sample.edges, [&](const av::KeyEdge& edge) {
             return !suppress_escape && edge.down &&
                 std::ranges::find(exit_keys, edge.key) != exit_keys.end();
-        })) {
+        })
+        ) {
             if (!menus) {
                 break;
             }
@@ -2912,37 +4505,54 @@ nlohmann::json run(Options options, const Settings& settings,
                         const std::string drill_id = drill->id();
                         const auto previous_model = slot_viewmodels[slot];
                         const std::string previous_id = slot_skins[slot].id;
-                        if (std::string_view(requested) == "default" || previous_id == requested ||
-                            !menus->try_practice_skin(key, requested) || !slot_viewmodels[slot] ||
-                            slot_viewmodels[slot] == previous_model || slot_skins[slot].id != requested ||
+                        const auto queue_skin = [&](const char* skin) {
+                            if (!menus->try_practice_skin(key, skin, {}))
+                                throw std::runtime_error("Practice skin was not queued");
+                            advance_practice_skin(id - 1);
+                        };
+                        const auto finish_skin = [&] {
+                            practice_skin_job.wait();
+                            advance_practice_skin(id - 1);
+                        };
+                        constexpr auto invalid = "__aimval_nonexistent_skin_test__";
+                        queue_skin(requested);
+                        queue_skin(invalid);
+                        finish_skin();
+                        if (slot_viewmodels[slot] != previous_model || slot_skins[slot].id != previous_id)
+                            throw std::runtime_error("Superseded practice skin was installed");
+                        if (practice_skin_job.valid()) finish_skin();
+                        const std::string_view requested_id(requested);
+                        const std::wstring requested_wide(requested_id.begin(), requested_id.end());
+                        const auto expected = select_drill_skin(root, requested_wide, requested_wide);
+                        queue_skin(requested);
+                        finish_skin();
+                        if (requested_id == "default" || expected.pack.empty() || previous_id == expected.id ||
+                            !slot_viewmodels[slot] ||
+                            slot_viewmodels[slot] == previous_model || slot_skins[slot].id != expected.id ||
                             &*drill != session || drill->id() != drill_id ||
                             drill->active_slot() != slot || drill->active_weapon() != weapon) {
                             throw std::runtime_error("Practice skin change regression failed");
                         }
                         const auto changed_model = slot_viewmodels[slot];
                         const auto cache = weapon_presentations.find(weapon);
+                        queue_skin(invalid);
+                        finish_skin();
                         if (cache == weapon_presentations.end() || cache->second.model != changed_model ||
-                            cache->second.skin.id != requested ||
-                            menus->try_practice_skin(key, "__aimval_nonexistent_skin_test__") ||
-                            slot_viewmodels[slot] != changed_model || slot_skins[slot].id != requested ||
+                            cache->second.skin.id != expected.id ||
+                            slot_viewmodels[slot] != changed_model || slot_skins[slot].id != expected.id ||
                             weapon_presentations.at(weapon).model != changed_model ||
-                            weapon_presentations.at(weapon).skin.id != requested ||
+                            weapon_presentations.at(weapon).skin.id != expected.id ||
                             &*drill != session || drill->id() != drill_id ||
                             drill->active_slot() != slot || drill->active_weapon() != weapon) {
                             throw std::runtime_error("Practice skin rejection regression failed");
                         }
                         practice_skin_test = {{"weapon", weapon}, {"key", key}, {"slot", slot},
                             {"previous_id", previous_id}, {"id", requested},
-                            {"changed", true}, {"invalid_rejected", true}};
+                            {"changed", true}, {"invalid_rejected", true}, {"superseded_discarded", true}};
                     }
                 }
                 menus->escape();
                 input.drain(false);
-                continue;
-            }
-            if (!showRoster && online && online->client().watching() && !menus->match_overlay_open()) {
-                online->arena_choice(av::net::ArenaChoice::roam);
-                dismissedRoster = awaiting_escape_release = true;
                 continue;
             }
             if (showRoster) {
@@ -2951,6 +4561,11 @@ nlohmann::json run(Options options, const Settings& settings,
             }
             if (menus->buy_menu_open()) {
                 dismiss_buy_menu(VK_ESCAPE);
+                input.drain(false);
+                continue;
+            }
+            if (menus->cancel_host_map_picker()) {
+                awaiting_escape_release = true;
                 input.drain(false);
                 continue;
             }
@@ -2968,16 +4583,25 @@ nlohmann::json run(Options options, const Settings& settings,
             input.drain(false);
             continue;
         }
-        if (menus && !online && !options.menu_flow && !options.play_test && !awaiting_agent_release &&
-            std::ranges::any_of(sample.edges, [&](const av::KeyEdge& edge) {
-                return edge.down && agent_picker_down(menus->settings().binds, [&](unsigned key) { return key == edge.key; });
-            })) {
+        if (practice_shortcuts && practice_shortcut_pressed(player.binds, "practiceSave", sample)) {
+            menus->practice_action("practice-save");
+        }
+        const std::uint8_t match_agent_mask = online ? online->match_agent_picker_mask() : 0;
+        if (menus && (online ? match_agent_mask != 0 : bool(drill)) &&
+            !options.menu_flow && !options.play_test && !awaiting_agent_release &&
+            !viewing && !input_blocked && !match_chat && !chat_capturing && !showRoster &&
+            !community_cursor && window.focused() &&
+            agent_picker_down(player.binds, [&](unsigned binding) {
+                return any_input_press(sample, [&](unsigned key) { return key == binding; });
+            }, bool(online))) {
             stop_render_thread();
-            if (audio) {
-                audio->mixer.stop();
+            if (online) {
+                menus->open_match_agent_picker(match_agent_mask, online->match_agent_choice());
+            } else {
+                if (audio) audio->mixer.stop();
+                workshop_score_eligible = false;
+                menus->open_agent_picker();
             }
-            workshop_score_eligible = false;
-            menus->open_agent_picker();
             input.drain(false);
             awaiting_agent_release = true;
             continue;
@@ -2989,7 +4613,7 @@ nlohmann::json run(Options options, const Settings& settings,
                 duel->phase == av::net::DuelPhase::fight && duel->round >= buy_capture_scene) {
                 buy_capture_opened = true;
                 menus->set_buy_state(duel_buy_state());
-                menus->open_buy_menu();
+                open_buy_menu();
             } else if (menus->buy_menu_open()) {
                 if (!can_buy || pressed_buy_bind) {
                     dismiss_buy_menu(0);
@@ -3001,7 +4625,7 @@ nlohmann::json run(Options options, const Settings& settings,
             } else if (pressed_buy_bind && duel && !menus->match_overlay_open()) {
                 if (can_buy) {
                     menus->set_buy_state(duel_buy_state());
-                    menus->open_buy_menu();
+                    open_buy_menu();
                     input.drain(false);
                     continue;
                 }
@@ -3019,7 +4643,7 @@ nlohmann::json run(Options options, const Settings& settings,
                 if (drill->buy_allowed()) {
                     if (menus->match_overlay_open()) menus->close_match_overlay();
                     menus->set_buy_state(drill_buy_state());
-                    menus->open_buy_menu();
+                    open_buy_menu();
                     input.drain(false);
                     continue;
                 }
@@ -3091,7 +4715,8 @@ nlohmann::json run(Options options, const Settings& settings,
         const bool first_game_input = std::exchange(first_game_frame, false);
         const bool suppress_game_input = ui_overlay || match_chat || (first_game_input && !options.play_test);
         av::InputSample inspect_test_sample;
-        if (inspect_test_delay >= 0 && !inspect_test_done && !suppress_game_input && menus &&
+        const bool allow_game_input = !viewing && !chat_capturing && !suppress_game_input && !input_blocked;
+        if (inspect_test_delay >= 0 && !inspect_test_done && allow_game_input && menus &&
             (drill || online)) {
             const auto now = av::monotonic_ns();
             if (!inspect_test_from) inspect_test_from = now;
@@ -3105,21 +4730,23 @@ nlohmann::json run(Options options, const Settings& settings,
             }
         }
         const bool was_overlay = movement_overlay;
-        const bool roster_overlay = scoreboard_suppresses_combat(scoreboardMode, showRoster, showArenaRoster);
+        const bool roster_overlay = !suppress_cursor && scoreboard_suppresses_combat(scoreboardMode, showRoster, showArenaRoster);
         movement_overlay = (buy_menu || roster_overlay || match_chat) && !match_overlay && options.capture && window.focused();
-        const bool restore_movement = was_overlay && first_game_input && !match_overlay &&
+        const bool restore_movement = was_overlay && first_game_input && !match_overlay && !suppress_cursor &&
             options.capture && window.focused();
-        auto movement = (movement_overlay && !match_chat) || restore_movement
-            ? overlay_movement(player.binds, [](unsigned key) { return (GetAsyncKeyState(key) & 0x8000) != 0; })
+        auto movement = (movement_overlay && !chat_capturing) || restore_movement
+            ? overlay_movement(player.binds, [&](unsigned key) {
+                return roster_overlay ? input.captured_key_down(key) : av::physical_key_down(key);
+              }, roster_overlay)
             : av::InputSample{};
-        if (roster_overlay && !buy_menu && !suppress_game_input) {
+        if (roster_overlay && !buy_menu && allow_game_input) {
             movement.dx = sample.dx;
             movement.dy = sample.dy;
         }
         if (movement_overlay && !was_overlay && drill) drill->resume();
         if (restore_movement) input.sync_movement(movement);
         av::InputSample melee_test_sample;
-        if (melee_test && online && !suppress_game_input) {
+        if (melee_test && online && allow_game_input) {
             const auto& duel = online->client().latest().duel;
             if (duel && (duel->phase == av::net::DuelPhase::freeze ||
                          duel->phase == av::net::DuelPhase::fight)) {
@@ -3165,6 +4792,10 @@ nlohmann::json run(Options options, const Settings& settings,
             }
 #endif
         }
+        if (ingame_hud && ingame_hud->take_match_title_started() && audio &&
+            player_settings().match_title_sound) {
+            (void)audio->ui_sound("match_title");
+        }
         frame.dx = sample.dx;
         frame.dy = sample.dy;
         frame.trace.record(FrameStep::advance);
@@ -3172,7 +4803,9 @@ nlohmann::json run(Options options, const Settings& settings,
         std::optional<SessionPresentation> presentation;
         {
             AV_TRACY_ZONE("Sim::frame");
-        const bool left_handed = options.weapon_view.left_handed ||
+        const bool follow_crosshair = online && followCrosshair &&
+            player.crosshair.value("showSpectatedCrosshair", true);
+        bool left_handed = options.weapon_view.left_handed ||
             (menus ? menus->settings().left_handed
                    : options.player && options.player->left_handed);
         if (audio) update_audio_volume();
@@ -3189,11 +4822,36 @@ nlohmann::json run(Options options, const Settings& settings,
                     ? av::sim::tick_seconds
                     : fast_test ? .1
                     : std::min(.1, static_cast<double>(now - previous_frame_time) / 1e9);
-                {
+                if (viewing) {
+                    AV_TRACY_ZONE("Drill::advance_playback");
+                    auto& bar = replay_controls.bar;
+                    drill->advance_playback(replay_test ? .125 : elapsed, bar.paused || bar.dragging || sought,
+                                            bar.speeds[bar.speed], audio ? &*audio : nullptr);
+                    bar.tick = drill->round().tick();
+                    bar.kills = drill->playback_kills();
+                    bar.score = drill->result().score;
+                    bar.ended = drill->playback_finished();
+                    if (bar.ended) bar.paused = true;
+                    frame.replay = bar;
+                    if (watch_test) {
+                        if (watch_frame <= 7) watch_report["ticks"].push_back(bar.tick);
+                        if (!watch_report.contains("mid") && bar.tick >= bar.size / 2) {
+                            watch_report["mid"] = bar.tick;
+                            frame.dump_index = 1;
+                        }
+                        if (bar.ended && !watch_report.contains("played")) {
+                            frame.dump_index = 2;
+                            const auto& r = drill->result();
+                            watch_report["played"] = {{"ticks", bar.tick}, {"score", r.score}, {"kills", r.kills},
+                                {"hits", r.hits}, {"shots", r.shots}, {"marks", bar.kills.size()}, {"name", bar.name}};
+                        }
+                    } else if (replay_test && (id == 16 || id == 36)) frame.dump_index = unsigned(id);
+                } else {
                     AV_TRACY_ZONE("Drill::advance");
                     drill->advance(elapsed, audio ? &*audio : nullptr);
                 }
-                log_inspect_test(drill->weapon_view(), drill->active_weapon());
+                if (inspect_test_log_frames)
+                    log_inspect_test(drill->weapon_view(), drill->active_weapon());
                 fired = drill->fired();
                 if (options.switch_test && previous_slot != drill->active_slot()) {
                     switch_timings.push_back({{"slot", drill->active_slot()},
@@ -3204,13 +4862,14 @@ nlohmann::json run(Options options, const Settings& settings,
             const double alpha = drill->alpha();
             presentation.emplace(drill->presentation());
             frame.map_camera = drill->camera(settings.fov_16_9, alpha);
-            if (!drill->result().complete && !drill->result().playerDied) {
+            if (!viewing && !drill->result().complete && !drill->result().playerDied) {
                 drill->advance_angle_aids(player_settings(), true);
             }
             if (drill->angle_aids().any() || drill->used_unranked_aids())
                 workshop_score_eligible = false;
+            const auto extent = renderer.extent();
             drill->apply_angle_aids(presentation->hud, frame.map_camera,
-                                    float(renderer.width()) / float(renderer.height()));
+                                    float(extent.width) / float(std::max(1u, extent.height)));
             frame.weapon = drill->weapon_view(alpha);
             frame.weapon.gun_buddy = menus ? menus->equipped_buddy(drill->skin_key()) : "none";
 
@@ -3218,11 +4877,18 @@ nlohmann::json run(Options options, const Settings& settings,
             frame.script_shots = drill->script_shots();
             frame.hit_roll_stage = drill->hit_roll_test_stage();
             frame.drill_seconds = drill->result().time;
+            frame.exact_hit_bodies = &drill->bodies();
             // AIMVAL_BOT_TICK_POSE=1 restores the tick time bot pose and clock, to A/B the fix.
             static const bool tick_time = std::getenv("AIMVAL_BOT_TICK_POSE") != nullptr;
             frame.agent_seconds = tick_time ? -1 : drill->render_seconds(alpha);
             frame.flash_rules = flash_rules;
             frame.blind = drill->blind();
+            frame.map_geometry.emplace(drill->map_doors(), drill->camera_world());
+            if (drill->round().abilities().hushWorld.active) {
+                for (const auto& bot : drill->bots()) {
+                    if (bot.alive) frame.hush_bodies.push_back({bot.id, bot.hushPulled, bot.hushLifted});
+                }
+            }
             frame.nearsight = drill->nearsight();
             const auto throws = drill->flash_throws();
             frame.flash_throws.assign(throws.begin(), throws.end());
@@ -3233,6 +4899,8 @@ nlohmann::json run(Options options, const Settings& settings,
             const auto& cloud_rules = drill->round().cloudburst_rules();
             const auto cloud_tick = static_cast<std::int64_t>(drill->round().tick());
             frame.drill_tick = cloud_tick;
+            frame.hush_world[0] = drill->round().abilities().hushWorld;
+            frame.hush_tick = cloud_tick;
             if (cloud.phase == 2) {
                 const double age = (cloud_tick - cloud.since + alpha) * av::sim::tick_seconds;
                 const auto f = av::map_forward(frame.map_camera.yaw, frame.map_camera.pitch);
@@ -3240,8 +4908,12 @@ nlohmann::json run(Options options, const Settings& settings,
                 const auto right = glm::normalize(glm::cross(forward, av::sim::Vec3{0, 1, 0}));
                 const auto up = glm::cross(right, forward);
                 const auto offset = (right * -.28 + up * -.22) * std::max(0.0, 1 - age / .2);
-                frame.clouds.push_back({cloud.position + cloud.velocity * (alpha * av::sim::tick_seconds)
-                                        + offset, .12, age, 0, true});
+                CloudburstVisual orb;
+                orb.position = cloud.position + cloud.velocity * (alpha * av::sim::tick_seconds) + offset;
+                orb.radius = .12;
+                orb.age = age;
+                orb.ball = true;
+                frame.clouds.push_back(orb);
             }
             for (const auto& zone : cloud.zones) {
                 const auto age = cloud_tick - zone.bornTick;
@@ -3251,10 +4923,43 @@ nlohmann::json run(Options options, const Settings& settings,
                 const double seconds = age * av::sim::tick_seconds;
                 const double tele = (age - (cloud_rules.lifeTicks - cloud_rules.telegraphTicks))
                     * av::sim::tick_seconds;
-                frame.clouds.push_back({zone.position, cloud_rules.radius * scale, seconds,
-                                        tele > 0 ? .5 + .5 * std::sin(tele * 26) : 0, false});
+                // FXC_Wushu_4_SmokeIntroLoop, SmokeDecay and SmokeEndTelegraph draw at scale 1.03.
+                CloudburstVisual visual;
+                visual.position = zone.position;
+                visual.radius = cloud_rules.radius * scale * 1.03;
+                visual.age = seconds;
+                visual.telegraph = tele > 0 ? .5 + .5 * std::sin(tele * 26) : 0;
+                frame.clouds.push_back(visual);
             }
             frame.living_bots.reserve(drill->bots().size());
+            const auto* drill_effects = presentation->effects;
+            // DrillDraw follows only live impacts belonging to this actor.
+            // Unconfirmed world bursts do not use the actor pose; include any
+            // confirmed bursts defensively. No simulation or hitbox changes.
+            const auto needs_blood_anchor = [&](std::uint32_t actor) {
+                if (!drill_effects) return false;
+                return std::ranges::any_of(drill_effects->blood_impacts(), [actor](const auto& impact) {
+                    return impact.actor == actor || (impact.confirmed && impact.confirmed->actor == actor);
+                }) || std::ranges::any_of(drill_effects->bursts(), [actor](const auto& burst) {
+                    return burst.confirmed && burst.confirmed->actor == actor;
+                });
+            };
+            const auto pin_drill_id = [&](std::string_view value) -> std::string_view {
+                if (value.empty()) return {};
+                for (const auto& entry : duel_agents) {
+                    if (value == entry.id) return entry.id;
+                }
+                for (std::string_view id : {"default", "bot", "tung", "stand", "crouch", "walk",
+                    "walkE", "walkW", "walkS", "run", "runE", "runW", "runS", "crouchWalk",
+                    "crouchWalkE", "crouchWalkW", "crouchWalkS", "jump", "fall",
+                    "crouchJump", "crouchFall", "land"}) {
+                    if (value == id) return id;
+                }
+                for (const auto& saved : frame.drill_appearance_storage)
+                    if (*saved == value) return *saved;
+                frame.drill_appearance_storage.push_back(std::make_shared<const std::string>(value));
+                return *frame.drill_appearance_storage.back();
+            };
             for (const auto& bot : drill->bots()) {
                 if (bot.alive) {
                     frame.living_bots.push_back({bot.id, bot.position + bot.offset, bot.isoShield});
@@ -3267,18 +4972,39 @@ nlohmann::json run(Options options, const Settings& settings,
                     av::sim::DrillBodies::Shapes buffer;
                     // Bots are drawn at render time, like the camera, not at the tick pose.
                     const auto pose = drill->bot_draw_pose(bot, alpha);
-                    const auto shapes =
-                        drill->bodies().place(*bot.body, pose, buffer);
-                    frame.blood_anchors.push_back(blood_anchor_pose(bot.id, pose.yaw, shapes));
-                    if (bot.body->shape != av::sim::BodyShape::sphere && drill_draw->has_agents()) {
+                    const bool rig = bot.body->shape != av::sim::BodyShape::sphere && drill_draw->has_agents();
+                    const auto shape_mode = drill_render_shape_mode(compact_drill_render_shapes, rig,
+                        !dead_age, compact_drill_render_shapes && rig && needs_blood_anchor(bot.id));
+                    std::span<const av::sim::HitShape> shapes;
+                    if (shape_mode == DrillRenderShapeMode::full) {
+                        shapes = drill->bodies().place(*bot.body, pose, buffer);
+                        frame.blood_anchors.push_back(blood_anchor_pose(bot.id, pose.yaw, shapes));
+                    } else if (shape_mode == DrillRenderShapeMode::skulls) {
+                        shapes = drill->bodies().place_skulls(*bot.body, pose, buffer);
+                    }
+                    if (rig) {
+                        ++drill_render_pose_counts[static_cast<unsigned>(shape_mode)];
+                        if (shape_mode != DrillRenderShapeMode::full)
+                            drill_render_shapes_avoided += av::sim::DrillBodies::shapeCount - shapes.size();
+                        const auto visual = drill_actor_pose_presentation(bot, pose);
                         av::agents::Instance agent{bot.id, bot.bornTick,
                             glm::vec3(pose.position), float(pose.yaw),
                             float(bot.scale * bot.body->hitbox_scale()), float(pose.crouch),
-                            bot.body->look ? std::string_view(*bot.body->look) : std::string_view{},
-                            bot.body->animation_motion(),
-                            bot.body->weapon ? std::string_view(*bot.body->weapon)
-                                             : std::string_view{},
-                            bot.body->weaponPose == "ads"};
+                            pin_drill_id(bot.body->look ? std::string_view(*bot.body->look) : std::string_view{}),
+                            pin_drill_id(visual.motion), {}, bot.body->weaponPose == "ads"};
+                        agent.stock_weapon = !bot.heldWeapon.empty() ? bot.heldWeapon
+                            : bot.body->weapon ? std::string_view(*bot.body->weapon) : std::string_view{};
+                        agent.pitch = static_cast<float>(pose.pitch);
+                        agent.scoped = bot.scoped;
+                        agent.ads_blend = agent.ads ? 1.f : 0.f;
+                        agent.velocity = glm::vec3(pose.velocity);
+                        agent.has_velocity = pose.hasVelocity;
+                        agent.gait_time = visual.gait_time;
+                        agent.snapshot_gait = visual.snapshot_gait;
+                        agent.grounded = visual.grounded;
+                        agent.duel_air_time = pose.airTime;
+                        apply_actor_actions(agent, drill_actor_actions(bot,
+                            static_cast<double>(drill->round().tick()) - 1. + std::clamp(alpha, 0., 1.)));
                         agent.outline_color =
                             static_cast<unsigned>(player_settings().enemy_highlight);
                         agent.xray = xray_id && bot.id == *xray_id;
@@ -3291,7 +5017,8 @@ nlohmann::json run(Options options, const Settings& settings,
                             apply_agent_death_presentation(
                                 agent, *dead_age, menus->settings().bot_ragdoll);
                         } else {
-                            place_agent_head(agent, shapes, drill->bodies());
+                            place_agent_head(agent, shapes, drill->bodies(),
+                                             shape_mode == DrillRenderShapeMode::skulls);
                         }
                         frame.agents.push_back(agent);
                         continue;
@@ -3320,25 +5047,52 @@ nlohmann::json run(Options options, const Settings& settings,
                 }
             }
         } else if (online) {
+            online->set_roster_jump(movement_overlay && roster_overlay && allow_game_input && roster_jump);
             const auto now = av::monotonic_ns();
             std::optional<av::net::ShotView> seen;
+            std::optional<DisplayedDuelTarget> seen_target;
             {
                 std::scoped_lock lock(displayed_mutex);
                 seen = displayed;
+                seen_target = displayed_target;
             }
             // Reset held combat keys once before accepting movement under the overlay.
-            const bool allow_input = movement_overlay ? was_overlay
-                : restore_movement || (options.capture && window.focused() && !suppress_game_input);
+            const bool allow_input = !chat_capturing && (movement_overlay ? was_overlay
+                : restore_movement || (options.capture && window.focused() && allow_game_input));
             {
                 AV_TRACY_ZONE("Online::step");
+                online->set_observed_handedness(left_handed);
+                const bool bot_duel = !menus->room_request.bot.empty();
+                if (online->client().in_arena()) {
+                    menus->duel_own_agent = std::string(normalize_duel_agent(menus->settings().duel_agent));
+                    menus->duel_own_color = std::clamp(menus->settings().duel_color, 0, 7);
+                    if (!online->client().watching()) online->set_duel_look(online->selected_agent() != av::sim::AgentId::none
+                        ? online->duel_body_look() : std::string_view(menus->duel_own_agent),
+                        menus->duel_own_color);
+                    const auto look = online->opponent_look(menus->duel_own_color);
+                    menus->duel_opponent_agent = std::string(normalize_duel_agent(look.agent));
+                    menus->duel_opponent_color = look.color;
+                }
+                online->set_duel_colors(
+                    bot_duel ? menus->settings().duel_color : menus->duel_own_color,
+                    bot_duel ? (menus->settings().duel_color + 1) % 8
+                        : scoreboardMode == ScoreboardMode::arena ? (menus->duel_own_color + 1) % 8
+                                                                 : menus->duel_opponent_color,
+                    options.online.kayo_color);
+                online->set_duel_agents(
+                    bot_duel ? normalize_duel_agent(menus->settings().duel_agent)
+                             : normalize_duel_agent(menus->duel_own_agent),
+                    bot_duel || scoreboardMode == ScoreboardMode::arena ? std::string_view("vulcan")
+                             : normalize_duel_agent(menus->duel_opponent_agent));
                 fired = online->step(movement_overlay || restore_movement ? movement : game_input,
                     menus->settings(), settings,
                     frame_dump ? dump_step : static_cast<double>(now - previous_frame_time) / 1e9,
                     seen, allow_input ||
                         inspect_test_active || !melee_test_sample.edges.empty(),
-                    audio ? &*audio : nullptr);
+                    audio ? &*audio : nullptr, seen_target ? &*seen_target : nullptr);
             }
-            log_inspect_test(online->weapon_view(), online->start_weapon());
+            if (inspect_test_log_frames)
+                log_inspect_test(online->weapon_view(), online->start_weapon());
             frame.drill_seconds = online->seconds();
             frame.agent_seconds = online->render_seconds(online->alpha());
             previous_frame_time = now;
@@ -3357,6 +5111,7 @@ nlohmann::json run(Options options, const Settings& settings,
                 continue;
             }
             frame.observing = online->client().watching() != 0;
+            frame.viewpoint_actor = online->client().watching();
             const auto& wire = online->client().observed_crosshair();
             if (wire != observedWire) {
                 observedWire = wire;
@@ -3364,67 +5119,102 @@ nlohmann::json run(Options options, const Settings& settings,
                 observedProfile = decoded.is_object() ?
                     std::make_shared<const nlohmann::json>(std::move(decoded)) : nullptr;
             }
-            if (frame.observing && followCrosshair) frame.observed_profile = observedProfile;
-            const auto skins = frame.observing && followSkins ?
-                online->client().observed_skins() : av::net::SlotSkins{};
-            const bool changedSkins = observedSkins != skins;
-            if (changedSkins) {
-                observedSkins = skins;
-                loaded_slot_weapons = {};
-                weapon_presentations.clear();
+            if (frame.observing && follow_crosshair && observedProfile)
+                frame.crosshair_profile = observedProfile;
+            const auto actor = frame.observing ? client.observed_actor() : 0;
+            const auto room_generation = client.latest().generation;
+            const bool appearance_valid = frame.observing && client.observed_appearance_valid();
+            const auto skins = appearance_valid ? client.observed_skins() : av::net::SlotSkins{};
+            const auto arms = frame.observing ? online->duel_body_look() : std::string_view{};
+            std::array<std::string, 3> watched_weapons{};
+            if (frame.observing) {
+                for (int slot = 0; slot < 3; ++slot)
+                    watched_weapons[slot] = online->observed_slot_weapon(slot, online->alpha());
             }
-            if (changedSkins || online->start_weapon() != loaded_online_weapon) {
-                if (frame.observing && followSkins) {
-                    UiPreferences target;
-                    for (int slot = 0; slot < 3; ++slot) {
-                        const auto key = online->skin_key(slot);
-                        const auto weapon = online->slot_weapon(slot);
-                        if (weapon.empty()) continue;
-                        target.equip_skin(key, skins[slot]);
-                        load_weapon(weapon, key, online->viewmodel_weapon(slot), target, false);
+            const bool changed_view_mode = frame.observing != observing_previous;
+            const bool changed_appearance = changed_view_mode ||
+                (frame.observing && (room_generation != observed_room_generation || actor != observed_actor ||
+                    appearance_valid != observed_appearance_valid || skins != observedSkins ||
+                    watched_weapons != observed_weapons || arms != observed_arms));
+            if (changed_appearance) {
+                observedSkins = skins;
+                observed_weapons = std::move(watched_weapons);
+                observed_arms = arms;
+                observed_actor = actor;
+                observed_room_generation = room_generation;
+                observed_appearance_valid = appearance_valid;
+                observing_previous = frame.observing;
+                for (int slot = 0; slot < 3; ++slot) set_slot_viewmodel(slot, {}, {});
+                // Clear slot bindings at an epoch change, but keep matching watched assets warm.
+                if (changed_view_mode) {
+                    loaded_online_weapon.clear();
+                    weapon_presentations.clear();
+                    preloaded_weapon.clear();
+                }
+            }
+            if (frame.observing) {
+                // A negotiated baseline can arrive after the first pose. Let legacy peers use the default.
+                for (int slot = 0; !client.observed_appearance_pending() && slot < 3; ++slot) {
+                    const auto& weapon = observed_weapons[slot];
+                    if (weapon.empty() || loaded_slot_weapons[slot] == weapon) continue;
+                    const auto key = slot == 2 ? online->skin_key(slot) : weapon;
+                    const auto model = slot == 2 ? online->viewmodel_weapon(slot) : weapon;
+                    WeaponLoad request{key, model, observedSkins[slot]};
+                    request.observed = true;
+                    request.warm_arms_agent = observed_arms;
+                    if (const auto* loaded = poll_weapon(weapon, request, false)) {
+                        set_slot_viewmodel(slot, weapon, *loaded);
+                        if (audio) warm_weapon_audio();
                     }
                 }
+            } else if (online->start_weapon() != loaded_online_weapon) {
                 sync_slot_viewmodels(
                     [&](int slot) { return online->slot_weapon(slot); },
                     [&](int slot) { return online->skin_key(slot); },
-                    [&](int slot) { return online->viewmodel_weapon(slot); });
+                    [&](int slot) { return online->viewmodel_weapon(slot); }, active_ui_prefs());
                 loaded_online_weapon = online->start_weapon();
-                if (!frame.observing)
-                    online->set_skins({slot_skins[0].id, slot_skins[1].id, slot_skins[2].id});
+                online->set_skins({slot_skins[0].id, slot_skins[1].id, slot_skins[2].id});
                 online->set_inspect_clips(inspect_clip_flags());
                 if (audio) warm_weapon_audio();
             }
             if (staged_online_map && online->map() == staged_online_name) {
                 stop_render_thread();
                 map = std::move(staged_online_map);
+                loaded_map = online->map();
                 map_environment = staged_online_pose->environment;
                 online_wait_camera = staged_online_pose->camera;
+                staged_online_name.clear();
+                staged_online_pose.reset();
                 drill_draw->reset(online->map());
                 (void)audio->start_ambience(online->map());
                 {
                     std::scoped_lock lock(displayed_mutex);
                     displayed.reset();
+                    displayed_target.reset();
                 }
                 if (options.threaded) {
                     start_render_thread(id - 1);
                     if (!pace_online) render_thread->begin(id);
                 }
             }
-            // Each arena pairing is a new pod whose load ids restart at 1.
-            if (client.latest().arenaWaiting) attempted_online_load = 0;
-            if (const auto& duel = client.latest().duel; duel &&
-                duel->phase == av::net::DuelPhase::loading && duel->loadId != attempted_online_load) {
-                attempted_online_load = duel->loadId;
+            // Load ids restart in arena pods. Bind requests to the full snapshot identity.
+            const auto& duel = client.latest().duel;
+            const auto current_load = duel && duel->phase == av::net::DuelPhase::loading
+                ? std::optional<MapLoadIdentity>{{duel->loadId, duel->mapGeneration,
+                    client.latest().generation, duel->loadingMap, duel->map}} : std::nullopt;
+            if (!current_load) attempted_online_load.reset();
+            if (current_load && current_load != attempted_online_load) {
+                attempted_online_load = current_load;
                 staged_online_map.reset();
                 staged_online_name = duel->loadingMap;
                 if (staged_online_name == online->map()) {
-                    online->stage_map(attempted_online_load, staged_online_name, {});
+                    online->stage_map(*current_load, {});
                 } else {
                     stop_render_thread();
                     menus->connecting_map = staged_online_name;
                     menus->loading_step = 1;
                     menus->loading_fill = -1;
-                    menus->draw_connecting(renderer);
+                    menus->draw_connecting(renderer, options.vsync);
                     const auto staged_started = av::monotonic_ns();
                     std::shared_ptr<av::net::MovementMap> terrain;
                     try {
@@ -3441,10 +5231,13 @@ nlohmann::json run(Options options, const Settings& settings,
                             previous_frame_time = update;
                         }, [&] { pump_loading_screen(staged_started, 1, true, false); });
                         if (quit_during_load) break;
-                        online->stage_map(attempted_online_load, staged_online_name, std::move(terrain));
+                        if (!online->stage_map(*current_load, std::move(terrain))) {
+                            staged_online_map.reset();
+                            staged_online_name.clear();
+                        }
                     } catch (const std::exception& error) {
                         staged_online_map.reset();
-                        online->fail_map_load(attempted_online_load);
+                        online->fail_map_load(*current_load);
                         av::log(av::LogLevel::warning, error.what());
                         menus->connecting_map = online->map();
                         menus->loading_fill = -1;
@@ -3457,6 +5250,66 @@ nlohmann::json run(Options options, const Settings& settings,
                 staged_online_map.reset();
                 staged_online_name.clear();
             }
+            // A spectator can attach directly to an already-active pod, and a client
+            // can miss the final load snapshot. Recover authoritative maps without
+            // sending an acknowledgement for an obsolete or nonexistent load.
+            if (const auto& active = client.latest().duel; active &&
+                active->phase != av::net::DuelPhase::loading && !active->map.empty() &&
+                !map_layers_agree(loaded_map, online->map(), active->map)) {
+                const auto target = active->map;
+                const auto generation = active->mapGeneration;
+                stop_render_thread();
+                menus->connecting_map = target;
+                menus->loading_step = 1;
+                menus->loading_fill = -1;
+                menus->draw_connecting(renderer, options.vsync);
+                const auto started = av::monotonic_ns();
+                try {
+                    const std::wstring map_id(target.begin(), target.end());
+                    std::shared_ptr<av::net::MovementMap> terrain;
+                    std::unique_ptr<av::StaticMap> replacement;
+                    std::optional<MapPose> pose;
+                    load_off_window_thread([&] {
+                        terrain = load_online_terrain(root, target);
+                        pose = map_poses(root / "data", map_id, settings.fov_16_9).front();
+                        replacement = std::make_unique<av::StaticMap>(renderer.device(),
+                            map_pack(root, map_id), map_sky(root, map_id));
+                    }, [&] {
+                        const auto update = av::monotonic_ns();
+                        online->step({}, menus->settings(), settings,
+                            static_cast<double>(update - previous_frame_time) / 1e9, {}, false);
+                        previous_frame_time = update;
+                    }, [&] { pump_loading_screen(started, 1, true, false); });
+                    if (quit_during_load) break;
+                    if (online->adopt_authoritative_map(target, generation, std::move(terrain))) {
+                        map = std::move(replacement);
+                        loaded_map = target;
+                        staged_online_map.reset();
+                        staged_online_name.clear();
+                        staged_online_pose.reset();
+                        map_environment = pose->environment;
+                        online_wait_camera = pose->camera;
+                        drill_draw->reset(target);
+                        (void)audio->start_ambience(target);
+                        std::scoped_lock lock(displayed_mutex);
+                        displayed.reset();
+                        displayed_target.reset();
+                    }
+                } catch (const std::exception& error) {
+                    av::log(av::LogLevel::warning, std::string("Map recovery: ") + error.what());
+                    online.reset();
+                    staged_online_map.reset();
+                    staged_online_name.clear();
+                    staged_online_pose.reset();
+                    menus->set_screen(Screen::online);
+                    menus->error("Could not synchronize the server's map: " + target);
+                    continue;
+                }
+                menus->loading_step = 2;
+                if (options.threaded) start_render_thread(id - 1);
+                continue;
+            }
+            const auto& snapshot = client.latest();
             if (pace_online) {
                 if (minimized || now < next_background_frame) continue;
                 const auto interval = 1'000'000'000ULL / background_cap;
@@ -3474,7 +5327,6 @@ nlohmann::json run(Options options, const Settings& settings,
                     render_thread->begin(id);
                 }
             }
-            const auto& snapshot = client.latest();
             if (duel_smoke) {
                 const auto time = std::chrono::steady_clock::now();
                 if (duel_smoke_round && time - *duel_smoke_round >= std::chrono::seconds(5)) break;
@@ -3485,20 +5337,41 @@ nlohmann::json run(Options options, const Settings& settings,
                     }
                 }
             }
-            const auto ready = client.snapshot_count() && (!snapshot.duel ||
-                (snapshot.duel->phase != av::net::DuelPhase::waiting && snapshot.duel->round));
+            const bool arena_map_ready = client.in_arena() && !online->map().empty()
+                && (!snapshot.duel
+                    || (snapshot.duel->phase != av::net::DuelPhase::loading
+                        && (snapshot.duel->map.empty() || snapshot.duel->map == online->map()))
+                    || (snapshot.duel->phase == av::net::DuelPhase::loading
+                        && (snapshot.duel->loadingMap.empty() || snapshot.duel->loadingMap == online->map())));
+            const auto authority_map = snapshot.duel
+                ? (snapshot.duel->phase == av::net::DuelPhase::loading
+                    ? std::string_view(snapshot.duel->loadingMap) : std::string_view(snapshot.duel->map))
+                : std::string_view{};
+            const auto ready = client.snapshot_count()
+                && map_layers_agree(loaded_map, online->map(), authority_map)
+                && (arena_map_ready || !snapshot.duel ||
+                    (snapshot.duel->phase != av::net::DuelPhase::waiting && snapshot.duel->round));
             frame.room_ready = ready;
             frame.arenaWaiting = snapshot.arenaWaiting;
             frame.arenaFighting = snapshot.duel && snapshot.duel->phase == av::net::DuelPhase::fight;
             const double alpha = online->alpha();
             frame.map_camera = ready ? online->camera(settings.fov_16_9, alpha)
                                      : *online_wait_camera;
-            frame.room_status = online->status();
+            if (frame.room_ready) {
+                if (const auto* boundary = snapshot.active_deathmatch_boundary())
+                    frame.deathmatch_boundary = *boundary;
+                frame.deathmatch_walls = snapshot.deathmatchWalls;
+            }
+            frame.match_title = online->match_title();
+            if (frame.match_title.kind == MatchTitleKind::spectator)
+                frame.room_status = std::exchange(frame.match_title, {}).title;
+            frame.online_frame = true;
             const auto& network = client.network_stats();
             frame.network_stats = {network.rttMs, network.packetLossPercent,
                 menus->settings().show_network_rtt, menus->settings().show_packet_loss,
                 online->preview() ? std::string{} : online->code()};
             frame.weapon = online->weapon_view(alpha);
+            frame.weapon.spawn_protected = snapshot.protectedSpawn;
             // Trace aid: AIMVAL_VM_TRACE=<file> logs the viewmodel clock per frame across round swaps.
             if (static const char* vm_trace_path = std::getenv("AIMVAL_VM_TRACE");
                 vm_trace_path && *vm_trace_path) {
@@ -3511,11 +5384,17 @@ nlohmann::json run(Options options, const Settings& settings,
                          << frame.weapon.reload_seconds << ',' << frame.weapon.fire_seconds
                          << std::endl;
             }
-            // Duels: the picked Vulcan color drives the viewmodel, the 3P model and every KAY/O
-            // portrait in the HUD, killfeed and combat report.
+            // Duels: the picked agent (Vulcan + color or any of the 29 VALORANT agents) drives
+            // the 1P arms, 3P body and portraits in the HUD, killfeed, scoreboard and combat report.
             int own_kayo_color = menus->duel_own_color;
             int enemy_kayo_color = menus->duel_opponent_color;
-            if (snapshot.duel) {
+            const std::string_view own_duel_agent = !menus->room_request.bot.empty()
+                ? normalize_duel_agent(menus->settings().duel_agent)
+                : normalize_duel_agent(menus->duel_own_agent);
+            if (snapshot.duel && !frame.observing) {
+                online->set_duel_look(online->selected_agent() != av::sim::AgentId::none
+                    ? online->duel_body_look() : own_duel_agent, !menus->room_request.bot.empty()
+                    ? menus->settings().duel_color : menus->duel_own_color);
                 own_kayo_color = options.online.kayo_color
                     ? *options.online.kayo_color
                     : (!menus->room_request.bot.empty()
@@ -3526,15 +5405,117 @@ nlohmann::json run(Options options, const Settings& settings,
                     : (!menus->room_request.bot.empty()
                         ? (menus->settings().duel_color + 1) % 8
                         : menus->duel_opponent_color);
-                frame.weapon.team_tint = own_kayo_color;
-                frame.weapon.tint_enabled = online->force_default_model() ||
-                    (options.online.kayo_tint && menus->settings().kayo_tint);
+                const auto look = online->duel_body_look();
+                frame.weapon.arms_agent = look;
+                frame.weapon.team_tint = look == "vulcan" ? own_kayo_color : -1;
+                frame.weapon.tint_enabled = look == "vulcan" && (online->force_default_model() ||
+                    (options.online.kayo_tint && menus->settings().kayo_tint));
             }
-            const auto remote = ready ? online->remote_view() : std::nullopt;
-            presentation.emplace(online->presentation(frame.map_camera, remote));
+            const auto nearest = ready ? online->remote_view() : std::nullopt;
+            presentation.emplace(online->presentation(frame.map_camera, nearest));
+            frame.map_geometry.emplace(online->map_doors(), online->camera_world());
+            if (ready && online->abilities_enabled()) {
+                const double effects_tick = hush_clock.advance(snapshot.tick, static_cast<double>(now) / 1e9);
+                const double ahead = (effects_tick - snapshot.tick) * av::sim::tick_seconds;
+                frame.hush_tick = static_cast<std::int64_t>(effects_tick);
+                for (std::size_t i = 0; i < frame.hush_world.size(); ++i) {
+                    auto& world = frame.hush_world[i] = online->ability_view(i == 1).hushWorld;
+                    for (auto& die : world.dice) die.position += die.velocity * ahead;
+                    if (world.orb) world.orb->position += world.orb->velocity * ahead;
+                }
+                frame.reyna_source_tick = snapshot.tick;
+                for (std::size_t i = 0; i < frame.reyna_world.size(); ++i) {
+                    const auto& view = online->ability_view(i == 1);
+                    if (view.agent != av::sim::AgentId::reyna) continue;
+                    auto& world = frame.reyna_world[i];
+                    world.active = true;
+                    load_reyna_rules();
+                    world.orbs = view.reynaOrbs;
+                    world.charges = view.reynaCharges;
+                    world.devour_life = std::llround(reyna_rules->devourSeconds * av::sim::tick_rate);
+                    if (view.reynaDismissing) {
+                        world.dismiss_until = snapshot.tick + std::llround(view.reynaDismissSeconds * av::sim::tick_rate);
+                        world.dismiss = world.dismiss_until - std::llround(reyna_rules->dismissSeconds * av::sim::tick_rate);
+                    }
+                    const auto& player = snapshot.players[online->client().seat() ^ static_cast<unsigned>(i)].movement;
+                    world.feet = player.position;
+                    world.center = player.position + av::sim::Vec3{
+                        0, online->rules().capsule().half_height(player.crouchAmount), 0};
+                }
+                const auto other = online->ability_view(true);
+                frame.hush_bodies.push_back({remote_agent_id, other.hushPulled, other.hushLifted,
+                                             frame.hush_world[1].flowDashAt});
+            }
+            if (ready && snapshot.duel && online->abilities_enabled()) {
+                frame.neon_tick = static_cast<std::int64_t>(snapshot.tick);
+                for (std::size_t i = 0; i < frame.neon_world.size(); ++i) {
+                    const auto seat = client.seat() ^ static_cast<unsigned>(i);
+                    frame.neon_world[i] = neon_input(online->ability_view(i != 0), snapshot.players[seat].movement);
+                }
+                frame.raze_source_tick = snapshot.tick;
+                for (std::size_t i = 0; i < frame.raze_world.size(); ++i) {
+                    const auto& view = online->ability_view(i == 1);
+                    if (view.agent != av::sim::AgentId::raze) continue;
+                    auto& world = frame.raze_world[i];
+                    world.active = true;
+                    if (view.razeSatchelActive) {
+                        world.satchel = av::sim::RazeSatchel{
+                            .id = view.razeSatchelId, .born = -1,
+                            .position = view.razeSatchelPosition,
+                            .normal = view.razeSatchelNormal, .stuck = view.razeSatchelStuck};
+                    } else if (view.razeSatchelBoomTick >= 0) {
+                        world.satchel_blast = view.razeSatchelPosition;
+                    }
+                    world.satchel_blast_at = view.razeSatchelBoomTick;
+                    world.armed_blast = view.razeSatchelBoomArmed;
+                    if (view.razeRocketActive) {
+                        world.rocket = av::sim::RazeRocket{
+                            .id = view.razeRocketId, .born = view.razeRocketFireTick,
+                            .position = view.razeRocketPosition,
+                            .direction = view.razeRocketDirection};
+                    }
+                    if (view.razeRocketBoomTick >= 0) {
+                        world.rocket_blast = view.razeRocketBoomPosition;
+                    }
+                    world.rocket_blast_at = view.razeRocketBoomTick;
+                    world.launch = view.razeLatestLaunch;
+                    if (world.launch && frame.raze_source_tick - world.launch->at < 8) {
+                        const auto seat = online->client().seat() ^ static_cast<unsigned>(i);
+                        const auto& player = snapshot.players[seat].movement;
+                        const auto& capsule = online->rules().capsule();
+                        world.launch_origin = player.position + av::sim::Vec3{
+                            0, capsule.half_height(player.crouchAmount), 0};
+                    }
+                }
+                const auto& duel = *snapshot.duel;
+                frame.iso_tick = static_cast<std::int64_t>(snapshot.tick);
+                frame.iso_duel.emplace(snapshot.generation, duel.round);
+                for (const bool enemy : {false, true}) {
+                    const auto& kit = online->ability_view(enemy);
+                    if (kit.agent != av::sim::AgentId::iso) continue;
+                    if (!scene_iso_rules) {
+                        scene_iso_rules = av::sim::AbilityRules::load(
+                            av::read_json(root / "data/rulesets/upstream.json")).iso;
+                    }
+                    const auto ticks = [](double seconds) {
+                        return static_cast<std::int64_t>(std::llround(seconds / av::sim::tick_seconds));
+                    };
+                    const auto focusUntil = kit.isoFocused ? frame.iso_tick + ticks(kit.isoFocusSeconds) : -1;
+                    const auto castAt = kit.isoHandsBusy
+                        ? frame.iso_tick + ticks(kit.isoCastSeconds) - ticks(scene_iso_rules->castSeconds) : -1;
+                    const auto& player = snapshot.players[client.seat() ^ static_cast<unsigned>(enemy)];
+                    const auto& motion = player.movement;
+                    frame.iso_actors.push_back({.id = enemy ? remote_agent_id : 0u,
+                        .feet = motion.position, .yaw = motion.view.yaw,
+                        .focusAt = kit.isoFocused ? focusUntil - ticks(scene_iso_rules->focusSeconds) : -1,
+                        .focusUntil = focusUntil, .castAt = castAt, .local = !enemy,
+                        .alive = player.id != 0 && player.weapon.health > 0, .shield = kit.isoShield});
+                }
+            }
             if (snapshot.duel) {
                 // Scene smokes (AV19). Stand-in sphere with the real radius and timing.
                 const double smoke_tick = static_cast<double>(snapshot.tick) + alpha;
+                frame.jett_tick = snapshot.tick;
                 for (const auto& smoke : snapshot.duel->smokes) {
                     const auto* kind = online->smoke_table().find(smoke.agent);
                     if (!kind) continue;
@@ -3552,8 +5533,29 @@ nlohmann::json run(Options options, const Settings& settings,
                         frame.log_smoke = snapshot.tick % 32 == 0;
                     }
                     double scale = 1;
-                    if (age < kind->expand) scale = std::sin(age / kind->expand * std::numbers::pi / 2);
-                    else if (age > kind->duration) scale = 1 - (age - kind->duration) / kind->contract;
+                    const bool jett = smoke.agent == av::net::smoke_agent_index("jett");
+                    if (jett) {
+                        // shortcut: the packet does not name the thrower, so a Jett mirror shows the friendly
+                        // cloud for both. Send the seat with the next protocol change.
+                        frame.jett_clouds.push_back({
+                            .position = {smoke.position[0] / 1000.0, smoke.position[1] / 1000.0,
+                                         smoke.position[2] / 1000.0},
+                            .born = smoke.form,
+                            .life = std::llround(kind->duration / av::sim::tick_seconds),
+                            .warning = std::llround(kind->telegraph / av::sim::tick_seconds),
+                            .enemy = online->agent() != av::sim::AgentId::jett});
+                        if (!scene_cloud_rules) {
+                            scene_cloud_rules = av::sim::AbilityRules::load(
+                                av::read_json(root / "data/rulesets/upstream.json")).jett.cloudburst;
+                        }
+                        scale = av::sim::cloudburst_curve_scale(
+                            *scene_cloud_rules, kind->expand > 0 ? age / kind->expand : 1,
+                            kind->contract > 0 ? (age - kind->duration) / kind->contract : 0);
+                    } else if (age < kind->expand) {
+                        scale = std::sin(age / kind->expand * std::numbers::pi / 2);
+                    } else if (age > kind->duration) {
+                        scale = 1 - (age - kind->duration) / kind->contract;
+                    }
                     if (scale <= .002) continue;
                     CloudburstVisual visual;
                     visual.position = {smoke.position[0] / 1000.0, smoke.position[1] / 1000.0,
@@ -3561,21 +5563,39 @@ nlohmann::json run(Options options, const Settings& settings,
                     visual.radius = kind->radius * scale;
                     visual.age = age;
                     visual.tint = static_cast<float>(smoke.agent + 1);
+                    visual.jett = jett;
                     visual.duration = kind->duration;
                     visual.contract = kind->contract;
+                    if (smoke.agent == 0 && kind->telegraph > 0 && age < kind->duration) {
+                        const double warning = age - (kind->duration - kind->telegraph);
+                        if (warning > 0) visual.telegraph = .55 + .45 * std::sin(warning * 17);
+                    }
                     frame.clouds.push_back(visual);
                 }
             }
-            if (remote) {
+            online->set_turn_locomotion(drill_draw ? drill_draw->locomotion() : nullptr);
+            const auto actor_count = snapshot.deathmatchActive ? snapshot.deathmatch.size() : std::size_t{1};
+            const auto remote_fraction = static_cast<std::uint16_t>(std::clamp(alpha * 65536, 0.0, 65535.0));
+            const auto roster_time = ready && snapshot.deathmatchActive
+                ? client.deathmatch_playback(remote_fraction) : av::net::ShotView{};
+            for (std::size_t i = 0; ready && i < actor_count; ++i) {
+                const auto* actor = snapshot.deathmatchActive ? &snapshot.deathmatch[i] : nullptr;
+                if (actor && !actor->player.weapon.health) continue;
+                auto remote = nearest;
+                if (actor) remote = client.deathmatch_view(*actor, roster_time);
+                if (!remote) continue;
+                const auto actor_id = actor ? render_agent_id(actor->player.id) : remote_agent_id;
                 frame.remote_view = remote->time;
                 const auto& p = remote->player;
                 const auto yaw = remote->yaw;
-                // Shapes and the 3P model sample the same snapshot tick, like the server's hit
-                // test samples its own tick.
+                // Advance the gait with the rendered position during snapshot gaps.
                 const auto remote_seconds =
-                    static_cast<double>(remote->time.tick) * av::sim::tick_seconds;
-                const auto remote_weapon = remote->weapon.slot
-                    ? online->remote_slot_weapon(remote->weapon.slot - 1) : online->remote_start_weapon();
+                    (static_cast<double>(remote->time.tick) + remote->time.fraction / 65536.0)
+                    * av::sim::tick_seconds + remote->extrapolatedSeconds;
+                const std::string_view remote_weapon = actor
+                    ? (remote->dm_presentation ? std::string_view(remote->dm_presentation->weapon)
+                                               : std::string_view("vandal"))
+                    : online->remote_slot_weapon(int(remote->weapon.slot) - 1, remote->duel_loadout);
                 const bool remote_ads = remote->weapon.ads >= 32768 || remote->weapon.zoom > 0;
                 av::sim::ActorBody remote_body;
                 remote_body.weapon = std::string(remote_weapon);
@@ -3583,13 +5603,20 @@ nlohmann::json run(Options options, const Settings& settings,
                 av::sim::DrillBodies::Shapes storage;
                 const av::sim::DrillBodies::PlayerMotion motion{
                     {p.x, p.y, p.z}, remote->velocity, yaw, remote->crouch, remote->grounded,
-                    remote_seconds};
+                    remote_seconds, remote->pitch};
                 const auto pose = av::sim::DrillBodies::player_pose(motion);
-                const auto shapes = online_bodies->place(remote_body, pose, storage);
-                if (!drill_draw->has_agents()) {
-                    frame.shapes.assign(shapes.begin(), shapes.end());
+                std::span<const av::sim::HitShape> placed_shapes;
+                const auto full_shapes = [&] {
+                    if (placed_shapes.empty()) placed_shapes = online_bodies->place(remote_body, pose, storage);
+                    return placed_shapes;
+                };
+                const bool has_agents = drill_draw->has_agents();
+                if (!has_agents) {
+                    const auto shapes = full_shapes();
+                    frame.shapes.insert(frame.shapes.end(), shapes.begin(), shapes.end());
                 }
                 if (shape_dump_dir) {
+                    const auto shapes = full_shapes();
                     frame.test_shapes.assign(shapes.begin(), shapes.end());
                     av::sim::DrillBodies::Shapes staticStorage;
                     const auto staticPose = av::sim::DrillBodies::player_pose(
@@ -3598,58 +5625,129 @@ nlohmann::json run(Options options, const Settings& settings,
                         av::sim::ActorBody{}, staticPose, staticStorage);
                     frame.test_static_shapes.assign(statics.begin(), statics.end());
                 }
-                frame.blood_anchors.push_back(
-                    blood_anchor_pose(remote_agent_id, pose.yaw, shapes));
+                // A confirmation without exact metadata still needs the current-round opponent.
+                // Negotiated exact metadata also names Deathmatch player/life,
+                // which deathmatch_view already checks when interpolating.
+                if (presentation->effects && snapshot.duel && (actor || !client.watching()) &&
+                    (!presentation->effects->blood_impacts().empty() || !presentation->effects->bursts().empty())) {
+                    std::optional<ConfirmedHitAttachment> identity;
+                    if (!actor && !snapshot.duel->paused &&
+                        snapshot.duel->phase == av::net::DuelPhase::fight && snapshot.duel->round &&
+                        client.seat() < snapshot.players.size() &&
+                        snapshot.players[client.seat()].id == client.id() &&
+                        snapshot.players[1 - client.seat()].id &&
+                        snapshot.players[1 - client.seat()].weapon.health && remote->weapon.health &&
+                        current_hit_round(snapshot.tick, snapshot.duel->roundClock, remote->time.tick)) {
+                        identity = ConfirmedHitAttachment{actor_id, snapshot.players[1 - client.seat()].id,
+                            snapshot.generation, snapshot.duel->round, snapshot.duel->mapGeneration};
+                    } else if (actor && actor_id && actor->life && actor->player.weapon.health &&
+                               remote->weapon.health) {
+                        const auto same_actor = [actor_id](const av::net::DeathmatchPlayer& row) {
+                            return render_agent_id(row.player.id) == actor_id;
+                        };
+                        if (std::ranges::count_if(snapshot.deathmatch, same_actor) == 1) {
+                            identity = ConfirmedHitAttachment{actor_id, actor->player.id, snapshot.generation,
+                                actor->life, snapshot.duel->mapGeneration};
+                        }
+                    }
+                    if (identity) {
+                        const auto* effects = presentation->effects;
+                        const auto mine = [&](const auto& impact) { return impact.confirmed == identity; };
+                        if (std::ranges::any_of(effects->blood_impacts(), mine) ||
+                            std::ranges::any_of(effects->bursts(), mine)) {
+                            frame.exact_hit_bodies = &*online_bodies;
+                            frame.blood_anchors.push_back(actor_hit_pose(*identity, full_shapes()));
+                        }
+                    }
+                }
+                if (predicted_world_spark_enabled() && !actor && online->mode() == "duels" &&
+                    snapshot.duel && !client.watching() && !snapshot.duel->paused &&
+                    snapshot.duel->phase == av::net::DuelPhase::fight && snapshot.duel->round &&
+                    client.seat() < snapshot.players.size() &&
+                    snapshot.players[client.seat()].id == client.id() &&
+                    snapshot.players[client.seat()].weapon.health &&
+                    snapshot.players[1 - client.seat()].id &&
+                    snapshot.players[1 - client.seat()].weapon.health && remote->weapon.health &&
+                    current_hit_round(snapshot.tick, snapshot.duel->roundClock, remote->time.tick)) {
+                    auto& target = frame.prediction_target.emplace();
+                    target.life = {actor_id, snapshot.players[1 - client.seat()].id,
+                                   snapshot.generation, snapshot.duel->round};
+                    target.view = remote->time;
+                    target.viewer = client.id();
+                    target.map_generation = snapshot.duel->mapGeneration;
+                    target.map_doors = snapshot.mapDoors;
+                    frame.prediction_target_bodies = &*online_bodies;
+                    // Without the animated agent pack these actual drawn
+                    // analytical shapes are the visual geometry.
+                    if (!has_agents && placed_shapes.size() <= target.shapes.size()) {
+                        std::copy(placed_shapes.begin(), placed_shapes.end(), target.shapes.begin());
+                        target.count = placed_shapes.size();
+                    }
+                }
                 {
                     // The agent rig uses the drill actor's +Z forward convention.
                     const auto agent_yaw = static_cast<float>(yaw + std::numbers::pi);
-                    const bool is_duel = snapshot.duel.has_value();
-                    frame.remote_skins = online->client().remote_skins();
+                    const bool is_duel = !actor && snapshot.duel.has_value();
+                    const auto& remote_skins = client.remote_skins();
                     // A custom player model, when the opponent has one, replaces the agent look.
-                    const std::string_view remote_model = frame.remote_skins[av::net::playerModelSlot];
-                    // A literal, not remote_model: that view points into a short string inside the frame,
-                    // which no longer holds the id by the time the renderer reads the instance.
-                    const std::string_view remote_look = online->agent(true) != av::sim::AgentId::none
-                        ? av::sim::agent_name(online->agent(true))
+                    const std::string_view remote_model = actor
+                        ? (remote->dm_presentation ? std::string_view(remote->dm_presentation->model)
+                                                   : actor->bot ? actor->model() : std::string_view{})
+                        : std::string_view(remote_skins[av::net::playerModelSlot]);
+                    const auto dm_look = actor ? av::net::parse_duel_look(remote_model) : std::nullopt;
+                    // Submitted frames outlive snapshot-ring entries. Use canonical static agent IDs.
+                    const auto dm_agent = dm_look ? std::ranges::find_if(duel_agents, [&](const DuelAgentInfo& entry) {
+                        return dm_look->agent == entry.id;
+                    }) : duel_agents.end();
+                    if (is_duel) frame.duel_look_storage[1] = online->duel_look_storage(true);
+                    const std::string_view remote_look = actor
+                        ? (dm_agent != duel_agents.end() ? std::string_view(dm_agent->id) : std::string_view("vulcan"))
+                        : is_duel ? online->duel_body_look(true)
+                        : online->agent(true) != av::sim::AgentId::none ? av::sim::agent_name(online->agent(true))
                         : !online->force_default_model() && av::net::is_player_model(remote_model)
-                        ? std::string_view("tung") : is_duel ? duel_agent_id : std::string_view{};
-                    av::agents::Instance agent{1, snapshot.duel ? snapshot.duel->round : 0,
+                        ? std::string_view("tung") : std::string_view{};
+                    av::agents::Instance agent{actor_id, actor ? actor->life : snapshot.duel ? snapshot.duel->round : 0,
                         glm::vec3(p.x, p.y, p.z), agent_yaw, 1.f, float(remote->crouch),
                         remote_look,
-                        "stand", remote_weapon};
+                        "stand", {}};
                     if (remote->weapon.slot >= 1 && remote->weapon.slot <= 3) {
-                        agent.skin = std::string_view(
-                            frame.remote_skins[remote->weapon.slot - 1]);
+                        if (actor) {
+                            if (remote->dm_presentation) agent.skin = remote->dm_presentation->skin;
+                        } else agent.skin = remote_skins[remote->weapon.slot - 1];
                     }
                     agent.velocity = {float(remote->velocity.x), float(remote->velocity.y),
                                       float(remote->velocity.z)};
                     agent.has_velocity = true;
                     agent.grounded = remote->grounded;
                     agent.gait_time = remote_seconds;
-                    agent.pitch = static_cast<float>(remote->pitch);
+                    agent.snapshot_turn = client.remote_turn(p.id, remote->time);
+                    const auto shared_body = client.remote_body(p.id, remote->time);
+                    agent.body_older = shared_body.older;
+                    agent.body_newer = shared_body.newer;
+                    agent.body_fraction = shared_body.fraction;
+                    agent.body_carried_live = shared_body.carriedLive;
+                    agent.duel_air_time = remote->grounded ? -1.0 : pose.airTime;
+                    agent.pitch = static_cast<float>(is_duel ? pose.pitch : remote->pitch);
                     agent.ads = remote->weapon.ads >= 32768;
                     agent.scoped = remote->weapon.zoom > 0;
-                    agent.firing = remote->weapon.slot != 0 &&
-                        remote->weapon.fireAge <= av::net::fireAgeBias + av::net::tickRate / 10;
-                    agent.reloading = remote->weapon.reload > 0;
-                    if (agent.reloading) {
-                        const double reload_dur = online->weapon_reload_seconds(remote_weapon);
-                        agent.reload_seconds = reload_dur > 0.0
-                            ? static_cast<float>(std::max(
-                                0.0, reload_dur - remote->weapon.reload * av::sim::tick_seconds))
-                            : -1.f;
+                    agent.ads_blend = av::agents::snapshot_ads(remote->weapon.ads, remote->weapon.zoom);
+                    if (remote_weapon == "melee" || remote_weapon == "knife") {
+                        agent.melee_heavy = (remote->weapon.burst & 0x80u) != 0;
+                        agent.melee_combo = remote->weapon.burst & 0x7fu;
                     }
-                    agent.equipping = remote->weapon.equip > 0;
-                    if (agent.equipping) {
-                        const double equip_dur =
-                            online->weapon_equip_seconds(remote->weapon.slot, remote_weapon);
-                        agent.equip_seconds = equip_dur > 0.0
-                            ? static_cast<float>(std::max(0.0,
-                                equip_dur - remote->weapon.equip * av::sim::tick_seconds))
-                            : -1.f;
-                    }
+                    const double reload_dur = remote->weapon.reload > 0
+                        ? online->weapon_reload_seconds(remote_weapon) : 0.;
+                    const double equip_dur = remote->weapon.equip > 0
+                        ? online->weapon_equip_seconds(remote->weapon.slot, remote_weapon) : 0.;
+                    apply_actor_actions(agent, actor_actions(
+                        remote->weapon.slot != 0 && remote->weapon.fireAge >= av::net::fireAgeBias
+                            ? remote->fireSeconds : -1.,
+                        remote->weapon.reload > 0, reload_dur > 0.
+                            ? std::max(0., reload_dur - remote->weapon.reload * av::sim::tick_seconds) : -1.,
+                        remote->weapon.equip > 0, equip_dur > 0.
+                            ? std::max(0., equip_dur - remote->weapon.equip * av::sim::tick_seconds) : -1.));
                     // A Duel has one target, so a confirmed hit means this agent was hit.
-                    agent.hit = presentation && presentation->crosshair.hit;
+                    agent.hit = !actor && presentation && presentation->crosshair.hit;
                     if (is_duel) {
                         const auto& duel = *snapshot.duel;
                         agent.dead = (duel.phase == av::net::DuelPhase::death ||
@@ -3657,16 +5755,32 @@ nlohmann::json run(Options options, const Settings& settings,
                             duel.result.round == duel.round && duel.result.winner == duel.slot + 1;
                     }
                     agent.stock_weapon = remote_weapon;
+                    agent.spawn_protected = actor && actor->protectedSpawn;
                     agent.outline_color = static_cast<unsigned>(
                         options.online.highlight.value_or(menus->settings().enemy_highlight));
                     agent.upstream_highlight = options.online.upstream_highlight;
-                    if (is_duel) {
-                        agent.team_tint = enemy_kayo_color;
-                        agent.tint_enabled = online->force_default_model() ||
-                            (options.online.kayo_tint && menus->settings().kayo_tint);
+                    if (actor && dm_look && dm_agent != duel_agents.end() && remote_look == "vulcan") {
+                        agent.team_tint = dm_look->color;
+                        agent.tint_enabled = true;
+                    } else if (is_duel) {
+                        const bool remote_vulcan = remote_look == "vulcan";
+                        if (frame.observing) {
+                            const auto look = online->scoreboard_look(snapshot.players[1 - client.seat()].id);
+                            agent.team_tint = remote_vulcan ? look.color : -1;
+                            agent.tint_enabled = agent.team_tint >= 0;
+                        } else {
+                            agent.team_tint = remote_vulcan ? enemy_kayo_color : -1;
+                            agent.tint_enabled = remote_vulcan && (online->force_default_model() ||
+                                (options.online.kayo_tint && menus->settings().kayo_tint));
+                        }
                     }
-                    place_agent_head(agent, shapes, *online_bodies);
-                    if (const auto death = online->opponent_death_age()) {
+                    if (actor && placed_shapes.empty()) {
+                        const auto skulls = online_bodies->place_skulls(remote_body, pose, storage);
+                        place_agent_head(agent, skulls, *online_bodies, true);
+                    } else {
+                        place_agent_head(agent, full_shapes(), *online_bodies);
+                    }
+                    if (const auto death = online->opponent_death_age(); !actor && death) {
                         agent.position = drop_dead_to_ground(
                             online->camera_world(), agent.position, *death);
                         if (is_duel) {
@@ -3695,9 +5809,10 @@ nlohmann::json run(Options options, const Settings& settings,
                 frame.hud.tourdeforce_scope = options.viewmodel == L"tourdeforce";
             }
         }
+        if (frame.observing) left_handed = frame.weapon.left_handed;
         frame.weapon.left_handed = left_handed;
         if (av::monotonic_ns() < buy_notice_until) {
-            frame.room_status = std::string(av::sim::buyRefusedNotice);
+            frame.match_title = {MatchTitleKind::buy_refused, std::string(av::sim::buyRefusedNotice)};
         }
         if (buy_timed_ns) {
             const auto now = av::monotonic_ns();
@@ -3719,35 +5834,107 @@ nlohmann::json run(Options options, const Settings& settings,
             const auto& p = *presentation;
             frame.viewmodel = slot_viewmodels[p.slot];
             active_skin = slot_skins[p.slot].id;
+            frame.viewmodel_weapon = loaded_slot_weapons[p.slot];
+            if (frame.observing && frame.viewmodel) frame.requested_viewmodel_skin = observedSkins[p.slot];
+            if (!frame.observing && !p.viewmodel_override.empty()) {
+                const auto id = p.viewmodel_override;
+                const auto& held = load_weapon(id, id, id, active_ui_prefs(), false);
+                frame.viewmodel = held.model;
+                active_skin = held.skin.id;
+                frame.viewmodel_weapon = std::string(id);
+                frame.weapon.gun_buddy = "none";
+            }
             frame.kill_skin = active_skin;
+            frame.viewmodel_skin = active_skin;
             frame.hud = p.crosshair;
             armor_points = presentation->hud.armor.value_or(0);
             frame.damage_indicator = p.damage_indicator;
             frame.ingame_hud = std::move(presentation->hud);
-            if (menus && online && online->client().latest().duel) {
-                const int own = options.online.kayo_color ? *options.online.kayo_color
-                    : (!menus->room_request.bot.empty() ? menus->settings().duel_color
-                                                       : menus->duel_own_color);
-                const int enemy = options.online.kayo_color ? *options.online.kayo_color
-                    : (!menus->room_request.bot.empty()
-                        ? (menus->settings().duel_color + 1) % 8 : menus->duel_opponent_color);
-                auto& hud = frame.ingame_hud;
-                hud.self_color = own;
-                hud.enemy_color = enemy;
-                hud.self_agent = "kayo";
-                hud.enemy_agent = "kayo";
-                for (auto& portrait : hud.ally_portraits) {
-                    if (portrait.kind == HudPortraitKind::kayo) portrait.color = own;
-                }
-                for (auto& portrait : hud.enemy_portraits) {
-                    if (portrait.kind == HudPortraitKind::kayo) portrait.color = enemy;
-                }
-                for (auto& row : hud.killfeed) {
-                    if (row.killer_agent == "kayo") {
-                        row.killer_color = row.killer_side == KillFeedSide::enemy ? enemy : own;
+            // Bots without an authored look are drawn as their random agent. display_look returns static text for them.
+            if (drill && !online) for (auto& agent : frame.agents) {
+                if (!agent.look.empty()) continue;
+                const auto bot = std::ranges::find(drill->bots(), agent.id, &av::sim::DrillBot::id);
+                if (bot != drill->bots().end()) agent.look = drill->display_look(*bot);
+            }
+            if (menus && drill && !online && !menus->settings().minimap_drill_enemies)
+                hide_enemy_markers(frame.ingame_hud.markers);
+            if (online && frame.ingame_hud.active && frame.room_ready && frame.observing) {
+                const auto& client = online->client();
+                const auto watched = client.watching();
+                if (watched && watched != client.id() && client.observed_actor() == watched) {
+                    SpectatorHud card;
+                    const auto& roster = client.roster();
+                    if (const auto row = std::ranges::find(roster, watched, &av::net::ArenaRow::session);
+                        row != roster.end()) card.player_name = row->name;
+                    // The presentation snapshot aliases the watched actor's seat
+                    // to the viewer id. Kit + model metadata for that observed
+                    // seat are reset on a switch; never borrow viewer cosmetics.
+                    const auto kit = client.kits().seats[client.seat()].agent;
+                    const std::string_view kit_agent = kit != av::sim::AgentId::none
+                        ? av::sim::agent_name(kit) : std::string_view{};
+                    std::string model_agent;
+                    int model_color = -1;
+                    if (client.observed_appearance_valid()) {
+                        const auto& skin = client.observed_skins()[av::net::playerModelSlot];
+                        if (const auto look = av::net::parse_duel_look(skin);
+                            look && (catalog.find_agent(look->agent) || look->agent == "vulcan")) {
+                            model_agent = look->agent;
+                            model_color = look->color;
+                        }
                     }
-                    if (row.victim_agent == "kayo") {
-                        row.victim_color = row.victim_side == KillFeedSide::enemy ? enemy : own;
+                    const auto identity = spectator_identity(kit_agent, model_agent, model_color);
+                    card.agent_id = identity.agent;
+                    card.color = identity.color;
+                    card.can_switch = client.in_arena() &&
+                        spectator_switch_target(roster, client.id(), watched, 1) != 0;
+                    frame.ingame_hud.spectator = std::move(card);
+                    // Replace only the legacy spectator banner, not reconnect,
+                    // refusal or other server status messages.
+                    if (frame.room_status.starts_with("Watching ")) frame.room_status.clear();
+                }
+            }
+            if (drill && !online && menus && menus->selected().type == "practice") {
+                frame.ingame_hud.show_round_status = false;
+                frame.ingame_hud.hide_round_timer = true;
+                frame.ingame_hud.show_scores = false;
+            }
+            if (drill && !online && practice_preview && practice_preview->points.size() > 1) {
+                if (practice_follow_at) {
+                    const double elapsed = double(av::monotonic_ns() - practice_follow_at) / 1e9;
+                    if (const auto sample = sample_practice_flight(*practice_preview, elapsed)) {
+                        const auto over = av::sim::Vec3{0, .6, 0} - sample->direction * 1.1;
+                        const auto along_boom = glm::normalize(over);
+                        const double boom = glm::length(over);
+                        const auto wall = drill->camera_world()->raycast_solid(sample->position, along_boom, boom);
+                        const auto eye = sample->position + along_boom * (wall ? std::max(0.0, wall->distance - .1) : boom);
+                        const auto aim = sample->position + sample->direction * .3 - eye;
+                        frame.map_camera = {{float(eye.x), float(eye.y), float(eye.z)},
+                            float(std::atan2(-aim.x, -aim.z)), float(std::atan2(aim.y, std::hypot(aim.x, aim.z))),
+                            frame.map_camera.fov_16_9};
+                        frame.viewmodel.reset();
+                    } else if (elapsed >= practice_preview->seconds) {
+                        practice_follow_at = 0;
+                    }
+                }
+                frame.practice_preview = practice_preview;
+                if (frame_dump && Menus::lobby_capture_view() == "practice" && !dumped_frames)
+                    frame.dump_index = dumped_frames++;
+            }
+            if (online) {
+                frame.blind = presentation->blind;
+            }
+            if (online && online->client().latest().duel && !frame.ingame_hud.free_for_all) {
+                auto& hud = frame.ingame_hud;
+                for (auto& row : hud.killfeed) {
+                    if (row.killer_agent == "kayo" || row.killer_agent == "vulcan") {
+                        const bool is_enemy = row.killer_side == KillFeedSide::enemy;
+                        row.killer_agent = is_enemy ? hud.enemy_agent : hud.self_agent;
+                        row.killer_color = is_enemy ? hud.enemy_color : hud.self_color;
+                    }
+                    if (row.victim_agent == "kayo" || row.victim_agent == "vulcan") {
+                        const bool is_enemy = row.victim_side == KillFeedSide::enemy;
+                        row.victim_agent = is_enemy ? hud.enemy_agent : hud.self_agent;
+                        row.victim_color = is_enemy ? hud.enemy_color : hud.self_color;
                     }
                 }
             }
@@ -3760,14 +5947,7 @@ nlohmann::json run(Options options, const Settings& settings,
                         menus ? std::string_view(menus->selected().name) : std::string_view{});
                 } else if ((scoreboardMode == ScoreboardMode::duel || scoreboardMode == ScoreboardMode::pvp)
                            && online) {
-                    const bool bot_duel = menus && !menus->room_request.bot.empty();
-                    const int own_color = options.online.kayo_color ? *options.online.kayo_color
-                        : bot_duel ? menus->settings().duel_color
-                        : menus ? menus->duel_own_color : -1;
-                    const int enemy_color = options.online.kayo_color ? *options.online.kayo_color
-                        : bot_duel ? (menus->settings().duel_color + 1) % 8
-                        : menus ? menus->duel_opponent_color : -1;
-                    hud.scoreboard = online->scoreboard_hud(own_color, enemy_color);
+                    hud.scoreboard = online->scoreboard_hud(player_ranks);
                 } else if (scoreboardMode == ScoreboardMode::arena && online) {
                     const auto& rows = online->client().roster();
                     const auto& snapshot = online->client().latest();
@@ -3790,10 +5970,6 @@ nlohmann::json run(Options options, const Settings& settings,
                             : online->remote_start_weapon();
                         return display_weapon(id);
                     };
-                    const int own_color = options.online.kayo_color ? *options.online.kayo_color
-                        : menus ? menus->duel_own_color : -1;
-                    const int enemy_color = options.online.kayo_color ? *options.online.kayo_color
-                        : menus ? menus->duel_opponent_color : -1;
                     const auto name_of = [&](std::uint64_t session) -> std::string {
                         if (!session) return "-";
                         const auto it = std::ranges::find(rows, session, &av::net::ArenaRow::session);
@@ -3801,37 +5977,22 @@ nlohmann::json run(Options options, const Settings& settings,
                         if (session == self) return online->own_label();
                         return std::format("Player {:04X}", session & 0xffff);
                     };
-                    const auto agent_for = [&](std::uint64_t session, int& color) {
-                        if (session == self) {
-                            color = own_color;
-                            return scoreboard_agent_name(online->agent(), duel_agent_id);
-                        }
-                        if (session == snapshot.players[1 - seat].id) {
-                            color = enemy_color;
-                            return scoreboard_agent_name(online->agent(true), duel_agent_id);
-                        }
-                        color = -1;
-                        return std::string(duel_agent_id);
-                    };
                     ScoreboardHud board;
                     board.mode = ScoreboardMode::arena;
                     board.stat_label = "Wins";
                     ScoreboardTeam team;
-                    team.name = "Arena";
+                    team.name = "Duels";
                     team.tone = ScoreboardTeamTone::neutral;
                     if (rows.empty()) {
-                        ScoreboardRow row;
-                        row.name = online->own_label();
-                        int color = -1;
-                        row.agent = agent_for(self, color);
-                        row.agent_color = color;
+                        const auto look = online->scoreboard_look(self);
+                        auto row = make_scoreboard_row(self, online->own_label(), look.agent, look.color,
+                            online->client().network_stats().rttMs, player_ranks);
                         row.status = snapshot.duel ? "Practice" : snapshot.arenaWaiting ? "Waiting" : "";
                         row.loadout = own_weapon();
-                        row.ping = scoreboard_ping_text(online->client().network_stats().rttMs);
                         row.kills = 0;
                         row.deaths = 0;
-                        row.assists = 0;
-                        row.stat = "-";
+                        row.assists = online->scoreboard_assists(self);
+                        row.stat = "0";
                         row.self = true;
                         row.selected = true;
                         team.rows.push_back(std::move(row));
@@ -3841,17 +6002,18 @@ nlohmann::json run(Options options, const Settings& settings,
                         const auto end = std::min(count, rosterStart + visibleRows);
                         for (int i = rosterStart; i < end; ++i) {
                             const auto& source = rows[i];
-                            ScoreboardRow row;
-                            row.name = name_of(source.session);
-                            row.status = source.opponent ? "Playing" : source.watching ? "Watching" :
+                            const auto look = online->scoreboard_look(source.session);
+                            const auto ping = source.ping ? std::optional<double>(source.ping) : std::nullopt;
+                            auto row = make_scoreboard_row(source.session, name_of(source.session),
+                                look.agent, look.color, ping, player_ranks);
+                            row.status = source.partner == self ? "Paired" : source.challenge == self ? "Challenged you" :
+                                source.spectator ? "Spectating" : source.opponent ? "Playing" : source.watching ? "Watching" :
                                 source.session == self && snapshot.duel ? "Practice" : "Waiting";
-                            row.agent = agent_for(source.session, row.agent_color);
                             row.loadout = source.session == self ? own_weapon()
                                 : source.opponent == self ? remote_weapon() : std::string("-");
-                            row.ping = source.ping ? std::format("{} ms", source.ping) : "-";
                             row.kills = static_cast<int>(source.kills);
                             row.deaths = static_cast<int>(source.deaths);
-                            row.assists = 0;
+                            row.assists = online->scoreboard_assists(source.session);
                             row.stat = std::to_string(source.wins);
                             row.self = source.session == self;
                             row.selected = i == rosterSelection;
@@ -3861,9 +6023,10 @@ nlohmann::json run(Options options, const Settings& settings,
                     board.teams.push_back(std::move(team));
                     if (online->abilities_enabled()) {
                         std::string next;
-                        for (unsigned id = 1; id <= 6; ++id) {
+                        for (unsigned id = 1; id <= 9; ++id) {
                             if (!(online->allowed_agents() & (1u << id))) continue;
                             const auto agent = static_cast<av::sim::AgentId>(id);
+                            if (av::sim::agent_name(agent).empty()) continue;
                             if (!next.empty()) next += "    ";
                             next += std::format("{}  {}{}", id,
                                 combat_display_name(av::sim::agent_name(agent)),
@@ -3875,15 +6038,30 @@ nlohmann::json run(Options options, const Settings& settings,
                         board.info.push_back({"Models", online->force_default_model()
                             ? "Default locked" : "Player models allowed"});
                     }
-                    std::string footer = "Up / Down  Select";
+                    std::string footer = "Middle click for cursor    Right click a player to duel";
                     if (std::ranges::any_of(rows, [self](const auto& row) {
                         return row.opponent && row.session != self && row.opponent != self;
                     })) footer += "    Enter  Watch";
                     if (snapshot.arenaWaiting) footer += "    P  Bot practice    F  Free roam";
-                    footer += std::format("    H  Crosshair: {}    K  Skins: {}",
-                        followCrosshair ? "Player" : "Mine", followSkins ? "Player" : "Mine");
+                    footer += std::format("    H  Crosshair: {}", follow_crosshair ? "Player" : "Mine");
                     board.footer = std::move(footer);
                     hud.scoreboard = std::move(board);
+                }
+                hud.scoreboard.hits = scoreboardMenu.hits;
+                POINT pointer{};
+                if (hud.scoreboard.hits && GetCursorPos(&pointer) && ScreenToClient(window.handle(), &pointer))
+                    hud.scoreboard.pointer = ScoreboardPointer::Point{static_cast<int>(pointer.x),
+                                                                      static_cast<int>(pointer.y)};
+                if (testScoreboard && !hud.scoreboard.empty()) {
+                    if (const char* role = std::getenv("AIMVAL_TEST_SCOREBOARD_MENU")) {
+                        auto& popup = frame.player_menu;
+                        popup.name = "Player";
+                        popup.rows = ScoreboardMenu::actions(moderation_staff(nlohmann::json{{"role", role}}), false);
+                        popup.hover = 0;
+                        const auto extent = renderer.extent();
+                        popup.x = int(extent.width) / 2 - popup.width / 2;
+                        popup.y = std::max(0, (int(extent.height) - (int(popup.rows.size()) + 1) * popup.height) / 2);
+                    }
                 }
             }
             if ((drill && !drill->result().complete) || (online && frame.room_ready && !p.combat_report))
@@ -3891,21 +6069,33 @@ nlohmann::json run(Options options, const Settings& settings,
             if (drill && !online && !drill->result().complete)
                 frame.ingame_hud.movement_hud = menus->settings().movement_hud;
             frame.ingame_hud.minimap_rotates = menus->settings().minimap_rotates;
-            if (online) {
+            if (online || (drill && !viewing)) {
                 const auto now = std::chrono::steady_clock::now();
-                for (const auto& line : menus->duel_chat.lines()) {
-                    frame.ingame_hud.chat.push_back({line.name, line.text, line.color,
-                        std::chrono::duration<float>(now - line.at).count(), line.you});
-                }
-                frame.ingame_hud.chat_open = menus->match_chat_open();
-                frame.ingame_hud.chat_input = menus->match_chat_text();
+                fill_ingame_chat(frame.ingame_hud, chat_round_live, now);
             }
             // The HUD projection uses 1.5 at the default 0.9 setting.
             frame.ingame_hud.minimap_zoom = menus->settings().minimap_zoom / .6f;
             frame.ingame_hud.minimap_centered = menus->settings().minimap_centered;
-            frame.ingame_hud.blinded = frame.blind.active(frame.drill_seconds);
+            // Buff_Concuss_Base (source MinimapBlinded) affects the caught
+            // viewer, not the caster who owns the Hush projectile.
+            const bool concussed_viewer = online
+                ? (!frame.observing || online->client().watching()) &&
+                    online->client().viewed_hush_concussed()
+                : drill && drill->round().abilities().hushConcussed;
+            frame.ingame_hud.blinded = frame.blind.active(frame.drill_seconds) || concussed_viewer;
             frame.ingame_hud.minimap_size = menus->settings().minimap_size;
             frame.ingame_hud.minimap_cones = menus->settings().minimap_vision_cones;
+            if (frame.ingame_hud.active && frame.ingame_hud.minimap_cones &&
+                supports_minimap(frame.ingame_hud.map_id) && !frame.ingame_hud.dead && !frame.ingame_hud.blinded) {
+                const auto* world = online ? online->camera_world() : drill ? drill->camera_world() : nullptr;
+                if (world) {
+                    const auto& h = frame.ingame_hud;
+                    const av::sim::Vec3 eye{h.player_x, frame.map_camera.eye[1], h.player_z};
+                    if (!minimap_cache || !minimap_cache->matches(*world, eye, h.player_yaw))
+                        minimap_cache.emplace(*world, eye, h.player_yaw);
+                    frame.ingame_hud.minimap_reach = minimap_cache->reach;
+                }
+            }
             frame.ingame_hud.enemy_highlight = menus->settings().enemy_highlight;
             {
                 const auto& binds = menus->settings().binds;
@@ -3948,6 +6138,12 @@ nlohmann::json run(Options options, const Settings& settings,
                 frame.tracers.assign(p.effects->tracers().begin(), p.effects->tracers().end());
                 frame.decals.assign(p.effects->decals().begin(), p.effects->decals().end());
                 frame.bursts.assign(p.effects->bursts().begin(), p.effects->bursts().end());
+                const auto predicted = p.effects->predicted_sparks();
+                if (!predicted.empty()) {
+                    auto& visual = frame.predicted_sparks.emplace();
+                    std::copy(predicted.begin(), predicted.end(), visual.entries.begin());
+                    visual.count = predicted.size();
+                }
                 frame.blood_impacts.assign(p.effects->blood_impacts().begin(),
                                            p.effects->blood_impacts().end());
                 frame.effects_epoch = p.effects->clear_epoch();
@@ -3964,17 +6160,25 @@ nlohmann::json run(Options options, const Settings& settings,
             }
             frame.kill_banner = menus->settings().killBanner;
         }
-        if (presentation && presentation->death_age) {
+        if (presentation && presentation->death_age && (!frame.observing || frame.room_ready)
+        ) {
             const auto age = *presentation->death_age;
+            const auto observed = frame.observing && online
+                ? online->observed_presentation(online->alpha()) : std::nullopt;
             const auto now_ns = av::monotonic_ns();
             const bool started = !death_camera || age < last_death_age;
             if (started) {
                 death_camera = frame.map_camera;
-                death_feet = online ? online->local_feet()
-                    : drill ? drill->local_feet()
+                if (observed) {
+                    const auto& feet = observed_presentation::sample(*observed).player.movement.position;
+                    death_feet = {float(feet.x), float(feet.y), float(feet.z)};
+                } else {
+                    death_feet = online ? online->local_feet()
+                        : drill ? drill->local_feet()
                     : std::array<float, 3>{frame.map_camera.eye[0],
                                            frame.map_camera.eye[1] - 1.52f,
                                            frame.map_camera.eye[2]};
+                }
                 death_look = {};
                 allowed_smoothed = std::numeric_limits<float>::infinity();
                 death_born = id;
@@ -3986,25 +6190,27 @@ nlohmann::json run(Options options, const Settings& settings,
             last_death_age = age;
             frame.death_age = age;
 
-            const double path_age = online
+            const double path_age = online && !observed
                 ? (online->is_death_paused() ? age : age + online->alpha() * av::sim::tick_seconds)
                 : age;
 
-            av::InputSample look_sample = game_input;
-            const auto test_dx = look_sample.dx;
-            const auto test_dy = look_sample.dy;
-            if (options.death_shot && !suppress_game_input && !started) {
-                if (const char* dx = std::getenv("AIMVAL_TEST_DEATH_DX")) {
-                    look_sample.dx += std::strtoll(dx, nullptr, 10);
+            if (!frame.observing) {
+                av::InputSample look_sample = game_input;
+                const auto test_dx = look_sample.dx;
+                const auto test_dy = look_sample.dy;
+                if (options.death_shot && allow_game_input && !started) {
+                    if (const char* dx = std::getenv("AIMVAL_TEST_DEATH_DX")) {
+                        look_sample.dx += std::strtoll(dx, nullptr, 10);
+                    }
+                    if (const char* dy = std::getenv("AIMVAL_TEST_DEATH_DY")) {
+                        look_sample.dy += std::strtoll(dy, nullptr, 10);
+                    }
                 }
-                if (const char* dy = std::getenv("AIMVAL_TEST_DEATH_DY")) {
-                    look_sample.dy += std::strtoll(dy, nullptr, 10);
-                }
+                if (look_sample.dx != test_dx || look_sample.dy != test_dy) look_sample.events.clear();
+                death_look.apply_look(look_sample,
+                    settings.yaw_per_count * player_settings().sensitivity,
+                    settings.pitch_limit, 1.0, player_settings().invert_mouse_y);
             }
-            if (look_sample.dx != test_dx || look_sample.dy != test_dy) look_sample.events.clear();
-            death_look.apply_look(look_sample,
-                settings.yaw_per_count * player_settings().sensitivity,
-                settings.pitch_limit, 1.0, player_settings().invert_mouse_y);
 
             const auto desired_offset = death_camera_offset(death_camera->yaw, path_age);
             const float offset_len = std::sqrt(
@@ -4050,7 +6256,7 @@ nlohmann::json run(Options options, const Settings& settings,
             }
             if (!world) {
                 allowed_smoothed = 0.f;
-            } else if (allowed <= allowed_smoothed) {
+            } else if (observed || allowed <= allowed_smoothed) {
                 allowed_smoothed = allowed;
             } else {
                 allowed_smoothed = std::min(allowed,
@@ -4077,11 +6283,18 @@ nlohmann::json run(Options options, const Settings& settings,
             }
             if (drill_draw && drill_draw->has_agents()) {
                 const bool online_duel = online && online->client().latest().duel.has_value();
-                const int own_tint = online_duel ? frame.weapon.team_tint
-                    : (menus ? menus->settings().duel_color
-                             : options.online.kayo_color.value_or(0));
-                const bool own_tint_enabled = online_duel ? frame.weapon.tint_enabled
-                    : (options.online.kayo_tint && (!menus || menus->settings().kayo_tint));
+                if (online_duel) frame.duel_look_storage[0] = online->duel_look_storage();
+                const std::string_view own_death_look = online_duel ? online->duel_body_look()
+                    : drill && drill->round().abilities().agent != av::sim::AgentId::none
+                    ? av::sim::agent_name(drill->round().abilities().agent) : std::string_view("vulcan");
+                const bool own_is_vulcan = own_death_look == "vulcan";
+                const int own_tint = own_is_vulcan
+                    ? (online_duel ? frame.weapon.team_tint
+                        : (menus ? menus->settings().duel_color
+                                 : options.online.kayo_color.value_or(0)))
+                    : -1;
+                const bool own_tint_enabled = own_is_vulcan && (online_duel ? frame.weapon.tint_enabled
+                    : (options.online.kayo_tint && (!menus || menus->settings().kayo_tint)));
                 av::agents::Instance own{
                     0xFFFFFFF0u,
                     death_born,
@@ -4089,8 +6302,7 @@ nlohmann::json run(Options options, const Settings& settings,
                     static_cast<float>(death_camera->yaw + std::numbers::pi),
                     1.f,
                     0.f,
-                    online_duel && online->agent() != av::sim::AgentId::none ?
-                        av::sim::agent_name(online->agent()) : duel_agent_id,
+                    own_death_look,
                     "stand",
                     {},
                 };
@@ -4107,7 +6319,8 @@ nlohmann::json run(Options options, const Settings& settings,
                 own.puck_age = static_cast<float>(std::max(0., age -
                     (menus && !menus->settings().bot_ragdoll ? 0. : 2.)));
                 if (online_duel) {
-                    const auto& duel = *online->client().latest().duel;
+                    const auto& duel = observed ? observed_presentation::sample(*observed).duel
+                        : *online->client().latest().duel;
                     const auto angle = own.yaw + float(duel.deathFrom[duel.slot]) *
                         std::numbers::pi_v<float> / 127;
                     own.death_region = duel.deathRegion[duel.slot];
@@ -4121,15 +6334,6 @@ nlohmann::json run(Options options, const Settings& settings,
             frame.damage_indicator.reset();
             frame.ingame_hud.dead = true;
             frame.combat_report = std::move(presentation->combat_report);
-            if (menus && online && online->client().latest().duel && frame.combat_report) {
-                const int enemy = options.online.kayo_color ? *options.online.kayo_color
-                    : (!menus->room_request.bot.empty()
-                        ? (menus->settings().duel_color + 1) % 8 : menus->duel_opponent_color);
-                frame.combat_report->killer_agent_color = enemy;
-                for (auto& opponent : frame.combat_report->opponents) {
-                    opponent.agent_color = enemy;
-                }
-            }
         } else {
             death_camera.reset();
             death_feet = {};
@@ -4139,9 +6343,120 @@ nlohmann::json run(Options options, const Settings& settings,
             last_death_frame_ns = 0;
         }
         if (presentation) frame.fade = static_cast<float>(presentation->fade);
+        if (drill) {
+            const double alpha = drill->alpha();
+            const auto& cloud = frame.abilities.cloudburst;
+            const auto& cloud_rules = drill->round().cloudburst_rules();
+            const auto cloud_tick = frame.drill_tick;
+            frame.jett_tick = cloud_tick;
+            frame.neon_tick = cloud_tick;
+            auto& neon = frame.neon_world[0] = neon_input(drill->round().abilities(), drill->round().player());
+            if (neon.active) {
+                neon.gear_at = frame.abilities.highGearAt;
+                neon.slide_at = frame.abilities.slideAt;
+                neon.slide_direction = glm::dvec2{frame.abilities.slideDirX, frame.abilities.slideDirZ};
+            }
+            frame.reyna_source_tick = cloud_tick;
+            frame.raze_source_tick = cloud_tick;
+            if (frame.abilities.agent == av::sim::AgentId::raze) {
+                const auto& state = frame.abilities.raze;
+                auto& world = frame.raze_world[0];
+                world.active = true;
+                world.satchel = state.satchel;
+                world.rocket = state.rocket;
+                world.satchel_blast = state.satchelBoom;
+                world.satchel_blast_at = state.satchelBoomTick;
+                world.armed_blast = state.satchelBoomArmed;
+                world.rocket_blast = state.rocketBoom;
+                world.rocket_blast_at = state.rocketBoomTick;
+                if (!state.launches.empty()) {
+                    world.launch = state.launches.back();
+                    if (cloud_tick - world.launch->at < 8) { // a slow frame spans several ticks
+                        const auto& player = drill->round().player();
+                        const auto& capsule = drill->movement().capsule();
+                        world.launch_origin = player.position + av::sim::Vec3{
+                            0, capsule.half_height(player.crouchAmount), 0};
+                    }
+                }
+            }
+            frame.iso_tick = cloud_tick;
+            if (frame.abilities.agent == av::sim::AgentId::iso) {
+                const auto& iso = frame.abilities.iso;
+                const auto& player = drill->round().player();
+                frame.iso_actors.push_back({.id = (std::numeric_limits<unsigned>::max)(),
+                    .feet = player.position, .yaw = player.view.yaw,
+                    .focusAt = iso.focusAt, .focusUntil = iso.focusUntil,
+                    .shieldAt = iso.shieldAt, .breakAt = iso.breakAt,
+                    .castAt = iso.castUntil > cloud_tick ? iso.focusAt : -1,
+                    .local = true, .alive = !drill->result().playerDied, .shield = iso.shield});
+            }
+            for (const auto& bot : drill->bots()) {
+                if (bot.alive && (bot.isoShield || bot.isoShieldBreakTick)) {
+                    const auto pose = drill->bot_draw_pose(bot, alpha);
+                    const auto breakAt = bot.isoShieldBreakTick
+                        ? static_cast<std::int64_t>(bot.isoShieldBreakTick) : -1;
+                    frame.iso_actors.push_back({.id = bot.id, .feet = pose.position,
+                        .yaw = pose.yaw + std::numbers::pi, .breakAt = breakAt,
+                        .shield = bot.isoShield});
+                }
+            }
+            if (frame.abilities.agent == av::sim::AgentId::reyna) {
+                const auto& state = frame.abilities.reyna;
+                auto& world = frame.reyna_world[0];
+                world.active = true;
+                load_reyna_rules();
+                world.orbs = state.orbs;
+                world.charges = state.charges;
+                world.devour = state.devourAt;
+                world.devour_until = state.healUntil;
+                world.heal_point = state.healPoint;
+                world.dismiss = state.dismissAt;
+                world.dismiss_until = state.dismissUntil;
+                const auto& player = drill->round().player();
+                world.feet = player.position;
+                world.center = player.position + av::sim::Vec3{
+                    0, drill->movement().capsule().half_height(player.crouchAmount), 0};
+            }
+            frame.clouds.clear();
+            if (cloud.phase == 2) {
+                const double age = (cloud_tick - cloud.since + alpha) * av::sim::tick_seconds;
+                const auto f = av::map_forward(frame.map_camera.yaw, frame.map_camera.pitch);
+                const av::sim::Vec3 forward{f[0], f[1], f[2]};
+                const auto right = glm::normalize(glm::cross(forward, av::sim::Vec3{0, 1, 0}));
+                const auto up = glm::cross(right, forward);
+                const auto offset = (right * -.28 + up * -.22) * std::max(0.0, 1 - age / .2);
+                CloudburstVisual orb;
+                orb.position = cloud.position + cloud.velocity * (alpha * av::sim::tick_seconds) + offset;
+                orb.radius = .12;
+                orb.age = age;
+                orb.ball = orb.jett = true;
+                frame.clouds.push_back(orb);
+                frame.jett_clouds.push_back({.position = orb.position, .velocity = cloud.velocity,
+                                             .born = cloud.since, .flying = true});
+            }
+            for (const auto& zone : cloud.zones) {
+                const auto age = cloud_tick - zone.bornTick;
+                if (zone.bornTick < 0) continue;
+                frame.jett_clouds.push_back({.position = zone.position, .born = zone.bornTick,
+                                             .life = cloud_rules.lifeTicks, .warning = cloud_rules.telegraphTicks});
+                if (age < 0 || age >= cloud_rules.lifeTicks) continue;
+                // The cloud holds its size for its whole life. It only closes afterwards, as in Duels.
+                const auto scale = av::sim::cloudburst_curve_scale(
+                    cloud_rules, cloud_rules.expandTicks > 0 ? double(age) / cloud_rules.expandTicks : 1, 0);
+                if (scale <= .002) continue;
+                const double seconds = age * av::sim::tick_seconds;
+                const double tele = (age - (cloud_rules.lifeTicks - cloud_rules.telegraphTicks))
+                    * av::sim::tick_seconds;
+                CloudburstVisual visual;
+                visual.position = zone.position;
+                visual.radius = cloud_rules.radius * scale;
+                visual.age = seconds;
+                visual.telegraph = tele > 0 ? .5 + .5 * std::sin(tele * 26) : 0;
+                visual.jett = true;
+                frame.clouds.push_back(visual);
+            }
+        }
         {
-            // Ropes: deform each map cable toward the hands of the players hanging on it, and
-            // show the bound Use key while a grab or drop is available.
             const av::sim::CollisionWorld* rope_world = nullptr;
             const av::sim::PlayerState* local_player = nullptr;
             if (drill) {
@@ -4151,25 +6466,47 @@ nlohmann::json run(Options options, const Settings& settings,
                 rope_world = &online->terrain()->collision;
                 local_player = &online->client().predicted().movement;
             }
-            std::vector<av::sim::Vec3> hands;
-            if (local_player && local_player->ropeIndex >= 0) {
-                hands.push_back(local_player->position);
-            }
-            if (online) {
-                if (const auto grip = online->rope_grip()) hands.push_back(*grip);
-            }
             const double rope_seconds = drill ? frame.drill_seconds
                 : online ? online->seconds() : 0.0;
-            if (rope_world && !rope_world->ropes().empty()) {
-                for (const auto& rope : rope_world->ropes()) {
-                    auto points = deform_rope(rope, hands, rope_seconds);
-                    if (points.size() >= 2) frame.ropes.push_back({std::move(points)});
+            const bool riding = local_player && local_player->ropeIndex >= 0;
+            if (riding && rope_world && frame.map_geometry && !frame.observing &&
+                !frame.death_age && !free_camera) {
+                const auto ropes = rope_world->ropes();
+                const auto index = static_cast<std::size_t>(local_player->ropeIndex);
+                if (index < ropes.size() && ropes[index].bend) {
+                    const auto& rope = ropes[index];
+                    const auto& camera = frame.map_camera;
+                    const auto f = av::map_forward(camera.yaw, camera.pitch);
+                    const av::sim::Vec3 forward{f[0], f[1], f[2]};
+                    const av::sim::Vec3 right{std::cos(camera.yaw), 0, -std::sin(camera.yaw)};
+                    const auto up = glm::cross(right, forward);
+                    const auto& offset = rope.bend->offset;
+                    const av::sim::Vec3 eye{camera.eye[0], camera.eye[1], camera.eye[2]};
+                    const auto hand = eye + right * offset.x + up * offset.y + forward * offset.z;
+                    const auto bend = deform_rope(rope, hand, local_player->ropeTicks * av::sim::tick_seconds);
+                    if (bend.radius > 0) {
+                        frame.map_geometry->doors.push_back({
+                            .id = rope.bend->mesh,
+                            .center = {float(bend.center.x), float(bend.center.y), float(bend.center.z)},
+                            .bend_radius = float(bend.radius),
+                            .bend_displacement = {float(bend.displacement.x), float(bend.displacement.y),
+                                                  float(bend.displacement.z)},
+                        });
+                    }
                 }
             }
-            const bool riding = local_player && local_player->ropeIndex >= 0;
+            if (sought) {
+                rope_attached_audio = riding;
+                rope_audio_seconds = rope_seconds;
+                rope_slide_audio = 0;
+            }
+            const auto rope_surface = [&] {
+                return rope_world ? rope_world->step_surface(local_player->position)
+                                  : av::unknown_step_surface;
+            };
             if (audio && local_player && riding != rope_attached_audio) {
                 if (riding) audio->rope_attach(local_player->position);
-                else audio->rope_detach(local_player->position);
+                else audio->rope_detach(local_player->position, true, {}, rope_surface());
             }
             rope_attached_audio = riding;
             if (audio && local_player) {
@@ -4179,7 +6516,7 @@ nlohmann::json run(Options options, const Settings& settings,
                 if (riding && speed > .15) {
                     rope_slide_audio += delta;
                     if (rope_slide_audio >= std::clamp(2.2 / speed, .09, .6)) {
-                        audio->rope_slide(local_player->position);
+                        audio->rope_slide(local_player->position, true, {}, rope_surface());
                         rope_slide_audio = 0;
                     }
                 } else {
@@ -4193,19 +6530,16 @@ nlohmann::json run(Options options, const Settings& settings,
                 hint_input.view = {frame.map_camera.yaw, frame.map_camera.pitch};
                 const auto hint = rules ? rules->rope_hint(*local_player, *rope_world, hint_input)
                                         : av::sim::RopeHint{};
+                const auto* doors = drill ? &drill->map_doors() : online ? &online->map_doors() : nullptr;
+                auto& action = frame.ingame_hud.use_action;
                 if (hint.available) {
-                    const auto& binds = menus->settings().binds;
-                    unsigned use_key = 0;
-                    if (const auto it = binds.find("use");
-                        it != binds.end() && it->is_array() && !it->empty()
-                        && it->front().is_number_integer()) {
-                        use_key = static_cast<unsigned>(it->front().get<int>());
-                    }
-                    frame.ingame_hud.rope_key = key_name(use_key);
-                    frame.ingame_hud.rope_action = hint.attached
-                        ? (hint.canDetach ? "Drop rope" : "Riding rope")
-                        : "Grab rope";
+                    action = !hint.attached ? "ATTACH" : hint.canDetach ? "DETACH" : "";
+                } else if (doors && !riding && !frame.observing && !frame.death_age &&
+                           doors->switch_in_reach(local_player->position,
+                               drill ? drill->camera_world() : online->camera_world())) {
+                    action = "TOGGLE DOOR";
                 }
+                if (!action.empty()) frame.ingame_hud.use_key = use_prompt_key(menus->settings().binds);
             }
         }
         if (audio && (drill || online || free_camera)) {
@@ -4230,19 +6564,27 @@ nlohmann::json run(Options options, const Settings& settings,
         }
         if (walking && frame_dump && dumped_frames < 600) frame.dump_index = dumped_frames++;
         } // Sim::frame
+        if (!frame.crosshair_profile) {
+            refresh_crosshair_profile(player_crosshair,
+                menus && (online || drill) ? player.crosshair : profile);
+            frame.crosshair_profile = player_crosshair;
+        }
         frame.trace.record(FrameStep::fire);
         if (fired) {
             marker(frame, FrameStep::trigger_flash, LatencyMarker::trigger_flash);
         }
         marker(frame, FrameStep::simulation_end, LatencyMarker::simulation_end);
 #ifdef AIMVAL_FRAME_WARP
-        if (!render_thread && options.capture && !suppress_game_input && !options.play_test &&
-            !options.switch_test && !options.perf_sweep && !player_settings().smooth_aim &&
-            player_settings().frame_warp &&
+        if (!render_thread && options.capture && allow_capture && allow_game_input &&
+            !movement_overlay && !restore_movement && !options.play_test &&
+            !options.switch_test && !options.perf_sweep && player_settings().frame_warp &&
             std::abs(frame.map_camera.fov_16_9 - settings.fov_16_9) < 0.01) {
-            frame.frame_warp_sensitivity = settings.yaw_per_count *
-                (free_camera ? settings.sens : player_settings().sensitivity);
-            frame.frame_warp_invert = !free_camera && player_settings().invert_mouse_y;
+            const auto& aim = player_settings();
+            auto sensitivity = settings.sens;
+            if (drill) sensitivity = aim.sensitivity * drill->look_zoom(aim);
+            if (online) sensitivity = aim.sensitivity * online->look_zoom(aim);
+            frame.frame_warp_sensitivity = settings.yaw_per_count * sensitivity;
+            frame.frame_warp_invert = (drill || online) && aim.invert_mouse_y;
         }
 #endif
         if (render_thread) {
@@ -4254,15 +6596,6 @@ nlohmann::json run(Options options, const Settings& settings,
         AV_TRACY_FRAME_MARK();
         ++id;
         if (death_captured && !options.play_test) break;
-        if (drill && drill->playback_finished() && menus) {
-            stop_render_thread();
-            (void)input.drain(false);
-            if (audio) audio->stop_ambience();
-            drill.reset();
-            workshop_score_eligible = false;
-            menus->set_screen(Screen::creator);
-            continue;
-        }
         if (presentation && presentation->result && presentation->result->stats.complete &&
             (!presentation->death_age || presentation->fade >= 1)) {
             stop_render_thread();
@@ -4274,17 +6607,20 @@ nlohmann::json run(Options options, const Settings& settings,
                     presentation->result->id == drill->id() && drill->workshop_origin()) {
                     menus->submit_workshop_score(*drill->workshop_origin(), presentation->result->stats, drill->take_shared_recording());
                 }
+                const bool practice = menus->selected().type == "practice";
                 show_results(*presentation->result);
-                if (!online && !options.menu_flow && !options.play_test && !options.smoke &&
-                    !options.capture && !options.menu_capture && !duel_smoke && !solo &&
-                    drill && !drill->workshop_origin() && !drill->playback_active()) {
+                // options.capture is mouse capture, which every real game has on.
+                // Hosted Duels and lobbies are only serviced in the menus, so stay there for them.
+                if (!practice && !online && !menus->quick_host && !menus->connecting && !connecting.valid() &&
+                    menus->party_state.is_null() && !options.menu_flow && (!options.play_test || restart_test) &&
+                    !options.smoke && !options.menu_capture && !duel_smoke && !solo &&
+                    drill && !drill->playback_active()) {
                     pending_auto_restart = menus->should_auto_restart(presentation->result->stats.playerDied);
                 }
                 if (restart_test) {
                     if (!record_saved) throw std::runtime_error("Auto restart test record was not saved");
                     if (retry_started) break;
                     restart_test_results_at = av::monotonic_ns();
-                    pending_auto_restart = true;
                 }
             }
             if (options.smoke) {
@@ -4306,7 +6642,22 @@ nlohmann::json run(Options options, const Settings& settings,
         throw std::runtime_error("Installed Duel smoke ended before the fight");
     }
     auto report = make_report(results, options, settings, latency, renderer, cap, input);
+    // Render worker has flushed; this is a single last-HUD-draw sample, not an aggregate.
+    if (ingame_hud) {
+        const auto& hud_work = ingame_hud->last_work_stats();
+        report["hud_work_last_draw"] = {
+            {"sprite_instances", hud_work.sprite_instances}, {"sprite_runs", hud_work.sprite_runs},
+            {"sprite_uploads", hud_work.sprite_uploads}, {"sprite_upload_reuses", hud_work.sprite_upload_reuses},
+            {"sprite_draws", hud_work.sprite_draws}, {"minimap_uploads", hud_work.minimap_uploads},
+            {"minimap_upload_reuses", hud_work.minimap_upload_reuses}, {"label_formats", hud_work.label_formats},
+            {"label_measures", hud_work.label_measures}, {"label_hits", hud_work.label_hits}
+        };
+    }
     if (!practice_skin_test.is_null()) report["practice_skin_test"] = std::move(practice_skin_test);
+    if (watch_test) {
+        if (!watch_report.contains("played")) throw std::runtime_error("Watch did not reach the end of the recording");
+        report["watch"] = std::move(watch_report);
+    }
 #ifdef AIMVAL_FRAME_WARP
     if (warp_benchmark) {
         const auto driver = latency.stats(benchmark_camera_offsets);
@@ -4331,6 +6682,7 @@ nlohmann::json run(Options options, const Settings& settings,
             {"begun", pass_profiler->begun_frames()}, {"recorded", pass_profiler->recorded_frames()},
             {"skipped", pass_profiler->skipped_frames()}, {"disjoint", pass_profiler->disjoint_frames()},
             {"wait_failures", pass_profiler->wait_failures()},
+            {"incomplete", pass_profiler->incomplete_frames()},
             {"correlation", "not_available"}
         };
     }
@@ -4359,6 +6711,13 @@ nlohmann::json run(Options options, const Settings& settings,
     if (map) {
         report["map_batches"] = draw_counts(map_stats);
     }
+    report["drill_render_pose_work"] = {
+        {"compact_enabled", compact_drill_render_shapes},
+        {"rig_full_evaluations", drill_render_pose_counts[0]},
+        {"rig_skull_evaluations", drill_render_pose_counts[1]},
+        {"rig_skipped_evaluations", drill_render_pose_counts[2]},
+        {"analytical_shape_placements_avoided", drill_render_shapes_avoided}
+    };
     const auto slot_status_json = [&] {
         auto entries = nlohmann::json::array();
         for (int slot = 0; slot < 3; ++slot) {

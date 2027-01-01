@@ -42,6 +42,8 @@ struct MoveDodgeState {
     int side = 0;
     double sideEnd = -1e9;
     double rev = -1e9;
+    std::int64_t dashSince = -1;
+    int dashHits = 0;
 };
 
 struct MoveDodgeRules {
@@ -53,7 +55,7 @@ struct MoveDodgeRules {
     double adadWindow = -1; // -1 means use lagT
     double adadGap = 0.15;
     bool adadHeads = false;
-    int dashMaxHits = 1;
+    double dashMaxHits = 1;
     double dashLand = 0.5;
 };
 
@@ -79,6 +81,10 @@ inline MoveDodgeRules move_dodge_rules(const nlohmann::json& extras)
     opt_number("strafeMiss", rules.strafeMiss);
     number("adadWindow", rules.adadWindow);
     number("adadGap", rules.adadGap);
+    number("dashMaxHits", rules.dashMaxHits);
+    number("dashLand", rules.dashLand);
+    rules.dashMaxHits = std::isfinite(rules.dashMaxHits) ? std::clamp(rules.dashMaxHits, 0.0, 4.0) : 1;
+    rules.dashLand = std::isfinite(rules.dashLand) ? std::clamp(rules.dashLand, 0.0, 1.0) : .5;
     if (const auto it = extras.find("adadHeads"); it != extras.end() && it->is_boolean()) {
         rules.adadHeads = it->get<bool>();
     }
@@ -196,7 +202,22 @@ inline double aim_strafe_miss(const MoveDodgeState& state, const MoveDodgeRules&
     return aim_strafe_miss(state, rules, pos, t, aimErrorDeg, aim_move_dodge_basis(pos, botPos));
 }
 
-// port: __aimMoveDodge without the Jett Dash branch (the drill sim has no Dash state).
+// Trainer-only Jett Dash: a single deterministic decision per Dash, shared among bots.
+inline MoveDodgeShot aim_dash_dodge(MoveDodgeState& state, const MoveDodgeRules& rules,
+                                    std::int64_t since, MoveDodgeShot shot)
+{
+    if (!shot.hit || !rules.enabled || !rules.adad || !rules.dash) return shot;
+    if (state.dashSince != since) {
+        state.dashSince = since;
+        state.dashHits = 0;
+    }
+    if (state.dashHits >= rules.dashMaxHits || aim_md_rand(since, "dash", 1) >= rules.dashLand)
+        return {false, shot.zone, shot.hits};
+    ++state.dashHits;
+    return {true, HitZone::body, 1};
+}
+
+// Ordinary move-dodge, outside a protected Jett Dash.
 // botEye is the bot position plus offset; the player's chest is position.y + 1.2.
 inline MoveDodgeShot aim_move_dodge(const MoveDodgeState& state, const MoveDodgeRules& rules,
                                     Vec3 pos, std::int64_t t, std::uint32_t botId,
@@ -434,13 +455,22 @@ struct Bot {
     double walkLastX = 0, walkLastZ = 0, walkRate = 1.0;
     double leaveAt = -1;
     std::int64_t killedTick = -1, expiredTick = -1;
+    mutable std::vector<std::pair<std::string_view, std::int64_t>> replayTriggerUses;
     double respawnAt = -1, crossAt = -1;
     double fullHealth = 0;
     RouteState path, cross, strafe;
+    struct AirHopState {
+        bool active = false, hasPad = false;
+        double x = 0, y = 0, z = 0, vx = 0, vy = 0, vz = 0;
+        double turn = 0, padX = 0, padZ = 0, since = 0;
+        int flow = 0, flowAge = 0;
+        double flowAt = -1, flowX = 0, flowY = 0, flowZ = 0;
+    } airHop;
     double strafeDirection = 1, strafePoint = 0, strafeCap = 0;
     int duelBurst = 0; // duel-strafe-v1: taps left in the current ADAD burst
     bool duelTapLeg = false; // duel-strafe-v1: last leg was a tap
     double jumpAt = -1, jumpStart = -1;
+    double swayPhase = 0, blinkUntil = 0;
     double replayClock = 0;
     std::uint64_t replayBorn = 0;
     bool replayFire = true, replayAir = false;
@@ -454,6 +484,21 @@ struct Bot {
     HunterH2State hunter2;
     IsoBotState iso;
     RazeBotState raze;
+    // hush-kit-v1: Displacement and Suspension move the bot by a shift on top of its own behavior, so
+    // its route stays intact; when they end it walks (or falls) back onto it.
+    struct HushEffect {
+        std::uint64_t born = 0;
+        Vec3 shift{};
+        Vec3 pullTo{};
+        std::int64_t pullUntil = -1;
+        bool pullDone = false; // in the middle or against something; others can still hit it
+        std::int64_t concussUntil = -1;
+        double moveScale = 1, fireScale = 1; // while concussed or thrown off balance
+        std::int64_t liftAt = -1, liftUntil = -1;
+        double liftFrom = 0, liftHeight = 0, fall = 0;
+        std::int64_t holdUntil = -1;   // no moving
+        std::int64_t noFireUntil = -1; // no shooting (flashed, pulled or levitating)
+    } hush;
     double replayVy = 0;
     struct Smoke {
         Vec3 position{};
@@ -466,6 +511,7 @@ struct Bot {
     std::int64_t seenTick = -1, readyTick = -1, nextFireTick = 0, resumeTick = -1;
     std::int64_t reloadTick = -1;
     int magazine = -1;
+    std::uint32_t sightBlocker = UINT32_MAX;
     std::optional<Vec3> shooterPosition;
     WeaponState shooterWeapon;
     ShotRandom shooterSpray{0};
@@ -536,6 +582,7 @@ struct Frame {
     // Drill clock seconds (same as elapsed) minus any hold-dot wait, for HUD.
     double heldSeconds = 0.0;
     const DrillBodies* bodies = nullptr;
+    bool openVaimReplay = false;
     // 0 when not running a Counter Raze hold, 1 while the dot is red, 2 green.
     int holdDotState = 0;
 };
@@ -579,7 +626,7 @@ struct SpawnGate {
 };
 
 bool step_crosshair_sensor(const CrosshairTrigger& cfg, Bot::CrosshairSensor& state,
-                           Random& rng, std::span<const Bot> bots, const Frame& frame);
+                           Random& rng, std::span<const Bot> bots, const Frame& frame, std::string_view owner);
 
 struct Spawner {
     const SceneSpawner* node;

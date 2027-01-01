@@ -1,3 +1,4 @@
+#include "map_turns.hpp"
 #include "player_screens.hpp"
 
 #include "av/core/clock.hpp"
@@ -70,7 +71,8 @@ void PlayerScreens::load_duel_setups(std::string map)
     for (const auto& entry : approved["setups"]) {
         if (find_setup(entries, entry.at("id")) == entries.end()) entries.push_back(entry);
     }
-    duel_map_ = load_creator_map(data_, map);
+    duel_map_ = load_creator_map(data_, map, theme_ ? *theme_ : themes.front());
+    duel_map_theme_ = theme_;
     duel_collision_.reset();
     try {
         const auto layers = av::FileLayers::from_content(data_);
@@ -95,6 +97,10 @@ void PlayerScreens::validate_duel_setups()
 void PlayerScreens::update_duel_setups()
 {
     if (duel_map_id_.empty()) load_duel_setups("ascent");
+    else if (duel_map_theme_ != theme_) {
+        duel_map_ = load_creator_map(data_, duel_map_id_, theme_ ? *theme_ : themes.front());
+        duel_map_theme_ = theme_;
+    }
     std::string maps;
     for (const auto& map : menus_.maps_) {
         if (!av::net::map_assets(map)) continue;
@@ -129,10 +135,11 @@ void PlayerScreens::update_duel_setups()
             const auto& area = setup.at("sides").at(role).at("spawn").at("area");
             const auto x = (area[0][0].get<double>() + area[1][0].get<double>()) / 2;
             const auto z = (area[0][2].get<double>() + area[1][2].get<double>()) / 2;
+            const auto at = turn_map_point(x * duel_map_.scale_u + duel_map_.offset_u,
+                z * duel_map_.scale_v + duel_map_.offset_v, duel_map_.turns);
             markers += std::format("<div class='creator-marker {} {}' style='left:{:.4f}%; top:{:.4f}%'>{}</div>",
                 defender ? "creator-start" : "creator-bot", defender == duel_defender_ ? "is-on" : "",
-                100 * (x * duel_map_.scale_u + duel_map_.offset_u),
-                100 * (z * duel_map_.scale_v + duel_map_.offset_v), defender ? "B" : "A");
+                100 * at[0], 100 * at[1], defender ? "B" : "A");
         }
         const auto& spawn = setup.at("sides").at(side_name(duel_defender_)).at("spawn");
         const auto& area = spawn.at("area");
@@ -245,8 +252,8 @@ bool PlayerScreens::handle_duel_setup_action(const std::string& action, Rml::Ele
                     const auto width = element->GetClientWidth();
                     const auto height = element->GetClientHeight();
                     if (width <= 0 || height <= 0) return true;
-                    const auto u = (event->GetParameter("mouse_x", 0.f) - origin.x) / width;
-                    const auto v = (event->GetParameter("mouse_y", 0.f) - origin.y) / height;
+                    const auto [u, v] = turn_map_point((event->GetParameter("mouse_x", 0.f) - origin.x) / width,
+                        (event->GetParameter("mouse_y", 0.f) - origin.y) / height, 4 - duel_map_.turns);
                     shift(0, (u - duel_map_.offset_u) / duel_map_.scale_u);
                     shift(2, (v - duel_map_.offset_v) / duel_map_.scale_v);
                 } else {

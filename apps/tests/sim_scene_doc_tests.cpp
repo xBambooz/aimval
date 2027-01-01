@@ -333,6 +333,32 @@ TEST_CASE("Shipped scenario lookup falls back to content layers")
                       "Missing scenario: aimval-test-shipped-lookup-unique.json");
 }
 
+TEST_CASE("Repeat stock loads isolate launch edits and recheck the source and patch")
+{
+    const auto root = scratch / "repeat-stock";
+    const auto data = root / "data";
+    const auto name = "aimval-test-repeat-stock.json";
+    const auto file = root / ".upstream/open-aim/scenarios" / name;
+    auto value = fixture();
+    write_fixture(file, value.dump());
+    const auto stamp = fs::last_write_time(file);
+    auto first = av::sim::load_shipped_drill(data, name);
+    first.doc.actors.clear();
+    CHECK(av::sim::load_shipped_drill(data, name).doc.actors.size() == 1);
+
+    value["item"]["name"] = "Changed drill";
+    write_fixture(file, value.dump());
+    fs::last_write_time(file, stamp);
+    CHECK(av::sim::load_shipped_drill(data, name).item.name == "Changed drill");
+    const auto other = root / "other";
+    write_fixture(other / "drills/stock-updates.json", R"({"aimval-test-repeat-stock":[
+        {"op":"replace","path":"/item/name","value":"Patched drill"}]})");
+    CHECK(av::sim::load_shipped_drill(other, name).item.name == "Patched drill");
+    CHECK(av::sim::load_shipped_drill(data, name).item.name == "Changed drill");
+    write_fixture(file, "{");
+    CHECK_THROWS_AS(av::sim::load_shipped_drill(data, name), json::parse_error);
+}
+
 TEST_CASE("Shipped stock updates are guarded and exclude custom paths")
 {
     const auto root = scratch / "stock-updates";
@@ -403,7 +429,7 @@ TEST_CASE("All shipped stock updates load against upstream")
     }
     const auto data = fs::path(AV_TEST_SOURCE_ROOT) / "data";
     const auto patches = av::read_json(data / "drills/stock-updates.json");
-    REQUIRE(patches.size() == 42);
+    REQUIRE(patches.size() == 43);
     size_t completed = 0;
     for (auto it = patches.begin(); it != patches.end(); ++it) {
         CAPTURE(it.key());
@@ -414,6 +440,18 @@ TEST_CASE("All shipped stock updates load against upstream")
         if (it.key() == "abyss-mid-to-b-pre-aim-easy") {
             REQUIRE(loaded.doc.spawners.size() > 9);
             CHECK(loaded.doc.spawners[9].position.x == doctest::Approx(-2.44));
+        }
+        if (it.key() == "split-b-retake-via-heaven-easy") {
+            REQUIRE(loaded.doc.actors.size() == 2);
+            for (const auto& actor : loaded.doc.actors) {
+                REQUIRE(actor.behaviors.size() == 2);
+                const auto* shooter = actor.behaviors[1].as<av::sim::ShooterBehavior>();
+                REQUIRE(shooter != nullptr);
+                CHECK(shooter->difficulty == "hard");
+                CHECK(shooter->reaction.min == doctest::Approx(.42));
+                CHECK(shooter->reaction.max == doctest::Approx(.52));
+                CHECK(shooter->aimErrorDeg == doctest::Approx(3.5));
+            }
         }
         ++completed;
     }

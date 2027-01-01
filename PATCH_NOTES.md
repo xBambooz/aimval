@@ -2,6 +2,57 @@
 
 ## Next release
 
+## 0.3.1
+
+- Deathmatch spawns look for cover away from opponents and wait a moment if none are safe.
+- Deathmatch bots turn and react more like people, struggle more against strafing players, and head toward nearby sounds and busy parts of the map.
+- Deathmatch bots no longer stand still until they see a player.
+- Deathmatch shows every player on the top bar, with the top three ranked and your card in green.
+- Players and bots in full Deathmatch lobbies no longer flicker between agents.
+- Full Deathmatch lobbies spend less time on bot sight checks and player animation.
+- Ascent Deathmatch opens more of the map at the same player count.
+- The Classic and other semi-automatic guns fire once per press.
+- Press F2 in a server to change your agent. You can rebind it in Settings.
+- Solo Practice shows its lineup shortcuts and Incendiary landing, and lets you share saved Incendiary lineups.
+- Hair, jackets, capes and straps on 13 agents move again when they run and turn.
+- Other players keep moving their legs when they walk.
+- Both Abyss mid doors can be broken.
+- Home shows clearer Workshop photos, taller cards with a larger Loadout weapon, and scrollable standings.
+- Agents with ability icons show them dimmed when abilities are off.
+
+## 0.3.0
+
+- Play Deathmatch against bots or other players on 11 maps, with spawn protection, glowing play area walls that open as more players join, assists and a full combat report.
+- Explore any map in Practice with any agent. Save positions, find Incendiary lineups and practice with a friend using a room code.
+- Host Duels from your own PC with Quick Host, or find open servers and invites on Home. Duels also let you challenge a player or spectate.
+- Ascent, Lotus, Haven, Sunset, Abyss and Summit have working or breakable doors, walls and windows.
+- Bullets go through walls based on the real surface material and thickness, with matching sparks, smoke and bullet holes.
+- Added the RGX 11z Pro Vandal and Phantom with a working kill counter, the Primordium Vandal, the Reaver Butterfly Knife, Sovereign Ghost and Guardian, and the Aeris, Rogue and Reaver Bandit skins.
+- More skins use their own tracers, muzzle flashes, sounds, sights and barrel smoke, and guns throw bullet shells of the right size.
+- Aiming down sights lines up with the aim point, and sights show their glow and frame.
+- Other players hold their guns properly, keep their feet planted when they turn, and move more smoothly online.
+- Bots use the whole map, control recoil by rank and get stuck less often.
+- Global chat on Home, in match chat with private messages, and chat settings.
+- The interface is available in Spanish.
+- Set an exact FPS limit, use Fullscreen, and choose hold or toggle separately for aim and sniper scopes.
+- Watch leaderboard runs as replays. You can turn off sharing your own in Settings.
+- Community servers can run mods and custom maps.
+- Maps, drills and menus load faster and use less CPU.
+- Fixed falling through the world on Lotus, freezes while moving, and movement catching on ledges and small steps.
+- The game starts even if its settings file is damaged, and the launcher shows progress while it prepares an update.
+
+## 0.2.2
+
+- Setup retries locked files and shows which file Windows could not open or save.
+
+## 0.2.1
+
+- Quick Host can find installed map collision files and checks for missing files before opening a room.
+
+## 0.2.0
+
+- Restored missing scenery beyond the playable area.
+
 ## 0.1.4
 
 - The Sens buttons update immediately and Updates brings back the restart prompt when a new build is available.

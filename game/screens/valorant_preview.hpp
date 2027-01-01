@@ -18,13 +18,10 @@ struct ImportDiffEntry {
 
 struct ImportPreview {
     bool changed{};
-    PlayerSettings next;
+    ValorantImport imported;
     std::vector<ImportDiffEntry> diffs;
     std::vector<std::filesystem::path> files;
-    std::vector<ValorantProfile> profiles;
     std::size_t profile{};
-    std::vector<std::string> warnings;
-    int unhandled{};
 };
 
 struct ValorantAccountFiles {
@@ -39,7 +36,7 @@ std::vector<ValorantAccountFiles> discover_valorant_accounts(
     const std::filesystem::path& config_root, bool check_running = true);
 
 ImportPreview preview_valorant_import(const std::vector<std::filesystem::path>& files,
-                                      const PlayerSettings& current, bool check_running = true,
+                                      bool check_running = true,
                                       std::optional<std::size_t> profile = std::nullopt);
 
 void apply_valorant_import(const std::filesystem::path& settings_path,

@@ -69,12 +69,12 @@ inline int compare_versions(std::string_view left, std::string_view right)
     return left_suffix < right_suffix ? -1 : 1;
 }
 
-// Reads notes/<version>.json files, newest version first. Malformed or empty entries are skipped.
-inline std::vector<NotesVersion> load_notes_history(const std::filesystem::path& directory)
+// Keep the newest version at the back so scrolling only opens files for the next page.
+inline std::vector<std::string> pending_notes(const std::filesystem::path& directory, std::string_view shown)
 {
-    std::vector<NotesVersion> entries;
+    std::vector<std::string> versions;
     std::error_code failure;
-    if (!std::filesystem::is_directory(directory, failure)) return entries;
+    if (!std::filesystem::is_directory(directory, failure)) return versions;
     const auto allowed = [](std::string_view version) {
         if (version.empty()) return false;
         for (const char character : version) {
@@ -90,8 +90,22 @@ inline std::vector<NotesVersion> load_notes_history(const std::filesystem::path&
         std::error_code ignored;
         if (!it->is_regular_file(ignored) || it->path().extension() != L".json") continue;
         const auto version = it->path().stem().string();
-        if (!allowed(version)) continue;
-        std::ifstream input(it->path(), std::ios::binary);
+        if (!allowed(version) || version == shown || (!shown.empty() && compare_versions(version, shown) > 0)) continue;
+        versions.push_back(version);
+    }
+    std::sort(versions.begin(), versions.end(), [](const auto& left, const auto& right) {
+        return compare_versions(left, right) < 0;
+    });
+    return versions;
+}
+
+inline void load_notes_page(const std::filesystem::path& directory, std::vector<std::string>& pending,
+                            std::vector<NotesVersion>& entries, std::size_t limit)
+{
+    while (!pending.empty() && entries.size() < limit) {
+        auto version = std::move(pending.back());
+        pending.pop_back();
+        std::ifstream input(directory / (version + ".json"), std::ios::binary);
         if (!input) continue;
         const std::string text{std::istreambuf_iterator<char>(input),
                                std::istreambuf_iterator<char>()};
@@ -100,12 +114,8 @@ inline std::vector<NotesVersion> load_notes_history(const std::filesystem::path&
             !document.contains("notes") || !document.at("notes").is_string()) continue;
         auto notes = document.at("notes").get<std::string>();
         if (notes.find_first_not_of(" \t\r\n") == notes.npos) continue;
-        entries.push_back({version, std::move(notes)});
+        entries.push_back({std::move(version), std::move(notes)});
     }
-    std::sort(entries.begin(), entries.end(), [](const NotesVersion& left, const NotesVersion& right) {
-        return compare_versions(left.version, right.version) > 0;
-    });
-    return entries;
 }
 
 // Each version starts with a "## <version>" heading. count == npos includes every remaining entry.

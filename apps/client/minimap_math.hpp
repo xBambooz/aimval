@@ -1,11 +1,21 @@
 #pragma once
 
+#include "av/sim/hitscan.hpp"
+
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <numbers>
 #include <string_view>
 
+#include <glm/vec3.hpp>
+
 namespace aimval {
+
+inline bool supports_minimap(std::string_view map)
+{
+    return !map.empty() && map != "range";
+}
 
 // openVaim Dc2Dm9E6.js: Gs, qs, ip, sp; OkAdunfX.js:950: v(), N(), f().
 inline int minimap_quarter_turns(std::string_view map)
@@ -27,6 +37,46 @@ inline float minimap_rotation(float yaw, bool rotates, int quarter_turns)
 // The fixed view fits the map texture inside the circle at the default zoom.
 inline constexpr float minimap_fixed_fraction = .88f;
 inline constexpr float minimap_centered_pixels_per_meter = .9f;
+// shortcut: blockers narrower than one ray interval can be missed, use a swept sector query if needed.
+inline constexpr std::size_t minimap_sight_samples = 128;
+inline constexpr float minimap_sight_half_angle = .65f;
+inline constexpr float minimap_sight_range = 100.f;
+using MinimapSight = std::array<float, minimap_sight_samples>;
+
+// Fan(directions, limit, distances) casts all the rays from the player's eye.
+template<class Fan>
+MinimapSight minimap_sight(float yaw, Fan&& fan)
+{
+    std::array<glm::dvec3, minimap_sight_samples> directions;
+    std::array<double, minimap_sight_samples> distances;
+    for (std::size_t i = 0; i < directions.size(); ++i) {
+        const auto fraction = static_cast<float>(i) / static_cast<float>(directions.size() - 1);
+        const double angle = yaw + std::lerp(-minimap_sight_half_angle, minimap_sight_half_angle, fraction);
+        directions[i] = {-std::sin(angle), 0, -std::cos(angle)};
+    }
+    fan(directions, minimap_sight_range, distances);
+    MinimapSight reach{};
+    std::ranges::transform(distances, reach.begin(), [](double d) { return static_cast<float>(d); });
+    return reach;
+}
+
+struct MinimapSightCache {
+    av::sim::ProjectileWorld world;
+    av::sim::Vec3 eye;
+    float yaw;
+    MinimapSight reach;
+
+    MinimapSightCache(const av::sim::ProjectileWorld& solid, av::sim::Vec3 origin, float angle)
+        : world(solid), eye(origin), yaw(angle),
+          reach(minimap_sight(angle, [&](const auto& directions, float limit, auto& distances) {
+              solid.solid_fan(origin, directions, limit, distances);
+          })) {}
+
+    bool matches(const av::sim::ProjectileWorld& solid, av::sim::Vec3 origin, float angle) const
+    {
+        return eye == origin && yaw == angle && world.shares_solid_geometry(solid);
+    }
+};
 
 inline MinimapPoint project_minimap_fixed(double u, double v, float hud_scale = 1.f,
                                           int quarter_turns = 0, bool clamp_marker = true,

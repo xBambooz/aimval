@@ -9,15 +9,18 @@
 #include "av/core/rng.hpp"
 #include "../client/overlay.hpp"
 
+#include <algorithm>
 #include <array>
 #include <chrono>
 #include <cmath>
 #include <filesystem>
 #include <fstream>
 #include <limits>
+#include <random>
 #include <stdexcept>
 #include <string_view>
 #include <thread>
+#include <vector>
 
 namespace {
 
@@ -108,6 +111,91 @@ TEST_CASE("Frame metrics ignore invalid samples and empty out after a pause")
     CHECK_FALSE(metrics.snapshot(10).has_value());
 }
 
+TEST_CASE("Frame metrics match a full sort across seeded sequences and modes")
+{
+    const auto reference = [](const std::vector<double>& times, double at_ms) {
+        std::vector<double> long_frames;
+        double total = 0.0;
+        double worst = 0.0;
+        unsigned recent = 0;
+        const double start = times.front();
+        for (std::size_t i = times.size() - 1; i >= 1; --i) {
+            const double t = times[i];
+            const double dt = times[i] - times[i - 1];
+            if (t <= at_ms - 5000.0) break;
+            long_frames.push_back(dt);
+            worst = std::max(worst, dt);
+            if (t > at_ms - 1000.0) {
+                ++recent;
+                total += dt;
+            }
+        }
+        REQUIRE(recent > 0);
+        std::sort(long_frames.begin(), long_frames.end(), std::greater<double>{});
+        const auto count = std::max<unsigned>(
+            1, static_cast<unsigned>(std::ceil(long_frames.size() * 0.01)));
+        double slow_sum = 0.0;
+        for (unsigned i = 0; i < count; ++i) slow_sum += long_frames[i];
+        const double slow_mean = slow_sum / count;
+        double retained = 0.0;
+        for (const double dt : long_frames) retained += dt;
+        aimval::FrameMetricsSnapshot out;
+        out.fps = recent * 1000.0 / total;
+        out.frame_ms = total / recent;
+        out.one_percent_low = slow_mean > 0.0 ? 1000.0 / slow_mean : 0.0;
+        out.p99_ms = long_frames[count - 1];
+        out.worst_ms = worst;
+        out.frames = static_cast<unsigned>(long_frames.size());
+        out.ready = at_ms - start >= 500.0 && total >= 250.0;
+        out.low_ready = at_ms - start >= 5000.0 && retained >= 4500.0;
+        return out;
+    };
+
+    aimval::FrameMetrics metrics;
+    for (const auto [seed, intervals] : std::array<std::pair<std::uint32_t, int>, 6>{
+             {{1u, 1}, {2u, 17}, {3u, 99}, {4u, 100}, {5u, 101}, {6u, 5000}}}) {
+        CAPTURE(seed);
+        CAPTURE(intervals);
+        std::mt19937 rng(seed);
+        std::uniform_real_distribution<double> normal(0.8, 3.2);
+        std::uniform_real_distribution<double> chance(0.0, 1.0);
+        std::uniform_real_distribution<double> spike(12.0, 80.0);
+        std::vector<double> times;
+        times.reserve(static_cast<std::size_t>(intervals) + 1);
+        double t = 0.0;
+        times.push_back(t);
+        metrics.reset();
+        metrics.frame(t);
+        for (int i = 0; i < intervals; ++i) {
+            t += chance(rng) < 0.03 ? spike(rng) : normal(rng);
+            times.push_back(t);
+            metrics.frame(t);
+        }
+        const auto expected = reference(times, t);
+        const auto full = metrics.snapshot(t);
+        REQUIRE(full.has_value());
+        CHECK(full->fps == expected.fps);
+        CHECK(full->frame_ms == expected.frame_ms);
+        CHECK(full->one_percent_low == expected.one_percent_low);
+        CHECK(full->p99_ms == expected.p99_ms);
+        CHECK(full->worst_ms == expected.worst_ms);
+        CHECK(full->frames == expected.frames);
+        CHECK(full->ready == expected.ready);
+        CHECK(full->low_ready == expected.low_ready);
+
+        const auto compact = metrics.snapshot(t, false);
+        REQUIRE(compact.has_value());
+        CHECK(compact->fps == expected.fps);
+        CHECK(compact->frame_ms == expected.frame_ms);
+        CHECK(compact->frames == expected.frames);
+        CHECK(compact->ready == expected.ready);
+        CHECK(compact->low_ready == expected.low_ready);
+        CHECK(compact->one_percent_low == 0.0);
+        CHECK(compact->p99_ms == 0.0);
+        CHECK(compact->worst_ms == 0.0);
+    }
+}
+
 TEST_CASE("Clock is monotonic and advances")
 {
     const auto start = av::monotonic_ns();
@@ -183,16 +271,25 @@ TEST_CASE("File layers prefer the first file and fall back when it is absent")
 {
     const auto overrides = scratch / "layers" / "overrides";
     const auto base = scratch / "layers" / "base";
+    const auto run = std::chrono::steady_clock::now().time_since_epoch().count();
+    const auto missing = scratch / "layers" / std::to_string(run);
     write_fixture(overrides / "maps" / "shared.json", "{}");
     write_fixture(base / "maps" / "shared.json", "[]");
     write_fixture(base / "maps" / "base.json", "[]");
-    av::FileLayers layers({overrides, {}, base});
+    av::FileLayers layers({missing, overrides, {}, overrides, base, base});
+    // Directories absent at construction are dropped and never queried later.
+    write_fixture(missing / "maps" / "shared.json", R"({"late":true})");
 
-    CHECK(layers.resolve("maps/shared.json") == overrides / "maps" / "shared.json");
-    CHECK(layers.resolve("maps/base.json") == base / "maps" / "base.json");
+    CHECK(layers.resolve("maps/shared.json") == fs::canonical(overrides / "maps" / "shared.json"));
+    CHECK(layers.resolve("maps/base.json") == fs::canonical(base / "maps" / "base.json"));
     CHECK_FALSE(layers.resolve("maps/missing.json"));
+    std::string truncated = "maps/shared.json";
+    truncated.push_back('\0');
+    truncated += ".missing";
+    CHECK_FALSE(layers.resolve(truncated));
     CHECK_FALSE(layers.resolve("../base/maps/base.json"));
     CHECK_FALSE(layers.resolve(fs::absolute(base / "maps" / "base.json")));
+    fs::remove_all(missing);
 }
 
 TEST_CASE("Both JSON readers parse a fixture")
@@ -213,6 +310,20 @@ TEST_CASE("Both JSON readers parse a fixture")
     REQUIRE(large["bots"].get(bots) == simdjson::SUCCESS);
     CHECK(map == "range");
     CHECK(bots == 3);
+}
+
+TEST_CASE("log_once writes each distinct message once")
+{
+    const auto path = scratch / "log" / "once.log";
+    write_fixture(path, "");
+    REQUIRE(av::set_log_file(path));
+    av::log_once(av::LogLevel::warning, "missing clip a");
+    av::log_once(av::LogLevel::warning, "missing clip a");
+    av::log_once(av::LogLevel::warning, "missing clip b");
+    std::ifstream file(path);
+    int lines = 0;
+    for (std::string line; std::getline(file, line);) ++lines;
+    CHECK(lines == 2);
 }
 
 TEST_CASE("Concurrent logging writes complete leveled lines")
@@ -247,3 +358,14 @@ TEST_CASE("Debug assertions evaluate a passing condition once")
     CHECK(evaluations == 1);
 #endif
 }
+
+#ifdef _WIN32
+TEST_CASE("Folder names in any language survive as UTF-8 text") {
+    const std::filesystem::path folder(L"C:\\Users\\Zo\u00eb \u0141ukasz \u65e5\u672c");
+    std::string text;
+    REQUIRE_NOTHROW(text = folder.string());
+    const auto utf8 = folder.u8string();
+    CHECK(text == std::string(utf8.begin(), utf8.end()));
+    CHECK(std::filesystem::path(text) == folder);
+}
+#endif

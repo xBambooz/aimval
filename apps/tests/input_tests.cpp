@@ -1,5 +1,8 @@
 #include "av/input/raw_input.hpp"
+#include "av/core/json.hpp"
 #include "av/platform/window.hpp"
+#include "menu_side_button.hpp"
+#include "player_settings.hpp"
 #include "render_thread.hpp"
 
 #include <doctest/doctest.h>
@@ -50,7 +53,7 @@ TEST_CASE("Raw input releases mouse clipping on focus loss and minimize")
     CHECK_FALSE(mouse_clipped);
     clip.update(&bounds, record_clip, read_clip);
     REQUIRE(mouse_clipped);
-    CHECK_FALSE(clip.on_window_message(WM_ENTERMENULOOP, 0, record_clip, read_clip));
+    CHECK(clip.on_window_message(WM_ENTERMENULOOP, 0, record_clip, read_clip));
     CHECK_FALSE(mouse_clipped);
     CHECK(clip_calls == 6);
 }
@@ -105,6 +108,205 @@ TEST_CASE("Raw input releases held keys only once and discards partial wheel not
     input.consume(std::as_bytes(std::span{records}), 2, 14);
     CHECK(input.sample().edges.empty());
     CHECK(input.sample().wheel == 1);
+}
+
+TEST_CASE("Raw input preserves ordered wheel notches across high-resolution and late reports")
+{
+    av::RawInput input(nullptr);
+    RAWINPUT mouse{};
+    mouse.header = {RIM_TYPEMOUSE, sizeof(RAWINPUT)};
+    mouse.data.mouse.usButtonFlags = RI_MOUSE_WHEEL;
+    const auto wheel = [&](int delta) {
+        mouse.data.mouse.usButtonData = static_cast<USHORT>(delta);
+        input.consume(std::as_bytes(std::span{&mouse, 1}), 1, 0);
+    };
+    input.begin_sample();
+    wheel(WHEEL_DELTA / 2);
+    CHECK(input.sample().wheel_runs.empty());
+    input.begin_sample();
+    wheel(WHEEL_DELTA / 2);
+    wheel(-2 * WHEEL_DELTA);
+    CHECK(input.sample().wheel == -1);
+    const std::vector<int> earlier_runs{1, -2};
+    CHECK(input.sample().wheel_runs == earlier_runs);
+    input.finish_late_sample();
+    input.begin_sample();
+    wheel(WHEEL_DELTA);
+    auto sample = input.sample();
+    sample.prepend(input.late_sample());
+    CHECK(sample.wheel == 0);
+    const std::vector<int> combined_runs{1, -2, 1};
+    CHECK(sample.wheel_runs == combined_runs);
+    input.release_state(0);
+    CHECK(input.sample().wheel_runs.empty());
+}
+
+TEST_CASE("Raw input forwards the release of movement held across an overlay")
+{
+    av::RawInput input(nullptr);
+    std::array<RAWINPUT, 2> records{};
+    records[0].header = {RIM_TYPEKEYBOARD, sizeof(RAWINPUT)};
+    records[0].data.keyboard.VKey = 'W';
+    records[0].data.keyboard.Flags = RI_KEY_BREAK;
+    records[1].header = {RIM_TYPEMOUSE, sizeof(RAWINPUT)};
+    records[1].data.mouse.usButtonFlags = RI_MOUSE_BUTTON_4_UP;
+    input.begin_sample();
+    input.consume(std::as_bytes(std::span{records}), 2, 1);
+    input.release_state(2);
+    REQUIRE(input.sample().edges.size() == 2);
+    REQUIRE(input.sample().events.size() == 2);
+    CHECK(input.sample().edges[0].key == 'W');
+    CHECK(input.sample().edges[1].key == VK_XBUTTON1);
+    for (const auto& event : input.sample().events) {
+        CHECK_FALSE(event.down);
+    }
+
+    records[0].data.keyboard.Flags = 0;
+    records[1].data.mouse.usButtonFlags = RI_MOUSE_BUTTON_4_DOWN;
+    input.begin_sample();
+    input.consume(std::as_bytes(std::span{records}), 2, 3);
+    input.consume(std::as_bytes(std::span{records}), 2, 4);
+    CHECK(input.sample().edges.size() == 2);
+}
+
+TEST_CASE("Raw input ignores background reports and keys held when capture starts")
+{
+    av::RawInput input(nullptr);
+    const auto consume = [&](WPARAM source, USHORT key_flags, USHORT mouse_flags) {
+        std::array<RAWINPUT, 2> reports{};
+        reports[0].header = {RIM_TYPEKEYBOARD, sizeof(RAWINPUT), nullptr, source};
+        reports[0].data.keyboard.VKey = 'W';
+        reports[0].data.keyboard.Flags = key_flags;
+        reports[1].header = {RIM_TYPEMOUSE, sizeof(RAWINPUT), nullptr, source};
+        reports[1].data.mouse.usButtonFlags = mouse_flags;
+        reports[1].data.mouse.usButtonData = WHEEL_DELTA;
+        input.consume(std::as_bytes(std::span{reports}), 2, 1);
+    };
+    input.begin_sample();
+    consume(RIM_INPUTSINK, 0, RI_MOUSE_BUTTON_5_DOWN | RI_MOUSE_WHEEL);
+    CHECK(input.sample().edges.empty());
+    CHECK(input.sample().wheel == 0);
+
+    std::bitset<256> held;
+    held.set('W').set(VK_XBUTTON2);
+    input.block_held_keys(held);
+    consume(RIM_INPUT, 0, RI_MOUSE_BUTTON_5_DOWN);
+    CHECK(input.sample().edges.empty());
+    consume(RIM_INPUT, RI_KEY_BREAK, RI_MOUSE_BUTTON_5_UP);
+    CHECK(input.sample().edges.empty());
+    consume(RIM_INPUT, 0, RI_MOUSE_BUTTON_5_DOWN | RI_MOUSE_WHEEL);
+    REQUIRE(input.sample().edges.size() == 2);
+    CHECK(input.sample().edges[0].key == 'W');
+    CHECK(input.sample().edges[1].key == VK_XBUTTON2);
+    CHECK(input.sample().wheel == 1);
+}
+
+TEST_CASE("Mouse side buttons bind through Win32 and keep their raw press and release codes")
+{
+    using aimval::menu_side_button;
+    CHECK(menu_side_button(WM_XBUTTONDOWN, MAKEWPARAM(0, XBUTTON1), 0) == VK_XBUTTON1);
+    CHECK(menu_side_button(WM_XBUTTONDBLCLK, MAKEWPARAM(0, XBUTTON2), 0) == VK_XBUTTON2);
+    CHECK(menu_side_button(WM_XBUTTONUP, MAKEWPARAM(0, XBUTTON2), 0) == VK_XBUTTON2);
+    CHECK(menu_side_button(WM_APPCOMMAND, 0,
+        MAKELPARAM(0, FAPPCOMMAND_MOUSE | APPCOMMAND_BROWSER_BACKWARD)) == VK_XBUTTON1);
+    CHECK(menu_side_button(WM_APPCOMMAND, 0,
+        MAKELPARAM(0, FAPPCOMMAND_MOUSE | APPCOMMAND_BROWSER_FORWARD)) == VK_XBUTTON2);
+    CHECK(menu_side_button(WM_APPCOMMAND, 0,
+        MAKELPARAM(0, FAPPCOMMAND_KEY | APPCOMMAND_BROWSER_FORWARD)) == 0);
+    CHECK(menu_side_button(WM_LBUTTONDOWN, MK_LBUTTON, 0) == 0);
+    CHECK(menu_side_button(WM_KEYDOWN, 'W', 0) == 0);
+
+    av::RawInput input(nullptr);
+    RAWINPUT record{};
+    record.header = {RIM_TYPEMOUSE, sizeof(record)};
+    const auto send = [&](USHORT flags) -> const auto& {
+        input.begin_sample();
+        record.data.mouse.usButtonFlags = flags;
+        input.consume(std::as_bytes(std::span{&record, 1}), 1, 1);
+        return input.sample().edges;
+    };
+    const auto& down = send(RI_MOUSE_BUTTON_4_DOWN | RI_MOUSE_BUTTON_5_DOWN);
+    REQUIRE(down.size() == 2);
+    CHECK(down[0].key == VK_XBUTTON1);
+    CHECK(down[0].down);
+    CHECK(down[1].key == VK_XBUTTON2);
+    CHECK(down[1].down);
+    CHECK(send(RI_MOUSE_BUTTON_4_DOWN | RI_MOUSE_BUTTON_5_DOWN).empty());
+    const auto& up = send(RI_MOUSE_BUTTON_4_UP | RI_MOUSE_BUTTON_5_UP);
+    REQUIRE(up.size() == 2);
+    CHECK(up[0].key == VK_XBUTTON1);
+    CHECK_FALSE(up[0].down);
+    CHECK(up[1].key == VK_XBUTTON2);
+    CHECK_FALSE(up[1].down);
+}
+
+TEST_CASE("Mouse side window presses dispatch once alongside raw input")
+{
+    av::RawInput input(nullptr);
+    RAWINPUT report{};
+    report.header = {RIM_TYPEMOUSE, sizeof(RAWINPUT)};
+    report.data.mouse.usButtonFlags = RI_MOUSE_BUTTON_4_DOWN | RI_MOUSE_BUTTON_4_UP;
+    input.begin_sample();
+    input.consume(std::as_bytes(std::span{&report, 1}), 1, 2);
+
+    const std::array window{
+        av::KeyEdge{av::detail::window_side_button(WM_XBUTTONDOWN, MAKEWPARAM(0, XBUTTON1)), true, 1},
+        av::KeyEdge{av::detail::window_side_button(WM_XBUTTONUP, MAKEWPARAM(0, XBUTTON1)), false, 1},
+        av::KeyEdge{av::detail::window_side_button(WM_XBUTTONDOWN, MAKEWPARAM(0, XBUTTON2)), true, 1},
+        av::KeyEdge{av::detail::window_side_button(WM_XBUTTONUP, MAKEWPARAM(0, XBUTTON2)), false, 1},
+    };
+    input.finish_side_buttons(window);
+    REQUIRE(input.sample().edges.size() == 4);
+    CHECK(input.sample().edges[0].key == VK_XBUTTON1);
+    CHECK(input.sample().edges[0].qpc == 2);
+    CHECK(input.sample().edges[0].down);
+    CHECK_FALSE(input.sample().edges[1].down);
+    CHECK(input.sample().edges[2].key == VK_XBUTTON2);
+    CHECK(input.sample().edges[2].qpc == 1);
+    CHECK(input.sample().edges[2].down);
+    CHECK_FALSE(input.sample().edges[3].down);
+}
+
+TEST_CASE("Mouse side buttons survive settings reload, swap, clear and reset")
+{
+    namespace fs = std::filesystem;
+    const auto path = fs::path(AV_TEST_SCRATCH) / "side-binds/settings.json";
+    fs::create_directories(path.parent_path());
+    aimval::PlayerSettings defaults;
+    defaults.binds = av::read_json(fs::path(AV_TEST_SOURCE_ROOT) / "data/input/default-binds.json");
+    auto settings = defaults;
+    settings.binds.at("fire") = {VK_XBUTTON1, VK_LBUTTON};
+    settings.binds.at("jump") = {VK_XBUTTON2, VK_SPACE};
+    const auto reload = [&] {
+        aimval::save_player_settings(path, settings);
+        CHECK(aimval::load_player_settings(path, defaults).binds == settings.binds);
+    };
+    reload();
+    std::swap(settings.binds.at("fire").at(0), settings.binds.at("jump").at(0));
+    reload();
+    settings.binds.at("fire").at(0) = 0;
+    reload();
+    settings.binds = defaults.binds;
+    reload();
+}
+
+TEST_CASE("Raw input decodes horizontal wheel notches and discards partial remainders")
+{
+    av::RawInput input(nullptr);
+    RAWINPUT record{};
+    record.header = {RIM_TYPEMOUSE, sizeof(record)};
+    record.data.mouse.usButtonFlags = RI_MOUSE_HWHEEL;
+    record.data.mouse.usButtonData = static_cast<USHORT>(WHEEL_DELTA / 2);
+    input.begin_sample();
+    input.consume(std::as_bytes(std::span{&record, 1}), 1, 1);
+    CHECK(input.sample().hwheel == 0);
+    input.begin_sample();
+    input.consume(std::as_bytes(std::span{&record, 1}), 1, 2);
+    CHECK(input.sample().hwheel == 1);
+    record.data.mouse.usButtonData = static_cast<USHORT>(static_cast<short>(-WHEEL_DELTA));
+    input.begin_sample();
+    input.consume(std::as_bytes(std::span{&record, 1}), 1, 3);
+    CHECK(input.sample().hwheel == -1);
 }
 
 TEST_CASE("Focus loss mid-drain cancels new presses and preserves earlier releases")
@@ -194,6 +396,34 @@ TEST_CASE("Buffered raw input preserves 64-bit counts and timestamped edges")
 
     av::RawInput input(nullptr);
     run(input);
+}
+
+TEST_CASE("Raw typing keys follow their position across layouts")
+{
+    struct Key {
+        USHORT scan, flags, reported;
+        unsigned expected;
+    };
+    constexpr Key keys[]{
+        {0x11, 0, 'Z', 'W'}, {0x1E, 0, 'Q', 'A'}, {0x10, 0, 'A', 'Q'},
+        {0x2C, 0, 'W', 'Z'}, {0x15, 0, 'Z', 'Y'}, {0x56, 0, VK_OEM_102, VK_OEM_102},
+        {0x35, RI_KEY_E0, VK_DIVIDE, VK_DIVIDE}, {0x48, RI_KEY_E0, VK_UP, VK_UP},
+    };
+    av::RawInput input(nullptr);
+    for (const auto& key : keys) {
+        for (const bool release : {false, true}) {
+            RAWINPUT record{};
+            record.header = {RIM_TYPEKEYBOARD, sizeof(RAWINPUT)};
+            record.data.keyboard.MakeCode = key.scan;
+            record.data.keyboard.VKey = key.reported;
+            record.data.keyboard.Flags = static_cast<USHORT>(key.flags | (release ? RI_KEY_BREAK : 0));
+            input.begin_sample();
+            input.consume(std::as_bytes(std::span{&record, 1}), 1, 1);
+            REQUIRE(input.sample().edges.size() == 1);
+            CHECK(input.sample().edges[0].key == key.expected);
+            CHECK(input.sample().edges[0].down == !release);
+        }
+    }
 }
 
 TEST_CASE("Valorant yaw retains fractional counts across sample batches")
@@ -638,13 +868,30 @@ TEST_CASE("Window pump stays responsive past the Windows hung window timeout")
     CHECK_FALSE(IsHungAppWindow(window.handle()));
 }
 
+TEST_CASE("Display transitions drain queued frames without terminating the render worker")
+{
+    struct Frame { std::uint64_t id; };
+    std::uint64_t displayed = 0;
+    aimval::RenderThread<Frame> worker(1, [&](Frame& frame) { displayed = frame.id; });
+    for (std::uint64_t id = 1; id <= 3; ++id) {
+        worker.begin(id);
+        worker.submit(Frame{id});
+        REQUIRE(worker.drain());
+        CHECK(displayed == id);
+    }
+}
+
 TEST_CASE("Render worker drains lagged frames and pumps close before returning")
 {
     struct Frame { std::uint64_t id; };
     av::Window window(av::WindowOptions{1, true, true, true});
+    std::unique_ptr<void, decltype(&CloseHandle)> first_drawn(
+        CreateEventW(nullptr, TRUE, FALSE, nullptr), &CloseHandle);
+    REQUIRE(first_drawn);
     std::vector<std::uint64_t> drawn;
     aimval::RenderThread<Frame> worker(1, [&](Frame& frame) {
         drawn.push_back(frame.id);
+        if (frame.id == 1) SetEvent(first_drawn.get());
         if (frame.id == 2) {
             SendMessageW(window.handle(), WM_CLOSE, 0, 0);
         }
@@ -652,6 +899,8 @@ TEST_CASE("Render worker drains lagged frames and pumps close before returning")
     worker.begin(1);
     worker.submit({1});
     worker.begin(2);
+    // The previous frame can render while frame 2 is still waiting on the cap.
+    REQUIRE(WaitForSingleObject(first_drawn.get(), 1000) == WAIT_OBJECT_0);
     worker.submit({2});
     worker.flush();
     CHECK(window.closed());
@@ -731,6 +980,23 @@ TEST_CASE("Bounded wait pumps posted messages and exits on timeout or signal")
         [&] { return window.pump_messages(); });
     CHECK(quit == av::WaitResult::quit);
     CHECK(window.closed());
+}
+
+TEST_CASE("Bounded wait does not repeatedly wake on messages left queued")
+{
+    constexpr UINT deferred_message = WM_APP + 17;
+    MSG message{};
+    PeekMessageW(&message, nullptr, 0, 0, PM_NOREMOVE);
+    REQUIRE(PostThreadMessageW(GetCurrentThreadId(), deferred_message, 0, 0));
+
+    unsigned pumps = 0;
+    const auto result = av::wait_bounded_pumping(nullptr, 30, 0, 0, {}, {}, [&] {
+        PeekMessageW(&message, nullptr, 0, 0, PM_NOREMOVE);
+        return ++pumps < 8;
+    });
+
+    CHECK(PeekMessageW(&message, nullptr, deferred_message, deferred_message, PM_REMOVE));
+    CHECK(result == av::WaitResult::timed_out);
 }
 
 // Ordered subframe input and the buffered path as the canonical reader.
@@ -1034,51 +1300,171 @@ TEST_CASE("Canceling a sample drops its motion events and keeps one release per 
     CHECK(sample.edges.size() == 1);
 }
 
-TEST_CASE("Parity mode leaves ordered motion alone and smooth aim collapses it")
+TEST_CASE("Parity and smooth aim preserve motion around action edges")
 {
-    const std::array reports{mouse_report(40, 0), button_report(RI_MOUSE_LEFT_BUTTON_DOWN),
-                             mouse_report(40, 0)};
-    av::RawInput parity(nullptr);
-    parity.begin_sample();
-    feed(parity, reports, 5);
-    parity.finish_sample();
-    CHECK(parity.sample().events.size() == 3);
-    CHECK(parity.sample().dx == 80);
-    CHECK(parity.stats().api_errors == 0);
-
-    av::RawInput smooth(nullptr);
-    smooth.set_smooth_aim(true);
-    smooth.begin_sample();
-    feed(smooth, reports, 5);
-    smooth.finish_sample();
-    std::size_t motions = 0;
-    std::int64_t event_dx = 0;
-    for (const auto& event : smooth.sample().events) {
-        if (event.kind == av::InputEvent::Kind::motion) {
-            ++motions;
-            event_dx += event.dx;
-        }
+    for (const bool smooth : {false, true}) {
+        av::RawInput input(nullptr);
+        input.set_smooth_aim(smooth);
+        input.begin_sample();
+        const std::array reports{mouse_report(40, -15),
+            button_report(RI_MOUSE_LEFT_BUTTON_DOWN), mouse_report(90, 20),
+            button_report(RI_MOUSE_LEFT_BUTTON_UP), mouse_report(-7, -10)};
+        feed(input, reports, 5);
+        input.finish_sample();
+        const auto& sample = input.sample();
+        REQUIRE(sample.events.size() == 5);
+        CHECK(sample.dx == 123);
+        CHECK(sample.dy == -5);
+        CHECK(sample.events[0].dx == 40);
+        CHECK(sample.events[1].key == VK_LBUTTON);
+        CHECK(sample.events[1].down);
+        CHECK(sample.events[1].qpc == 5);
+        CHECK(sample.events[2].dx == 90);
+        CHECK(sample.events[3].key == VK_LBUTTON);
+        CHECK_FALSE(sample.events[3].down);
+        CHECK(sample.events[4].dx == -7);
+        for (std::size_t i = 1; i < sample.events.size(); ++i)
+            CHECK(sample.events[i-1].sequence < sample.events[i].sequence);
+        CHECK(input.stats().api_errors == 0);
     }
-    CHECK(motions <= 1);
-    CHECK(event_dx == smooth.sample().dx);
 }
 
-TEST_CASE("Late input added in front keeps aggregates and events in step")
+TEST_CASE("Smooth aim distinguishes click before motion and motion before click")
 {
-    av::InputSample late;
-    late.dx = 4;
-    late.dy = -2;
-    late.edges.push_back({'E', true, 1});
-    av::InputSample frame;
-    frame.dx = 10;
-    frame.events.push_back({av::InputEvent::Kind::motion, false, 0, 10, 0, 2, 1});
-    frame.prepend(late);
-    CHECK(frame.dx == 14);
-    CHECK(frame.dy == -2);
-    REQUIRE(frame.events.size() == 2);
-    CHECK(frame.events[0].dx == 4);
-    CHECK(frame.events[1].dx == 10);
-    CHECK(frame.edges.size() == 1);
+    const std::array click_first{button_report(RI_MOUSE_LEFT_BUTTON_DOWN), mouse_report(120, 0)};
+    const std::array move_first{mouse_report(120, 0), button_report(RI_MOUSE_LEFT_BUTTON_DOWN)};
+    av::RawInput a(nullptr), b(nullptr);
+    a.set_smooth_aim(true);
+    b.set_smooth_aim(true);
+    a.begin_sample(); feed(a, click_first, 5); a.finish_sample();
+    b.begin_sample(); feed(b, move_first, 5); b.finish_sample();
+    const auto click = click_aim(a.sample());
+    const auto moved = click_aim(b.sample());
+    CHECK(click.seen);
+    CHECK(moved.seen);
+    CHECK(click.yaw == doctest::Approx(0.0));
+    CHECK(std::abs(moved.yaw) == doctest::Approx(120 * test_dpc));
+    CHECK(a.sample().dx == 120);
+    CHECK(b.sample().dx == 120);
+}
+
+TEST_CASE("Raw input capture interruptions release previously delivered keys and discard late presses")
+{
+    av::RawInput input(nullptr);
+    av::detail::MouseClip clip;
+    const std::array held{button_report(RI_MOUSE_LEFT_BUTTON_DOWN | RI_MOUSE_MIDDLE_BUTTON_DOWN)};
+    const std::array late{button_report(RI_MOUSE_LEFT_BUTTON_UP, 4, -2),
+                          button_report(RI_MOUSE_RIGHT_BUTTON_DOWN),
+                          button_report(RI_MOUSE_LEFT_BUTTON_DOWN),
+                          button_report(RI_MOUSE_RIGHT_BUTTON_UP)};
+    for (const UINT message : {WM_KILLFOCUS, WM_CAPTURECHANGED, WM_ENTERMENULOOP, WM_ENTERSIZEMOVE}) {
+        for (const bool during_late : {false, true}) {
+            CAPTURE(message);
+            CAPTURE(during_late);
+            input.begin_sample();
+            feed(input, held);
+            input.begin_sample();
+            feed(input, late, 2);
+            REQUIRE(clip.on_window_message(message, 0, record_clip, read_clip));
+            if (during_late) input.release_state(3);
+            input.finish_late_sample();
+            if (during_late) {
+                input.drain(false);
+            } else {
+                input.begin_sample();
+                input.release_state(3);
+            }
+            const auto& resumed = input.sample();
+            CHECK(resumed.dx == 0);
+            CHECK(resumed.dy == 0);
+            REQUIRE(resumed.edges.size() == 2);
+            REQUIRE(resumed.events.size() == 2);
+            CHECK(input.late_sample().events.empty());
+            CHECK(resumed.edges[0].key == VK_LBUTTON);
+            CHECK(resumed.edges[0].qpc == 2);
+            CHECK(resumed.edges[1].key == VK_MBUTTON);
+            CHECK(resumed.edges[1].qpc == 3);
+            for (const auto& event : resumed.events) CHECK_FALSE(event.down);
+            input.begin_sample();
+            feed(input, held);
+            CHECK(input.sample().edges.size() == 2);
+            input.release_state(4);
+        }
+    }
+}
+
+TEST_CASE("A late mouse drain carries each high rate report into exactly one simulation frame")
+{
+    for (const int rate : {125, 500, 1000, 2000, 4000, 8000}) {
+        for (const int frame_us : {1000, 2083, 4167}) {
+            CAPTURE(rate);
+            CAPTURE(frame_us);
+            auto stream = make_stream(rate, 1, rate);
+            for (std::size_t i = 0; i < stream.reports.size(); ++i) {
+                if (i % 17 == 0) stream.reports[i].data.mouse.usButtonFlags = RI_MOUSE_LEFT_BUTTON_DOWN;
+                if (i % 17 == 5) stream.reports[i].data.mouse.usButtonFlags = RI_MOUSE_LEFT_BUTTON_UP;
+            }
+            av::RawInput input(nullptr);
+            av::ViewAngles simulation;
+            std::size_t next = 0;
+            const auto drain_until = [&](std::int64_t time, bool late) -> const av::InputSample& {
+                input.begin_sample();
+                const std::size_t begin = next;
+                while (next < stream.reports.size() && stream.at_us[next] < time) ++next;
+                const auto reports = std::span<const RAWINPUT>{stream.reports}.subspan(begin, next - begin);
+                if (frame_us == 1000) {
+                    for (const auto& report : reports) feed(input, std::span{&report, 1}, time);
+                } else {
+                    feed(input, reports, time);
+                }
+                if (late) {
+                    input.finish_late_sample();
+                    return input.late_sample();
+                }
+                input.finish_sample();
+                return input.sample();
+            };
+            std::int64_t expected_main_count = 0, expected_present_count = 0;
+            const auto expect_through = [&](std::int64_t time, std::size_t& checked, std::int64_t& tally) {
+                while (checked < stream.reports.size() && stream.at_us[checked] < time)
+                    tally += stream.reports[checked++].data.mouse.lLastX;
+            };
+            std::size_t main_checked = 0, present_checked = 0;
+            std::size_t button_reports = 0;
+            bool expect_press = true;
+            std::uint64_t next_event_sequence = 0;
+            constexpr double degrees_per_count = 0.0105;
+            for (std::int64_t time = 0; time < 1'000'000 + frame_us; time += frame_us) {
+                auto main = drain_until(time, false);
+                main.prepend(input.late_sample());
+                input.late_sample() = {};
+                for (const auto& event : main.events) {
+                    REQUIRE(event.sequence == next_event_sequence++);
+                    if (event.kind == av::InputEvent::Kind::key) {
+                        CHECK(event.down == expect_press);
+                        expect_press = !expect_press;
+                        ++button_reports;
+                    }
+                }
+                simulation.apply_look(main, degrees_per_count, 89.9);
+                expect_through(time, main_checked, expected_main_count);
+                REQUIRE(std::abs(simulation.yaw + expected_main_count * degrees_per_count) < 1e-9);
+
+                const auto late_time = time + frame_us * 3 / 4;
+                const auto& late = drain_until(late_time, true);
+                auto displayed = simulation;
+                displayed.apply_look(late, degrees_per_count, 89.9);
+                expect_through(late_time, present_checked, expected_present_count);
+                REQUIRE(std::abs(displayed.yaw + expected_present_count * degrees_per_count) < 1e-9);
+            }
+            CHECK(expected_main_count == stream.dx);
+            CHECK(expected_present_count == stream.dx);
+            CHECK(input.stats().mouse_reports == stream.reports.size());
+            CHECK(button_reports == std::ranges::count_if(stream.reports, [](const auto& report) {
+                return report.data.mouse.usButtonFlags != 0;
+            }));
+        }
+    }
 }
 
 TEST_CASE("Absolute reports are counted and ignored")

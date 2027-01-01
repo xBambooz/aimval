@@ -155,6 +155,7 @@ pub struct DuelState {
     pub scene_limit: u16,
     pub death_tick: Tick,
     pub next_freeze: Tick,
+    pub round_clock: Tick,
     pub map: Vec<u8>,
     pub loading_map: Vec<u8>,
     pub weapon: Vec<u8>,
@@ -165,6 +166,8 @@ pub struct DuelState {
     pub death_damage: [u8; 2],
     pub death_from: [i8; 2],
     pub smokes: Vec<DuelSmoke>,
+    pub blind_from: u32,
+    pub blind_until: u32,
 }
 
 impl Default for DuelState {
@@ -187,6 +190,7 @@ impl Default for DuelState {
             scene_limit: 0,
             death_tick: 0,
             next_freeze: 0,
+            round_clock: 0,
             map: Vec::new(),
             loading_map: Vec::new(),
             weapon: Vec::new(),
@@ -197,6 +201,8 @@ impl Default for DuelState {
             death_damage: [0; 2],
             death_from: [0; 2],
             smokes: Vec::new(),
+            blind_from: 0,
+            blind_until: 0,
         }
     }
 }
@@ -638,16 +644,32 @@ pub fn encode_snapshot(
     const EVENT_HEADER: usize = 8 + 1;
     const RESERVED_BYTES: usize = 32;
     let door_bytes = if snapshot.map_doors == 0 { 0 } else { 4 };
-    let base_size = PREFIX_SIZE + body.len() + EVENT_HEADER + door_bytes;
+    let blind_bytes = if snapshot.duel.as_ref().is_some_and(|d| d.blind_until > 0) { 8 } else { 0 };
+    let round_clock = snapshot.duel.as_ref().map_or(0, |d| d.round_clock);
+    let clock_bytes = if round_clock == 0 { 0 } else { 8 };
+    let base_size = PREFIX_SIZE + body.len() + EVENT_HEADER + door_bytes + blind_bytes + clock_bytes;
     let event_bytes = (MAX_SEALED_BODY - RESERVED_BYTES).saturating_sub(base_size);
 
     let mut out = BytesMut::with_capacity(PREFIX_SIZE + EVENT_HEADER + body.len() + event_bytes);
     out.put_u64_le(snapshot.tick);
     out.put_u64_le(baseline);
     out.put_u32_le(snapshot.generation);
-    out.put_u8(u8::from(snapshot.arena_waiting) | (u8::from(door_bytes != 0) << 1));
+    out.put_u8(
+        u8::from(snapshot.arena_waiting)
+            | (u8::from(door_bytes != 0) << 1)
+            | (u8::from(blind_bytes != 0) << 2)
+            | (u8::from(clock_bytes != 0) << 3),
+    );
     if door_bytes != 0 {
         out.put_u32_le(snapshot.map_doors);
+    }
+    if blind_bytes != 0 {
+        let d = snapshot.duel.as_ref().unwrap();
+        out.put_u32_le(d.blind_from);
+        out.put_u32_le(d.blind_until);
+    }
+    if clock_bytes != 0 {
+        out.put_u64_le(round_clock);
     }
     let written = write_events(&mut out, event_through, events, event_bytes);
     out.put_slice(&body);
@@ -690,7 +712,7 @@ where
     let baseline = rest.get_u64_le();
     let generation = rest.get_u32_le();
     let flags = rest.get_u8();
-    if flags > 3 {
+    if flags > 15 {
         return None;
     }
     let map_doors = if flags & 2 != 0 {
@@ -698,6 +720,26 @@ where
             return None;
         }
         rest.get_u32_le()
+    } else {
+        0
+    };
+    let (blind_from, blind_until) = if flags & 4 != 0 {
+        if rest.len() < 8 {
+            return None;
+        }
+        (rest.get_u32_le(), rest.get_u32_le())
+    } else {
+        (0, 0)
+    };
+    let round_clock = if flags & 8 != 0 {
+        if rest.len() < 8 {
+            return None;
+        }
+        let clock = rest.get_u64_le();
+        if clock == 0 || clock - 1 > tick {
+            return None;
+        }
+        clock
     } else {
         0
     };
@@ -846,6 +888,7 @@ where
             scene_limit,
             death_tick,
             next_freeze,
+            round_clock,
             map,
             loading_map,
             weapon,
@@ -856,12 +899,17 @@ where
             death_damage,
             death_from,
             smokes,
+            blind_from,
+            blind_until,
         })
     } else {
         None
     };
 
-    if !rest.is_empty() {
+    if !rest.is_empty()
+        || (flags & 4 != 0 && duel.is_none())
+        || (round_clock != 0 && duel.as_ref().is_none_or(|d| d.round == 0))
+    {
         return None;
     }
 

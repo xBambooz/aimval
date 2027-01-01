@@ -6,15 +6,22 @@
 #include "av/sim/abilities.hpp"
 #include "combat_report.hpp"
 #include "duel_scoreboard.hpp"
+#include "player_rank_poll.hpp"
+#include "scroll_input.hpp"
 
 #include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstdint>
 #include <format>
+#include <nlohmann/json.hpp>
 #include <optional>
+#include <memory>
+#include <mutex>
+#include <span>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 namespace aimval {
@@ -33,13 +40,27 @@ enum class ScoreboardTeamTone : std::uint8_t { ally, enemy, neutral };
     return ScoreboardMode::hidden;
 }
 
+[[nodiscard]] inline bool scoreboard_bind_down(const nlohmann::json& binds, int wheel, auto down,
+                                               int hwheel = 0, std::span<const int> wheel_runs = {})
+{
+    const auto slots = binds.find("scoreboard");
+    return slots != binds.end() && std::ranges::any_of(*slots, [&](const auto& slot) {
+        const auto key = slot.template get<unsigned>();
+        if (key >= wheel_up_key) {
+            return key == hwheel_key(hwheel) || key == wheel_key(wheel) ||
+                std::ranges::any_of(wheel_runs, [key](int run) { return key == wheel_key(run); });
+        }
+        return key != 0 && down(key);
+    });
+}
+
 [[nodiscard]] constexpr bool scoreboard_visible(
-    ScoreboardMode mode, bool focused, bool tab_held, bool capture_requested,
+    ScoreboardMode mode, bool focused, bool bind_held, bool capture_requested,
     bool ui_overlay_open, bool dismissed) noexcept
 {
     if (mode == ScoreboardMode::hidden || ui_overlay_open || dismissed) return false;
     if (capture_requested) return true;
-    return focused && tab_held;
+    return focused && bind_held;
 }
 
 // The arena roster uses keyboard navigation and watch hotkeys while held, so combat
@@ -66,6 +87,95 @@ struct ScoreboardRow {
     int armor{-1};
     std::uint64_t hits{}, headshots{};
     bool self{}, selected{}, alive{true};
+    std::uint64_t session{};
+    std::uint8_t rank{no_player_rank};
+};
+
+[[nodiscard]] inline std::string scoreboard_ping_text(std::optional<double> rtt)
+{
+    return rtt ? std::format("{:.0f} ms", *rtt) : std::string("-");
+}
+
+[[nodiscard]] inline ScoreboardRow make_scoreboard_row(std::uint64_t session, std::string name,
+    std::string agent, int color, std::optional<double> ping, const PlayerRankPoll& ranks)
+{
+    ScoreboardRow row;
+    row.session = session;
+    row.name = std::move(name);
+    row.agent = std::move(agent);
+    row.agent_color = color;
+    row.ping = scoreboard_ping_text(ping);
+    if (session && !row.agent.empty()) {
+        if (const auto rank = ranks.find(session); rank != ranks.end()) row.rank = rank->second;
+    }
+    return row;
+}
+
+struct ScoreboardHits {
+    struct Name {
+        float left, top, right, bottom;
+        std::uint64_t session;
+        std::string label;
+    };
+    std::mutex mutex;
+    std::vector<Name> names;
+    float offset_x{}, offset_y{};
+
+    std::optional<Name> right_click(bool pressed, float x, float y)
+    {
+        if (!pressed) return {};
+        std::scoped_lock lock(mutex);
+        x -= offset_x;
+        y -= offset_y;
+        for (const auto& name : names)
+            if (x >= name.left && x < name.right && y >= name.top && y < name.bottom)
+                return name;
+        return {};
+    }
+};
+
+struct ScoreboardCursor {
+    bool reacquire{};
+
+    static bool active(bool visible, bool focused, bool escape, bool was_open, bool middle_pressed)
+    {
+        return visible && focused && !escape && (was_open != middle_pressed);
+    }
+
+    bool suppress(bool was_open, bool open, bool capturing, bool capture_enabled = true)
+    {
+        if (!capture_enabled) {
+            reacquire = false;
+            return was_open || open;
+        }
+        if (was_open && !open) reacquire = true;
+        if (was_open || open) return true;
+        if (!reacquire) return false;
+        if (capturing) reacquire = false;
+        return true;
+    }
+
+    bool capture(bool requested, bool open, bool buttons_released) const
+    {
+        return requested && !open && (!reacquire || buttons_released);
+    }
+};
+
+struct ScoreboardPointer {
+    struct Point { int x, y; };
+    std::optional<Point> left, right;
+    bool middle{}, escape{}, interrupted{};
+
+    void press(std::optional<Point>& button, Point point)
+    {
+        if (!interrupted && !button) button = point;
+    }
+
+    void interrupt()
+    {
+        *this = {};
+        interrupted = true;
+    }
 };
 
 struct ScoreboardTeam {
@@ -85,18 +195,24 @@ struct ScoreboardHud {
     std::string footer;
     std::vector<ScoreboardTeam> teams;
     std::vector<ScoreboardInfo> info;
+    std::shared_ptr<ScoreboardHits> hits;
+    float offset_x{}, offset_y{};
+    std::optional<ScoreboardPointer::Point> pointer;
 
     [[nodiscard]] bool empty() const noexcept { return teams.empty() && info.empty(); }
 };
 
-[[nodiscard]] inline std::string scoreboard_ping_text(std::optional<double> rtt)
+[[nodiscard]] inline std::string deathmatch_actor_name(
+    std::uint64_t id, bool bot, std::string_view server_name = {})
 {
-    return rtt ? std::format("{:.0f} ms", *rtt) : std::string("-");
+    if (!server_name.empty()) return std::string(server_name);
+    return bot ? std::format("Bot {}", UINT64_MAX - id + 1) :
+        std::format("Player {:04X}", id & 0xffff);
 }
 
 [[nodiscard]] inline std::string scoreboard_hs_text(const ScoreboardStats& stats)
 {
-    if (!stats.hits) return "-";
+    if (!stats.hits) return "0%";
     return std::format("{:.0f}%",
         100.0 * static_cast<double>(stats.headshots) / static_cast<double>(stats.hits));
 }
@@ -119,7 +235,8 @@ struct DuelScoreboardInput {
     std::array<std::string, 2> agents{"kayo", "kayo"};
     std::array<int, 2> agent_colors{-1, -1};
     std::array<std::string, 2> loadouts{"-", "-"};
-    std::array<std::string, 2> ping{"-", "-"};
+    std::array<std::optional<double>, 2> ping{};
+    std::array<std::uint64_t, 2> sessions{};
     std::array<ScoreboardStats, 2> stats{};
     std::array<int, 2> team_scores{-1, -1};
     std::array<int, 2> armor{-1, -1};
@@ -127,18 +244,16 @@ struct DuelScoreboardInput {
     ScoreboardMode mode{ScoreboardMode::duel};
 };
 
-[[nodiscard]] inline ScoreboardHud make_duel_scoreboard(const DuelScoreboardInput& in)
+[[nodiscard]] inline ScoreboardHud make_duel_scoreboard(
+    const DuelScoreboardInput& in, const PlayerRankPoll& ranks = {})
 {
     ScoreboardHud hud;
     hud.mode = in.mode;
     hud.stat_label = "HS %";
     const auto row = [&](std::size_t i, bool self) {
-        ScoreboardRow out;
-        out.name = in.names[i];
-        out.agent = in.agents[i];
-        out.agent_color = in.agent_colors[i];
+        auto out = make_scoreboard_row(in.sessions[i], in.names[i], in.agents[i],
+                                       in.agent_colors[i], in.ping[i], ranks);
         out.loadout = in.loadouts[i];
-        out.ping = in.ping[i];
         out.kills = static_cast<int>(in.stats[i].kills);
         out.deaths = static_cast<int>(in.stats[i].deaths);
         out.assists = static_cast<int>(in.stats[i].assists);
@@ -168,6 +283,7 @@ struct DuelScoreboardInput {
 struct DrillBotRow {
     std::string name;
     bool alive{true};
+    std::string agent{"bot"};
 };
 
 struct DrillScoreboardInput {
@@ -221,7 +337,7 @@ struct DrillScoreboardInput {
         if (bots.rows.size() >= 5) break;
         ScoreboardRow row;
         row.name = bot.name;
-        row.agent = "bot";
+        row.agent = bot.agent;
         row.loadout = bot.alive ? "Alive" : "Down";
         row.alive = bot.alive;
         bots.rows.push_back(std::move(row));
@@ -250,7 +366,7 @@ struct DrillScoreboardInput {
     hud.info.push_back({"Accuracy", in.shots
         ? std::format("{:.0f}%  ({} headshots)", 100.0 * static_cast<double>(in.stats.hits) /
             static_cast<double>(in.shots), in.stats.headshots)
-        : std::string("-")});
+        : std::format("0%  ({} headshots)", in.stats.headshots)});
     std::uint64_t alive_bots = 0;
     for (const auto& bot : in.bots) alive_bots += bot.alive ? 1 : 0;
     hud.info.push_back({"Bots", in.bots.empty() ? std::string("None") :

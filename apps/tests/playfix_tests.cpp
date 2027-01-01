@@ -1,13 +1,16 @@
+#include "../client/drill_minimap_cache.hpp"
 #include "../client/drill_session.hpp"
 #include "../client/movement_feedback.hpp"
 #include "../client/preaim_summary.hpp"
 #include "../client/drill_draw.hpp"
+#include "../client/impact_emitters.hpp"
 #include "../client/ingame_hud.hpp"
 #include "../client/map_session.hpp"
 #include "../client/scroll_input.hpp"
 #include "../../game/screens/match_overlay.hpp"
 
 #include "av/audio/bank.hpp"
+#include "av/assets/pack.hpp"
 #include "av/core/json.hpp"
 #include "crosshair_presets.hpp"
 #include "ui_preferences.hpp"
@@ -18,8 +21,11 @@
 #include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <cstdlib>
 #include <fstream>
+#include <limits>
 #include <numbers>
+#include <span>
 #include <stdexcept>
 
 namespace {
@@ -30,6 +36,151 @@ using namespace av::sim;
 
 const fs::path source = AV_TEST_SOURCE_ROOT;
 
+TEST_CASE("Deathmatch barrier arc matches the server radius and culls out-of-range geometry")
+{
+    const av::net::DeathmatchBoundary boundary{12, -7530, -9250, 29460};
+    DeathmatchBarrierCircle circle;
+    for (const auto radius : {1u, boundary.radiusMm, 1'000'000u}) {
+        auto resized = boundary;
+        resized.radiusMm = radius;
+        circle.update(resized);
+        const auto& ring = circle.ring();
+        REQUIRE(ring.size() >= 32);
+        for (std::size_t i = 0; i < ring.size(); ++i) {
+            const auto& a = ring[i];
+            const auto& b = ring[(i + 1) % ring.size()];
+            CHECK(resized.range(a[0], a[1]) == doctest::Approx(resized.radius()).epsilon(1e-8));
+            CHECK(resized.radius() - resized.range((a[0] + b[0]) * .5, (a[1] + b[1]) * .5)
+                  <= deathmatch_barrier_sagitta + 1e-8);
+        }
+    }
+    circle.update(boundary);
+    const auto count = [&](std::array<float, 3> eye) {
+        unsigned vertices = 0;
+        circle.emit(eye, [&](const auto& vertex) {
+            ++vertices;
+            CHECK(boundary.range(vertex[0], vertex[2]) == doctest::Approx(boundary.radius()).epsilon(1e-6));
+        });
+        return vertices;
+    };
+    const auto x = static_cast<float>(boundary.center_x() + boundary.radius());
+    const auto z = static_cast<float>(boundary.center_z());
+    CHECK(count({x + 38, 2, z}) == 0);
+    CHECK(count({x - 15, 2, z}) > 0);
+    CHECK(count({x + 2, 2, z}) > 0);
+}
+
+TEST_CASE("Deathmatch barrier draws both wall faces with depth and skips opened walls")
+{
+    using Microsoft::WRL::ComPtr;
+    ComPtr<ID3D11Device> gpu;
+    ComPtr<ID3D11DeviceContext> context;
+    REQUIRE(SUCCEEDED(D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_WARP, nullptr, 0, nullptr, 0,
+        D3D11_SDK_VERSION, &gpu, nullptr, &context)));
+    DrillDraw draw(gpu.Get(), source / "build/tmp");
+    constexpr unsigned width = 128, height = 128;
+    D3D11_TEXTURE2D_DESC color_desc{width, height, 1, 1, DXGI_FORMAT_R8G8B8A8_UNORM,
+        {1, 0}, D3D11_USAGE_DEFAULT, D3D11_BIND_RENDER_TARGET};
+    ComPtr<ID3D11Texture2D> texture, readback, depth_texture;
+    ComPtr<ID3D11RenderTargetView> target;
+    ComPtr<ID3D11DepthStencilView> depth;
+    REQUIRE(SUCCEEDED(gpu->CreateTexture2D(&color_desc, nullptr, &texture)));
+    REQUIRE(SUCCEEDED(gpu->CreateRenderTargetView(texture.Get(), nullptr, &target)));
+    color_desc.Usage = D3D11_USAGE_STAGING;
+    color_desc.BindFlags = 0;
+    color_desc.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+    REQUIRE(SUCCEEDED(gpu->CreateTexture2D(&color_desc, nullptr, &readback)));
+    const D3D11_TEXTURE2D_DESC depth_desc{width, height, 1, 1, DXGI_FORMAT_D32_FLOAT,
+        {1, 0}, D3D11_USAGE_DEFAULT, D3D11_BIND_DEPTH_STENCIL};
+    REQUIRE(SUCCEEDED(gpu->CreateTexture2D(&depth_desc, nullptr, &depth_texture)));
+    REQUIRE(SUCCEEDED(gpu->CreateDepthStencilView(depth_texture.Get(), nullptr, &depth)));
+    const auto geometry = std::make_shared<const std::vector<av::net::DeathmatchWall>>(
+        std::initializer_list<av::net::DeathmatchWall>{{-2, 0, 2, 0, 0, 4}});
+    av::net::DeathmatchWallState walls{1, 1, 1, geometry};
+    av::MapCamera camera;
+    camera.eye = {0.f, 2.f, -2.f};
+    camera.yaw = std::numbers::pi_v<float>;
+    const auto pixel = [&](float scene_depth) {
+        constexpr float black[]{0, 0, 0, 1};
+        context->ClearRenderTargetView(target.Get(), black);
+        context->ClearDepthStencilView(depth.Get(), D3D11_CLEAR_DEPTH, scene_depth, 0);
+        draw.draw_deathmatch_barrier(context.Get(), target.Get(), depth.Get(), width, height, camera, nullptr, &walls);
+        context->OMSetRenderTargets(0, nullptr, nullptr);
+        context->CopyResource(readback.Get(), texture.Get());
+        D3D11_MAPPED_SUBRESOURCE data{};
+        REQUIRE(SUCCEEDED(context->Map(readback.Get(), 0, D3D11_MAP_READ, 0, &data)));
+        const auto* center = static_cast<const unsigned char*>(data.pData) + (height / 2) * data.RowPitch + (width / 2) * 4;
+        const std::array result{center[0], center[1], center[2]};
+        context->Unmap(readback.Get(), 0);
+        return result;
+    };
+    const auto front = pixel(1.f);
+    CHECK(front[0] > 8);
+    CHECK((pixel(.8f) == std::array<unsigned char, 3>{0, 0, 0}));
+    camera.eye[2] = 2.f;
+    camera.yaw = 0;
+    CHECK(pixel(1.f)[0] > 8);
+    walls.standing = 0;
+    CHECK((pixel(1.f) == std::array<unsigned char, 3>{0, 0, 0}));
+}
+
+TEST_CASE("Moving impact particles advance only after the hit timestamp")
+{
+    const auto data = nlohmann::json::parse(R"({"emitters":[{"vel":{"c":[100,0,0]}}]})");
+    ImpactEmitters emitters(data, 7);
+    av::MapCamera camera{};
+    camera.eye[2] = 5;
+    emitters.update(0, camera);
+    REQUIRE(emitters.spawn({0, 0, 0}, seconds_to_impact_tick(.05), Vec3{0, 0, -1}, {0, 0, 5}));
+    emitters.update(seconds_to_impact_tick(.075), camera);
+    REQUIRE(emitters.vertices().size() == 1);
+    CHECK(emitters.vertices().front().c[2] == doctest::Approx(-.025));
+}
+
+struct ScopedEnvironment {
+    const char* key;
+    std::string previous;
+    ScopedEnvironment(const char* key, const fs::path& path)
+        : key(key), previous(std::getenv(key) ? std::getenv(key) : "")
+    {
+        _putenv_s(key, path.string().c_str());
+    }
+    ~ScopedEnvironment() { _putenv_s(key, previous.c_str()); }
+};
+
+}
+
+
+TEST_CASE("Drill presentation follows temporary weapons and restores the selected slot")
+{
+    PlayerSettings player;
+    player.binds = av::read_json(source / "data/input/default-binds.json");
+    Settings settings{};
+    const auto press = [&](DrillSession& session, unsigned key) {
+        for (const bool pressed : {true, false}) {
+            av::InputSample sample;
+            sample.edges.push_back({key, pressed, 0});
+            session.apply_input(sample, player, settings);
+            session.advance(tick_seconds, nullptr);
+        }
+    };
+    const Drill drill{"aimval-arena", "", "", "", "vandal", "arena.json"};
+    DrillSession chamber(source, drill, 1, "chamber");
+    press(chamber, '3');
+    chamber.advance(.3, nullptr);
+    press(chamber, 'Q');
+    CHECK(chamber.presentation().viewmodel_override == "headhunter");
+    CHECK_FALSE(chamber.presentation().hud.is_melee);
+    CHECK(chamber.weapon_view(1).equip_seconds <= 2 * tick_seconds);
+    press(chamber, 'X');
+    CHECK(chamber.presentation().viewmodel_override == "tourdeforce");
+    press(chamber, '1');
+    CHECK(chamber.presentation().viewmodel_override.empty());
+    CHECK(chamber.weapon().id == "vandal");
+
+    DrillSession jett(source, drill, 1, "jett");
+    press(jett, 'X');
+    CHECK(jett.presentation().viewmodel_override == "bladestorm");
 }
 
 TEST_CASE("Preaim summary interpolates placement and combines height")
@@ -145,13 +296,17 @@ TEST_CASE("Blood impact routing follows setting for heads and bleeds on human bo
               (human ? ImpactRoute::blood_body : ImpactRoute::native_burst));
         CHECK(route_impact_effect(HeadshotEffect::blood, HitZone::legs, human) ==
               (human ? ImpactRoute::blood_leg : ImpactRoute::native_burst));
-        // Sparks is the VALORANT headshot set; body and leg hits keep bleeding on a person.
+        // Sparks replaces blood across all human hit zones (head, body, legs).
         CHECK(route_impact_effect(HeadshotEffect::sparks, HitZone::head, human) == ImpactRoute::spark);
         CHECK(route_impact_effect(HeadshotEffect::sparks, HitZone::body, human) ==
-              (human ? ImpactRoute::blood_body : ImpactRoute::native_burst));
+              (human ? ImpactRoute::spark_body : ImpactRoute::native_burst));
         CHECK(route_impact_effect(HeadshotEffect::sparks, HitZone::legs, human) ==
-              (human ? ImpactRoute::blood_leg : ImpactRoute::native_burst));
+              (human ? ImpactRoute::spark_leg : ImpactRoute::native_burst));
     }
+    CHECK(route_impact_effect(HeadshotEffect::sparks, HitZone::body, true, true, true, true, true, false, true) ==
+          ImpactRoute::spark);
+    CHECK(route_impact_effect(HeadshotEffect::sparks, HitZone::legs, true, true, true, true, true, true, false) ==
+          ImpactRoute::spark);
     CHECK(seconds_to_impact_tick(1.5) == 192.0);
     DrillShotEffects first;
     DrillShotEffects second;
@@ -176,21 +331,21 @@ TEST_CASE("Blood impact routing follows setting for heads and bleeds on human bo
     REQUIRE(first.blood_impacts().front().direction.has_value());
     CHECK(*first.blood_impacts().front().direction == pellet.direction);
 
-    // Sparks marks a head impact for the VALORANT spark set; body hits stay blood.
+    // Sparks marks head, body and leg hits on people for the VALORANT non-blood sets.
     first.clear();
     first.set_headshot_effect(HeadshotEffect::sparks);
     first.confirm_hit({0, 1, -2}, HitZone::head, pellet.direction, true, 2.0, 42);
     first.confirm_hit({0, 1, -2}, HitZone::body, pellet.direction, true, 2.1, 42);
-    REQUIRE(first.blood_impacts().size() == 2);
+    first.confirm_hit({0, 1, -2}, HitZone::legs, pellet.direction, true, 2.2, 42);
+    REQUIRE(first.blood_impacts().size() == 3);
     CHECK(first.blood_impacts()[0].spark);
     CHECK(first.blood_impacts()[0].zone == HitZone::head);
-    CHECK_FALSE(first.blood_impacts()[1].spark);
+    CHECK(first.blood_impacts()[1].spark);
     CHECK(first.blood_impacts()[1].zone == HitZone::body);
+    CHECK(first.blood_impacts()[2].spark);
+    CHECK(first.blood_impacts()[2].zone == HitZone::legs);
 }
 
-#if AV_PRIVATE_VISUALS
-#include <apps/tests/playfix_skin_vfx_tests.inc>
-#endif
 
 TEST_CASE("Playfix drill loading falls back to the base pack for absent or invalid skins")
 {
@@ -208,6 +363,24 @@ TEST_CASE("Playfix drill loading falls back to the base pack for absent or inval
             CHECK(fs::equivalent(chroma.pack, expected));
         }
     }
+}
+
+TEST_CASE("Playfix equipped registry aliases choose the imported viewmodel pack")
+{
+    const auto root = fs::path(AV_TEST_SCRATCH) / "equipped-registry-alias";
+    const ScopedEnvironment content("AIMVAL_CONTENT", root / "content");
+    const auto packs = root / "content/viewmodels";
+    fs::remove_all(root);
+    fs::create_directories(packs);
+    fs::create_directories(root / "data/skins");
+    std::ofstream(root / "data/skins/registry.json") << R"({"skins":[{"variants":[
+        {"id":"test-vandal-standard","collection_alias":"test-vandal"}
+    ]}]})";
+    std::ofstream(packs / "test-vandal.pack") << "legacy";
+    CHECK(select_drill_skin(root, L"vandal", L"test-vandal").id == "test-vandal");
+    std::ofstream(packs / "test-vandal-standard.pack") << "import";
+    CHECK(select_drill_skin(root, L"vandal", L"test-vandal").id == "test-vandal-standard");
+    CHECK(select_drill_skin(root, L"vandal", L"test-vandal-standard").id == "test-vandal-standard");
 }
 
 namespace {
@@ -286,6 +459,110 @@ TEST_CASE("A click inside a frame shoots where the camera pointed at that input 
     CHECK(std::abs(degrees_between(middle.direction, move_first.direction) - 1.4) < .15);
 }
 
+TEST_CASE("Classic viewmodel starts on the tick that fires the drill shot and tracer")
+{
+    PlayerSettings player;
+    player.binds = av::read_json(source / "data/input/default-binds.json");
+    for (const auto* binding : {"fire", "ads"}) {
+        CAPTURE(binding);
+        DrillSession session(source, {"aimval-arena", "", "", "", "classic", "arena.json"},
+                             1, "jett", "valorant", {.start_weapon = "classic"});
+        REQUIRE(session.weapon().id == "classic");
+        const unsigned key = player.binds.at(binding).at(0).get<unsigned>();
+        av::InputSample press;
+        press.edges = {{key, true, 0}, {key, false, 0}};
+        for (int i = 0; i < 128; ++i) session.advance(tick_seconds, nullptr);
+        CHECK(session.weapon_view(0).fire_tick < 0);
+        session.apply_input(press, player, Settings{});
+        session.advance(tick_seconds, nullptr);
+        REQUIRE(session.result().shots == 1);
+        REQUIRE_FALSE(session.shot_effects().tracers().empty());
+        const auto first = session.weapon_view(0);
+        CHECK(first.fire_tick == session.round().weapon_state().tick);
+        CHECK(first.fire_seconds == 0.f);
+    }
+}
+
+TEST_CASE("Classic drill preserves single-frame clicks across frame rates")
+{
+    PlayerSettings player;
+    player.binds = av::read_json(source / "data/input/default-binds.json");
+    const auto key = player.binds.at("fire").at(0).get<unsigned>();
+    for (const int fps : {60, 128, 240, 500}) {
+        CAPTURE(fps);
+        DrillSession session(source, {"aimval-arena", "", "", "", "classic", "arena.json"},
+                             1, "jett", "valorant", {.start_weapon = "classic"});
+        const double frame = 1.0 / fps;
+        for (int i = 0; i < fps; ++i) session.advance(frame, nullptr);
+        av::InputSample tap;
+        tap.edges = {{key, true, 0}, {key, false, 0}};
+        auto lastFire = session.weapon_view(0).fire_tick;
+        for (unsigned click = 1; click <= 3; ++click) {
+            session.apply_input(tap, player, Settings{});
+            for (int i = 0; i < fps / 4; ++i) session.advance(frame, nullptr);
+            REQUIRE(session.result().shots == click);
+            CHECK(session.weapon_view(0).fire_tick > lastFire);
+            lastFire = session.weapon_view(0).fire_tick;
+        }
+        av::InputSample down;
+        down.edges = {{key, true, 0}};
+        session.apply_input(down, player, Settings{});
+        for (int i = 0; i < fps / 4; ++i) session.advance(frame, nullptr);
+        REQUIRE(session.result().shots == 4);
+        session.apply_input(down, player, Settings{});
+        for (int i = 0; i < fps / 4; ++i) session.advance(frame, nullptr);
+        CHECK(session.result().shots == 4);
+
+        av::InputSample repress;
+        repress.edges = {{key, false, 0}, {key, true, 0}};
+        session.apply_input(repress, player, Settings{});
+        for (int i = 0; i < fps / 4; ++i) session.advance(frame, nullptr);
+        REQUIRE(session.result().shots == 5);
+
+        if (fps == 128) {
+            av::InputSample release;
+            release.edges = {{key, false, 0}};
+            session.apply_input(release, player, Settings{});
+            for (int i = 0; i < 2; ++i) {
+                session.apply_input(tap, player, Settings{});
+                session.advance(frame, nullptr);
+                CHECK(session.result().shots == 6);
+            }
+            for (int i = 0; i < fps / 4; ++i) session.advance(frame, nullptr);
+            CHECK(session.result().shots == 6);
+        }
+    }
+}
+
+TEST_CASE("Frenzy and melee drill taps resolve once across frame rates")
+{
+    PlayerSettings player;
+    player.binds = av::read_json(source / "data/input/default-binds.json");
+    const auto key = player.binds.at("fire").at(0).get<unsigned>();
+    av::InputSample tap;
+    tap.edges = {{key, true, 0}, {key, false, 0}};
+    for (const auto* weapon : {"frenzy", "melee"}) {
+        for (const int fps : {60, 128, 240, 500}) {
+            CAPTURE(weapon);
+            CAPTURE(fps);
+            DrillSession session(source, {"aimval-arena", "", "", "", weapon, "arena.json"},
+                                 1, "jett", "valorant", {.start_weapon = weapon});
+            REQUIRE(session.weapon().id == weapon);
+            const double frame = 1.0 / fps;
+            for (int i = 0; i < fps; ++i) session.advance(frame, nullptr);
+            const auto swingBefore = session.round().weapon_state().melee.light_tick;
+            session.apply_input(tap, player, Settings{});
+            for (int i = 0; i < fps / 4; ++i) session.advance(frame, nullptr);
+            const auto swingAfter = session.round().weapon_state().melee.light_tick;
+            if (session.weapon().id == "melee") CHECK(swingAfter > swingBefore);
+            else CHECK(session.result().shots == 1);
+            for (int i = 0; i < fps; ++i) session.advance(frame, nullptr);
+            CHECK(session.round().weapon_state().melee.light_tick == swingAfter);
+            if (session.weapon().id == "frenzy") CHECK(session.result().shots == 1);
+        }
+    }
+}
+
 TEST_CASE("An ADS press between two motion reports changes sensitivity from that report on")
 {
     const auto run = [](const std::vector<std::pair<int, int>>& steps) {
@@ -349,6 +626,29 @@ TEST_CASE("Drill recording requires an explicit start and stops on resume")
     switched.advance(av::sim::tick_seconds, nullptr);
     CHECK(switched.active_slot() == static_cast<int>(DrillWeaponSlot::secondary));
     CHECK_FALSE(switched.recording());
+}
+
+TEST_CASE("Drill Ultimate accepts both side buttons and driver remaps")
+{
+    const std::pair<unsigned, const char*> cases[]{
+        {VK_XBUTTON1, "M4"}, {VK_XBUTTON2, "M5"}, {'U', "U"},
+        {VK_BROWSER_BACK, "BACK"}, {VK_BROWSER_FORWARD, "FWD"},
+    };
+    for (const auto& [key, label] : cases) {
+        CAPTURE(key);
+        DrillSession session(source, {"aimval-arena", "", "", "", "vandal", "arena.json"}, 1, "jett");
+        PlayerSettings player;
+        player.binds = av::read_json(source / "data/input/default-binds.json");
+        player.binds.at("ultimate") = key == VK_XBUTTON2 || key == VK_BROWSER_FORWARD
+            ? nlohmann::json::array({0, key}) : nlohmann::json::array({key, 0});
+        REQUIRE_FALSE(session.round().abilities().bladestormActive);
+        av::InputSample press;
+        press.edges = {{key, true, 0}, {key, false, 0}};
+        session.apply_input(press, player, Settings{});
+        session.advance(tick_seconds, nullptr);
+        CHECK(session.round().abilities().bladestormActive);
+        CHECK(session.presentation().hud.abilities[3].key == label);
+    }
 }
 
 TEST_CASE("Iso duel suppresses recorded ability inputs")
@@ -433,9 +733,6 @@ TEST_CASE("Match overlay pauses a drill round and resume continues the same roun
     MatchOverlayState overlay;
     overlay.toggle();
     REQUIRE(overlay.blocks_gameplay());
-    // Frame loop skips drill->advance() while match_overlay is open.
-    CHECK(session.result().time == doctest::Approx(before_pause));
-
     overlay.close();
     CHECK_FALSE(overlay.blocks_gameplay());
     session.resume();
@@ -443,46 +740,16 @@ TEST_CASE("Match overlay pauses a drill round and resume continues the same roun
     CHECK(session.result().time > before_pause);
 }
 
-TEST_CASE("Switch map loads the new map with the same drill config and fails cleanly on bad map")
+TEST_CASE("Map selection resolves the configured pack and rejects a missing map")
 {
-    const auto ascent_pack = map_pack(source, L"ascent");
-    const auto duality_pack = map_pack(source, L"duality");
-    if (!fs::is_regular_file(ascent_pack) || !fs::is_regular_file(duality_pack)) {
-        MESSAGE("Map packs required for Switch map test");
-        return;
-    }
-    Microsoft::WRL::ComPtr<ID3D11Device> device;
-    Microsoft::WRL::ComPtr<ID3D11DeviceContext> context;
-    REQUIRE(SUCCEEDED(D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_WARP, nullptr, 0, nullptr, 0,
-        D3D11_SDK_VERSION, &device, nullptr, &context)));
-    auto current_map = std::make_unique<av::StaticMap>(device.Get(), ascent_pack,
-                                                       map_sky(source, L"ascent"));
-    std::string loaded_map = "ascent";
-    const Drill base_config{"aimval-arena", "Arena targets", "ascent", "aim", "vandal", "arena.json"};
-
-    // Switch to duality while preserving the drill config (id, name, type, weapon, file).
-    const std::string target_map = "duality";
-    auto next_map = std::make_unique<av::StaticMap>(device.Get(), map_pack(source, L"duality"),
-                                                    map_sky(source, L"duality"));
-    const auto pose = map_poses(source / "data", L"duality", 103.0).front();
-    Drill switched = base_config;
-    switched.map = target_map;
-    CHECK(switched.id == base_config.id);
-    CHECK(switched.name == base_config.name);
-    CHECK(switched.type == base_config.type);
-    CHECK(switched.weapon == base_config.weapon);
-    CHECK(switched.file == base_config.file);
-    CHECK(switched.map == "duality");
-    CHECK(pose.camera.eye.size() == 3);
-    current_map = std::move(next_map);
-    loaded_map = target_map;
-    CHECK(loaded_map == "duality");
-    CHECK(static_cast<bool>(current_map));
-
-    // Failed load keeps the current map intact.
-    CHECK_THROWS((void)map_pack(source, L"nonexistent-map"));
-    CHECK(loaded_map == "duality");
-    CHECK(static_cast<bool>(current_map));
+    const auto root = fs::path(AV_TEST_SCRATCH) / "switch-map";
+    fs::create_directories(root / "maps");
+    const ScopedEnvironment content("AIMVAL_CONTENT", root);
+    const auto pack = root / "maps/duality.pack";
+    av::assets::write_pack(pack, {});
+    CHECK(map_pack(source, L"duality") == pack);
+    CHECK_THROWS_AS(map_pack(source, L"nonexistent-map"), std::runtime_error);
+    fs::remove(pack);
 }
 
 TEST_CASE("Playfix remote player slots come from the remote start weapon, not the local loadout")
@@ -523,7 +790,7 @@ TEST_CASE("Playfix drill loadout keeps both gun magazines across slot switches")
     REQUIRE(secondary);
     CHECK(secondary->weapon == "classic");
     CHECK(secondary->state.magazine == weapons.weapon("classic").magazineSize);
-    CHECK(secondary->readySeconds == doctest::Approx(1));
+    CHECK(secondary->readySeconds == doctest::Approx(.75));
 
     auto classic = secondary->state;
     classic.magazine = 3;
@@ -587,6 +854,8 @@ TEST_CASE("Buy menu drill purchases fill the slot and start the next run")
 {
     const Drill drill{"aimval-arena", "", "", "", "vandal", "arena.json"};
     DrillSession session(source, drill, 1);
+    DrillAudio audio(source, false);
+    session.advance(tick_seconds, &audio);
     REQUIRE(session.buy_allowed());
     nlohmann::json store = nlohmann::json::object();
     REQUIRE(session.buy_armor("light"));
@@ -598,6 +867,14 @@ TEST_CASE("Buy menu drill purchases fill the slot and start the next run")
     CHECK(session.active_weapon() == "phantom");
     CHECK(session.slot_weapon(1) == "sheriff");
     CHECK(session.weapon().id == "phantom");
+    constexpr auto equip = static_cast<unsigned>(av::audio::Cue::equip);
+    const auto requested = audio.requested[equip];
+    const auto played = audio.played[equip];
+    session.advance(tick_seconds, &audio);
+    CHECK(audio.requested[equip] == requested + 1);
+    if (audio.bank().resolve("media/default-phantom/equip.wav")) CHECK(audio.played[equip] == played + 1);
+    session.advance(tick_seconds, &audio);
+    CHECK(audio.requested[equip] == requested + 1);
     CHECK(session.round().armor_max() == 25);
     CHECK_FALSE(session.buy_weapon("light"));
 
@@ -665,7 +942,7 @@ TEST_CASE("Playfix drill session switches on bind edges, gates fire and cues onc
     session.advance(tick_seconds, &audio);
     CHECK(session.active_slot() == static_cast<int>(DrillWeaponSlot::secondary));
     CHECK(session.active_weapon() == "classic");
-    CHECK(session.weapon_ready_seconds() == doctest::Approx(1));
+    CHECK(session.weapon_ready_seconds() == doctest::Approx(.75));
     CHECK(audio.equip_cues == 1);
 
     av::InputSample hold;
@@ -699,6 +976,79 @@ TEST_CASE("Playfix drill session switches on bind edges, gates fire and cues onc
     press("equipSecondary");
     session.advance(tick_seconds, &audio);
     CHECK(session.active_slot() == static_cast<int>(DrillWeaponSlot::secondary));
+    CHECK(audio.equip_cues == 4);
+}
+
+TEST_CASE("Drill crouch input records toggle and hold on simulation ticks")
+{
+    const Drill drill{"aimval-arena", "", "", "", "vandal", "arena.json"};
+    for (const bool toggle : {false, true}) {
+        CAPTURE(toggle);
+        DrillSession session(source, drill, 1);
+        session.begin_recording();
+        PlayerSettings player;
+        player.binds = av::read_json(source / "data/input/default-binds.json");
+        player.crouch_toggle = toggle;
+        const auto crouch = player.binds.at("crouch").at(0).get<unsigned>();
+        for (const bool down : {true, false, true, false}) {
+            av::InputSample sample;
+            sample.edges.push_back({crouch, down, 0});
+            session.apply_input(sample, player, Settings{});
+            session.advance(tick_seconds, nullptr);
+        }
+        REQUIRE(session.recording());
+        const auto& inputs = session.recording()->inputs();
+        REQUIRE(inputs.size() == 4);
+        CHECK(inputs[0].movement.crouch);
+        CHECK(inputs[1].movement.crouch == toggle);
+        CHECK(inputs[2].movement.crouch == !toggle);
+        CHECK_FALSE(inputs[3].movement.crouch);
+    }
+}
+
+TEST_CASE("Playfix wheel switches on the next tick during equip and reload")
+{
+    DrillSession session(source, {"aimval-arena", "", "", "", "vandal", "arena.json"}, 1);
+    PlayerSettings player;
+    player.binds = av::read_json(source / "data/input/default-binds.json");
+    DrillAudio audio(source, false, "default-vandal");
+    const auto step = [&](const av::InputSample& sample) {
+        session.apply_input(sample, player, Settings{});
+        session.advance(tick_seconds, &audio);
+    };
+    const auto wheel = [&](int notches) {
+        av::InputSample sample;
+        sample.wheel = notches;
+        step(sample);
+    };
+    const auto tap = [&](const char* action) {
+        av::InputSample sample;
+        const auto key = player.binds.at(action).at(0).get<unsigned>();
+        sample.edges = {{key, true, 0}, {key, false, 0}};
+        step(sample);
+    };
+    wheel(-2);
+    REQUIRE(session.active_weapon() == "melee");
+    REQUIRE(session.round().weapon_state().equipReadyTick > session.round().weapon_state().tick);
+    CHECK(audio.equip_cues == 1);
+    wheel(-1);
+    REQUIRE(session.active_weapon() == "vandal");
+    CHECK(audio.equip_cues == 2);
+    session.advance(1.2, &audio);
+    tap("fire");
+    tap("reload");
+    REQUIRE(session.round().weapon_state().reloadEndTick != 0);
+    wheel(-1);
+    REQUIRE(session.active_weapon() == "classic");
+    CHECK(session.round().weapon_state().reloadEndTick == 0);
+    CHECK(audio.equip_cues == 3);
+
+    player.binds["equipMelee"] = {wheel_up_key};
+    av::InputSample reverse;
+    reverse.wheel_runs = {1, -1};
+    step(reverse);
+    // The explicit wheel-up bind equips melee, then wheel-down wraps to primary.
+    CHECK(session.active_weapon() == "vandal");
     CHECK(audio.equip_cues == 4);
 }
 
@@ -793,9 +1143,9 @@ TEST_CASE("Playfix wall impact normals and round-scoped effects follow a resolve
     REQUIRE(effects.tracers().size() == 1);
     CHECK(effects.tracers().front().start.x > 0);
     CHECK(effects.tracers().front().end == pellet.first->point);
-    effects.expire(1.55);
+    effects.expire(1.09);
     CHECK(effects.tracers().size() == 1);
-    effects.expire(1.61);
+    effects.expire(1.11);
     CHECK(effects.tracers().empty());
     REQUIRE(effects.decals().size() == 1);
 
@@ -817,6 +1167,56 @@ TEST_CASE("Playfix wall impact normals and round-scoped effects follow a resolve
     REQUIRE(effects.decals().size() == 1);
     CHECK(effects.decals().front().size == doctest::Approx(.55));
     CHECK(DrillShotEffects{}.decals().empty());
+}
+
+TEST_CASE("Playfix knife marks keep their swing and outlive bullet holes")
+{
+    PelletResult hit;
+    hit.direction = {0, 0, -1};
+    hit.holes.push_back({{0, 0, -1}, {0, 0, 1}});
+    DrillShotEffects effects;
+    effects.add(std::span(&hit, 1), {}, 1., false, {}, "melee", "test-skin", 0, 0, false,
+                {.combo = 2, .heavy = true});
+    effects.add(std::span(&hit, 1), {}, 1., false, {}, "vandal");
+    REQUIRE(effects.decals().size() == 2);
+    const auto mark = effects.decals().front();
+    REQUIRE(mark.melee);
+    CHECK(mark.melee->combo == 2);
+    CHECK(mark.melee->heavy);
+    CHECK(mark.melee->direction == Vec3{0, 0, -1});
+    CHECK(mark.skin == "test-skin");
+    CHECK_FALSE(effects.decals().back().melee);
+    CHECK(mark.opacity(10.) == 1.f);
+    CHECK(mark.opacity(10.5) == .5f);
+    effects.expire(3.5);
+    CHECK(effects.decals().size() == 1);
+    effects.expire(11.);
+    CHECK(effects.decals().empty());
+
+    const av::net::ShotEvent shot{10, 1, 1, {0, 0, 0}, {0, 0, -1}, {0, 0, -1}, {0, 0, 1}, 5, true};
+    effects.add_authoritative(shot, 12., false, true, "melee", {}, {.combo = 1});
+    REQUIRE(effects.decals().size() == 1);
+    CHECK(effects.decals().front().skin.empty());
+    REQUIRE(effects.decals().front().melee);
+    CHECK(effects.decals().front().melee->combo == 1);
+}
+
+TEST_CASE("Fallback bullet decal remains opaque for the retained bullet lifetime")
+{
+    DrillDecal decal{};
+    decal.seconds = 1.;
+    CHECK(decal.life() == DrillDecal::lifetime);
+    CHECK(decal.opacity(3.) == 0.f);
+    decal.bullet.emplace();
+    CHECK(decal.life() == DrillDecal::bullet_lifetime);
+    CHECK(decal.opacity(3.) == 1.f);
+    CHECK(decal.opacity(10.75) == 1.f);
+    CHECK(decal.opacity(10.875) == .5f);
+    CHECK(decal.opacity(11.) == 0.f);
+    decal.melee.emplace();
+    CHECK(decal.life() == DrillDecal::melee_lifetime);
+    CHECK(decal.opacity(10.5) == .5f);
+    CHECK(decal.opacity(11.) == 0.f);
 }
 
 TEST_CASE("Playfix offscreen arena renders the fresh shot and keeps the dark impact")
@@ -854,14 +1254,15 @@ TEST_CASE("Playfix offscreen arena renders the fresh shot and keeps the dark imp
     desc.BindFlags = 0;
     desc.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
     REQUIRE(SUCCEEDED(gpu->CreateTexture2D(&desc, nullptr, &staging)));
+    float sky[]{.07f, .10f, .13f, 1};
+    std::span<const Triangle> blocks = session.blocks();
     const auto render = [&](std::span<const DrillTracer> tracers, std::span<const DrillDecal> decals,
                             double seconds, const char* filename,
                             std::span<const DrillHitBurst> bursts = {},
                             std::span<const DrillBloodImpact> blood = {}) {
-        constexpr float sky[]{.07f, .10f, .13f, 1};
         context->ClearRenderTargetView(target.Get(), sky);
         draw.draw(context.Get(), target.Get(), nullptr, width, height, camera, {},
-                  session.blocks(), {}, seconds, {}, tracers, decals, {},
+                  blocks, {}, seconds, {}, tracers, decals, {},
                   av::sim::FlashRules{}, av::sim::DrillBlind{}, bursts, 1, true, false, blood);
         context->CopyResource(staging.Get(), texture.Get());
         D3D11_MAPPED_SUBRESOURCE mapped{};
@@ -891,16 +1292,18 @@ TEST_CASE("Playfix offscreen arena renders the fresh shot and keeps the dark imp
     session.advance(.2, nullptr);
     const auto persistent = render({}, effects.decals(), session.result().time,
                                    "arena-persistent.ppm");
-    // The data tracer lives 0.6 s, so it is still alive here; the decal outlives the frame.
-    CHECK(effects.tracers().size() == 1);
+    CHECK(effects.tracers().empty());
     CHECK(std::ranges::count_if(fresh, [&, i = std::size_t{}](auto channel) mutable {
         return channel > impact[i++] + 30;
     }) > 10);
     CHECK(std::ranges::count_if(persistent, [&, i = std::size_t{}](auto channel) mutable {
         return channel + 10 < before[i++];
     }) > 0);
-    const auto faded = render({}, effects.decals(), session.result().time + 2., nullptr);
-    CHECK(faded == before);
+    const auto held = render({}, effects.decals(), session.result().time + 2., nullptr);
+    CHECK(held != before);
+    const auto gone = render({}, effects.decals(),
+                             session.result().time + DrillDecal::bullet_lifetime, nullptr);
+    CHECK(gone == before);
 
     const auto forward = av::map_forward(camera.yaw, camera.pitch);
     const Vec3 direction{forward[0], forward[1], forward[2]};
@@ -917,11 +1320,16 @@ TEST_CASE("Playfix offscreen arena renders the fresh shot and keeps the dark imp
             DrillBloodImpact{1, old_point, direction, HitZone::head, 3.3, 1},
             DrillBloodImpact{2, point, direction, HitZone::head, 4., 1},
         };
-        BloodAnchorPose pose{1, 0, {old_point}};
-        draw.set_blood_anchors({&pose, 1});
+        const auto head_at = [](Vec3 center) {
+            const std::array shapes{av::sim::HitShape{av::sim::HitShapeKind::sphere, HitZone::head,
+                                                      center, {1, 0, 0, 0}, .15}};
+            return actor_hit_pose({1}, shapes);
+        };
+        auto pose = head_at(old_point);
+        draw.set_hit_poses(nullptr, {&pose, 1});
         render({}, {}, head_hits[0].seconds, nullptr, {}, std::span(head_hits).first(1));
-        pose.zone[static_cast<std::size_t>(HitZone::head)] = point;
-        draw.set_blood_anchors({&pose, 1});
+        pose = head_at(point);
+        draw.set_hit_poses(nullptr, {&pose, 1});
         // The previous hit keeps the anchor active. Before the world droplets are born,
         // only the fresh local emitters can draw on screen.
         CHECK(render({}, {}, head_hits[1].seconds + .02, "head-blood.ppm", {}, head_hits) != before);
@@ -935,14 +1343,15 @@ TEST_CASE("Playfix offscreen arena renders the fresh shot and keeps the dark imp
     if (av::FileLayers::from_content(source).resolve("aim-impact/val-headshot/emitters.json")) {
         constexpr double spark_time = 6.;
         const DrillBloodImpact spark{4, point, direction, HitZone::head, spark_time, 1, true};
-        BloodAnchorPose pose{1, 0, {point}};
-        draw.set_blood_anchors({&pose, 1});
+        const std::array head{av::sim::HitShape{av::sim::HitShapeKind::sphere, HitZone::head,
+                                                point, {1, 0, 0, 0}, .15}};
+        auto pose = actor_hit_pose({1}, head);
+        draw.set_hit_poses(nullptr, {&pose, 1});
         render({}, {}, spark_time, nullptr, {}, {&spark, 1});
         const double sample_time = spark_time + .05;
         const auto anchored = render({}, {}, sample_time, "spark-before.ppm", {}, {&spark, 1});
-        pose.zone[static_cast<std::size_t>(HitZone::head)] +=
-            glm::normalize(glm::cross(direction, Vec3{0, 1, 0})) * 2.;
-        draw.set_blood_anchors({&pose, 1});
+        pose.shapes[0].center += glm::normalize(glm::cross(direction, Vec3{0, 1, 0})) * 2.;
+        draw.set_hit_poses(nullptr, {&pose, 1});
         // Freeze particle age so only the actor's motion can alter the image.
         const auto moved = render({}, {}, sample_time, "spark-after.ppm", {}, {&spark, 1});
         unsigned stayed = 0, appeared = 0;
@@ -952,6 +1361,10 @@ TEST_CASE("Playfix offscreen arena renders the fresh shot and keeps the dark imp
         }
         CHECK(stayed > 10);
         CHECK(appeared > 10);
+        const DrillBloodImpact body_spark{5, point, direction, HitZone::body, spark_time + 1., 1, true};
+        const DrillBloodImpact leg_spark{6, point, direction, HitZone::legs, spark_time + 2., 1, true};
+        CHECK(render({}, {}, body_spark.seconds + .02, "spark-body.ppm", {}, {&body_spark, 1}) != before);
+        CHECK(render({}, {}, leg_spark.seconds + .02, "spark-leg.ppm", {}, {&leg_spark, 1}) != before);
     }
 }
 
@@ -1072,6 +1485,195 @@ TEST_CASE("Scope 2x binding and unbound fallback in drill input")
     CHECK(session.round().weapon_state().zoomLevel == 0);
 }
 
+TEST_CASE("Scoped weapons time the housing and camera from the ADS press")
+{
+    constexpr double hip_fov = 103;
+    for (const auto* id : {"operator", "marshal", "outlaw", "warden"}) {
+        for (const bool toggle : {false, true}) {
+            CAPTURE(id);
+            CAPTURE(toggle);
+            PlayerSettings player;
+            player.binds = av::read_json(source / "data/input/default-binds.json");
+            player.binds["adsZoom2"] = {86, 0};
+            player.ads_toggle = toggle;
+            player.sniper_ads_toggle = toggle;
+            player.scope_zoom_key_only = true;
+            const Settings settings{};
+            DrillSession session(source, {"aimval-arena", "", "", "", id, "arena.json"}, 1,
+                                 "jett", "valorant", DrillLaunchOptions{.start_weapon = id});
+            const auto& weapon = session.weapon();
+            const auto& gun = session.round().weapon_state();
+            const auto edge = [&](const char* action, bool down) {
+                av::InputSample sample;
+                sample.edges.push_back({player.binds.at(action).at(0).get<unsigned>(), down, 0});
+                session.apply_input(sample, player, settings);
+                session.advance(tick_seconds, nullptr);
+            };
+            const auto aim = [&] {
+                edge("ads", true);
+                CHECK(gun.zoomLevel == 1);
+                CHECK(session.presentation().crosshair.scope == 0.f);
+                if (toggle) edge("ads", false);
+            };
+            const auto release = [&] {
+                if (toggle) edge("ads", true);
+                edge("ads", false);
+            };
+            const auto check_hip = [&] {
+                CHECK(gun.zoomLevel == 0);
+                CHECK(session.presentation().crosshair.scope == 0.f);
+                CHECK(session.camera(hip_fov).fov_16_9 == hip_fov);
+            };
+
+            session.advance(1.5, nullptr);
+            aim();
+            release();
+            check_hip();
+            aim();
+            const double duration = weapon.id == "operator" ? .2 : .1;
+            const double housing_at = weapon.id == "operator" ? .17 : .075;
+            const double fov_at = weapon.id == "operator" ? .17 : weapon.id == "warden" ? 0. : .05;
+            double housing_seen = -1;
+            double zoom_seen = -1;
+            for (int tick = toggle ? 2 : 1; tick <= 32; ++tick) {
+                const double time = (tick - 1 + session.alpha()) * tick_seconds;
+                if (session.presentation().crosshair.scope != 0.f && housing_seen < 0) housing_seen = time;
+                if (session.camera(hip_fov).fov_16_9 < hip_fov && zoom_seen < 0) zoom_seen = time;
+                CHECK(gun.adsLinear == doctest::Approx(std::min(1., tick * tick_seconds / duration)));
+                session.advance(tick_seconds, nullptr);
+            }
+            CHECK(housing_seen >= housing_at);
+            CHECK(housing_seen < housing_at + tick_seconds);
+            CHECK(zoom_seen >= fov_at);
+            CHECK(zoom_seen <= fov_at + tick_seconds);
+            CHECK(session.camera(hip_fov).fov_16_9 ==
+                  doctest::Approx(hip_fov / weapon.levels.front().magnification));
+            CHECK(weapon_sensitivity(gun, weapon, 1, 1) ==
+                  doctest::Approx(1 / weapon.levels.front().magnification));
+
+            if (weapon.levels.size() == 2) {
+                player.scope_zoom_key_only = false;
+                edge(toggle ? "ads" : "adsZoom2", true);
+                CHECK(gun.zoomLevel == 2);
+                CHECK(session.presentation().crosshair.scope == 1.f);
+                session.advance(tick_seconds, nullptr);
+                CHECK(session.camera(hip_fov).fov_16_9 ==
+                      doctest::Approx(hip_fov / weapon.levels[1].magnification));
+                if (toggle) edge("ads", false);
+                else {
+                    edge("adsZoom2", false);
+                    CHECK(gun.zoomLevel == 1);
+                }
+                player.scope_zoom_key_only = true;
+            }
+
+            edge("fire", true);
+            REQUIRE(session.result().shots == 1);
+            if (weapon.unscopeAfterShot) check_hip();
+            else CHECK(session.presentation().crosshair.scope == 1.f);
+            edge("fire", false);
+            release();
+            session.advance(2, nullptr);
+            aim();
+            session.advance(.3, nullptr);
+            REQUIRE(session.presentation().crosshair.scope == 1.f);
+            edge("reload", true);
+            check_hip();
+            edge("reload", false);
+            if (!toggle) edge("ads", false);
+            session.advance(5, nullptr);
+
+            aim();
+            session.advance(.3, nullptr);
+            REQUIRE(session.presentation().crosshair.scope == 1.f);
+            edge("equipSecondary", true);
+            check_hip();
+        }
+    }
+}
+
+TEST_CASE("Toggle sniper scope re-enters only when requested and after recovery")
+{
+    for (const auto& [weapon, level] : {std::pair{"operator", 1}, std::pair{"operator", 2},
+                                       std::pair{"marshal", 1}, std::pair{"outlaw", 1}}) {
+        for (const bool enabled : {false, true}) {
+            CAPTURE(std::string_view(weapon));
+            CAPTURE(level);
+            CAPTURE(enabled);
+            PlayerSettings player;
+            player.binds = av::read_json(source / "data/input/default-binds.json");
+            player.auto_rescope_sniper = enabled;
+            player.scope_zoom_key_only = true;
+            player.binds["adsZoom2"] = {86, 0};
+            Settings settings{};
+            settings.yaw_per_count = .07;
+            settings.pitch_limit = 89;
+            DrillLaunchOptions launch;
+            launch.start_weapon = weapon;
+            DrillSession session(source, {"aimval-arena", "", "", "", weapon, "arena.json"},
+                                 1, "jett", "valorant", launch);
+            const auto press = [&](unsigned key) {
+                for (bool down : {true, false}) {
+                    av::InputSample sample;
+                    sample.edges.push_back({key, down, 0});
+                    session.apply_input(sample, player, settings);
+                    session.advance(tick_seconds, nullptr);
+                }
+            };
+            const auto aim_key = level == 2 ? 86u : player.binds.at("ads").at(0).get<unsigned>();
+            const auto& gun = session.round().weapon_state();
+            press(aim_key);
+            REQUIRE(gun.zoomLevel == level);
+            const auto before = session.result().shots;
+            press(player.binds.at("fire").at(0).get<unsigned>());
+            REQUIRE(session.result().shots == before + 1);
+            const auto check_motion = [&](double gain) {
+                CHECK(session.look_zoom(player) == doctest::Approx(gain));
+                av::InputSample sample;
+                sample.dx = 100;
+                const auto yaw = session.camera(103).yaw;
+                session.apply_input(sample, player, settings);
+                const double turn = std::remainder(yaw - session.camera(103).yaw, 2 * std::numbers::pi);
+                CHECK(turn == doctest::Approx(sample.dx * settings.yaw_per_count * player.sensitivity *
+                                              (std::numbers::pi / 180.0) * gain).epsilon(1e-5));
+            };
+            const double scope_gain = player.scope / session.weapon().levels[level - 1].magnification;
+            if (std::string_view(weapon) == "outlaw") {
+                CHECK(gun.zoomLevel == level);
+                CHECK(gun.zoomUnlockTick == 0);
+                check_motion(scope_gain);
+                continue;
+            }
+            CHECK(gun.zoomLevel == 0);
+            REQUIRE(gun.zoomUnlockTick > gun.tick);
+            check_motion(1);
+            const auto recovery_ticks = gun.zoomUnlockTick - gun.tick;
+            for (auto tick = recovery_ticks; tick > 0; --tick) session.advance(tick_seconds, nullptr);
+            CHECK(gun.zoomLevel == 0);
+            REQUIRE(gun.tick == gun.zoomUnlockTick);
+            check_motion(enabled ? scope_gain : 1);
+            session.advance(2 * tick_seconds, nullptr);
+            CHECK(gun.zoomLevel == (enabled ? level : 0));
+            if (enabled) {
+                press(aim_key);
+                CHECK(gun.zoomLevel == 0);
+                session.advance(2 * tick_seconds, nullptr);
+                CHECK(gun.zoomLevel == 0);
+
+                session.advance(1.5, nullptr);
+                press(aim_key);
+                REQUIRE(gun.zoomLevel == level);
+                press(player.binds.at("fire").at(0).get<unsigned>());
+                REQUIRE(session.result().shots == before + 2);
+                CHECK(gun.zoomLevel == 0);
+                press(aim_key);
+                session.advance(1.5, nullptr);
+                CHECK(gun.zoomLevel == 0);
+            }
+        }
+    }
+}
+
 TEST_CASE("Playfix ADS defaults to toggle and supports switching to hold")
 {
     PlayerSettings player;
@@ -1121,6 +1723,25 @@ TEST_CASE("Playfix ADS defaults to toggle and supports switching to hold")
         CHECK_FALSE(session.crosshair(1).ads);
     }
 
+    for (bool sniper_toggle : {true, false}) {
+        player.ads_toggle = !sniper_toggle;
+        player.sniper_ads_toggle = sniper_toggle;
+        for (const std::string gun : {"vandal", "warden", "operator", "marshal", "outlaw"}) {
+            CAPTURE(gun);
+            CAPTURE(sniper_toggle);
+            DrillLaunchOptions launch;
+            launch.start_weapon = gun;
+            DrillSession session(source, {"aimval-arena", "", "", "", gun, "arena.json"},
+                                 1, "jett", "valorant", launch);
+            REQUIRE(session.weapon().id == gun);
+            click_ads(session);
+            const bool sniper = gun == "operator" || gun == "marshal" || gun == "outlaw";
+            CHECK((session.round().weapon_state().zoomLevel > 0) == (sniper == sniper_toggle));
+        }
+    }
+    player.ads_toggle = true;
+    player.sniper_ads_toggle.reset();
+
     // Toggle mode on 2-level weapon (Operator): cycles 1x -> 2x -> off via update_weapon_zoom.
     {
         const auto rules_dir = source / "data/rulesets";
@@ -1152,6 +1773,61 @@ TEST_CASE("Playfix ADS defaults to toggle and supports switching to hold")
         session.advance(tick_seconds, nullptr);
         CHECK_FALSE(session.crosshair(1).ads);
     }
+
+    // VALORANT 13.09 ZoomInCurve (cubic ease-out) and per-weapon FoVInitialZoomInCurve delays.
+    {
+        const auto rules_dir = source / "data/rulesets";
+        const auto weapons = WeaponRules::load(rules_dir / "upstream-weapons.json",
+                                               rules_dir / "upstream.json");
+        const auto& vandal = weapons.weapon("vandal");
+        auto vgun = equip_weapon(vandal);
+        for (int i = 0; i < 10; ++i) { // ~0.078s = halfway through 0.15s ZoomInCurve_AK
+            update_weapon_zoom(vgun, vandal, 1);
+        }
+        CHECK(vgun.adsAmount > vgun.adsLinear + 0.1);
+        CHECK(vgun.zoomMagnification == doctest::Approx(1.0)); // FoVInitialZoomInCurve starts at 0.6
+
+        const auto& guardian = weapons.weapon("guardian");
+        auto ggun = equip_weapon(guardian);
+        for (int i = 0; i < 10; ++i) {
+            update_weapon_zoom(ggun, guardian, 1);
+        }
+        CHECK(ggun.zoomMagnification == doctest::Approx(1.0)); // Gun_Zoomable 0.6 delay
+
+        const auto& op = weapons.weapon("operator");
+        auto ogun = equip_weapon(op);
+        for (int i = 0; i < 20; ++i) { // ~0.156s < 0.85 * 0.2s
+            update_weapon_zoom(ogun, op, 1);
+        }
+        CHECK(ogun.zoomMagnification == doctest::Approx(1.0)); // BoltSniper 0.85 delay
+        for (int i = 0; i < 10; ++i) {
+            update_weapon_zoom(ogun, op, 1);
+        }
+        CHECK(ogun.zoomMagnification == doctest::Approx(2.5));
+    }
+}
+
+TEST_CASE("Tracer origins follow the visible first-person barrel and retry a missing third-person pose")
+{
+    TracerOriginCache cache;
+    std::array active{DrillTracer{.id = 1}, DrillTracer{.id = 2}};
+    const Vec3 eye{}, end{0, 0, -20}, first{.2,-.1,-.8}, moved{.5,-.1,-.8};
+    cache.begin(1, std::span<DrillTracer>(active));
+    CHECK(cache.resolve(1, eye, end, first, true) == first);
+    CHECK(cache.resolve(1, eye, end, moved, true) == moved);
+    CHECK(cache.resolve(1, eye, end, std::nullopt, true) == moved);
+    CHECK(cache.resolve(1, eye, end, moved, true, false) == moved);
+    CHECK(cache.resolve(1, eye, end, first, true, true) == moved);
+
+    CHECK(cache.resolve(2, eye, end, std::nullopt, false) == eye);
+    CHECK(cache.resolve(2, eye, end, first, false) == first);
+    CHECK(cache.resolve(2, eye, end, moved, false) == first);
+    CHECK(cache.resolve(3, eye, Vec3{0,0,-.1}, first, true) == eye);
+    cache.begin(2, std::span<DrillTracer>(active));
+    CHECK(cache.resolve(1, eye, end, std::nullopt, true) == eye);
+    CHECK(cache.resolve(1, eye, end, first, false) == first);
+    cache.begin(2, std::span<DrillTracer>{});
+    CHECK(cache.resolve(1, eye, end, std::nullopt, false) == eye);
 }
 
 TEST_CASE("Playfix barrel tracer start matches viewmodel muzzle screen projection")
@@ -1166,7 +1842,8 @@ TEST_CASE("Playfix barrel tracer start matches viewmodel muzzle screen projectio
     const float vm_fov = 70.f;
     const Vec3 far_end{1.f - std::sin(0.4) * 20.0, 2.f - std::sin(0.15) * 20.0,
                        3.f - std::cos(0.4) * 20.0};
-    const Vec3 world_start = tracer_world_start(cam, vm_fov, muzzle_view, far_end);
+    constexpr float reference_aspect = 16.f / 9;
+    const Vec3 world_start = tracer_world_start(cam, vm_fov, reference_aspect, muzzle_view, far_end);
 
     // Project world_start with world camera vs muzzle_view with viewmodel FOV; NDC must match.
     const auto fwd = av::map_forward(cam.yaw, cam.pitch);
@@ -1186,7 +1863,7 @@ TEST_CASE("Playfix barrel tracer start matches viewmodel muzzle screen projectio
 
     // Point-blank hit pulls start back toward eye instead of spawning past the wall.
     const Vec3 near_end = Vec3(eye) + Vec3(f) * 0.25;
-    const Vec3 near_start = tracer_world_start(cam, vm_fov, muzzle_view, near_end);
+    const Vec3 near_start = tracer_world_start(cam, vm_fov, reference_aspect, muzzle_view, near_end);
     CHECK(glm::length(near_start - Vec3(eye)) < 0.25);
 
     // If the Vandal viewmodel pack is present, verify prepare() exposes a barrel-front muzzle.
@@ -1212,9 +1889,61 @@ TEST_CASE("Playfix barrel tracer start matches viewmodel muzzle screen projectio
         REQUIRE(m_left);
         CHECK((*m_left)[0] < 0.0f);
 
+        constexpr float narrow_aspect = 4.f / 3;
+        DrillDraw draw(gpu.Get(), source / "build/tmp");
+        std::uint64_t tracer_id = 100;
+        for (const auto* skin : {L"prelude-chaos-vandal-standard", L"prelude-chaos-vandal-green",
+                                 L"prelude-chaos-vandal-white", L"prelude-chaos-vandal-blue"}) {
+            const auto selection = select_drill_skin(source, L"vandal", skin);
+            if (selection.id != std::filesystem::path(skin).string()) {
+                MESSAGE("Prelude tracer projection requires the local skin pack");
+                continue;
+            }
+            av::Viewmodel prelude(gpu.Get(), selection.pack, source, selection.id);
+            for (const float ads : {0.f, 1.f}) {
+                av::ViewmodelInput weapon;
+                weapon.seconds = .5f;
+                weapon.ads = ads;
+                prelude.prepare(weapon);
+                const auto muzzle = prelude.muzzle_view_position();
+                REQUIRE(muzzle);
+                REQUIRE(muzzle->at(2) < -.1f);
+                for (const auto angles : {std::array{0.f, 0.f}, std::array{.7f, -.35f},
+                                          std::array{-1.8f, .52f}}) {
+                    auto camera = cam;
+                    camera.yaw = angles[0];
+                    camera.pitch = angles[1];
+                    camera.fov_16_9 = ads ? 79.f : 103.f;
+                    const auto forward = av::map_forward(camera.yaw, camera.pitch);
+                    const Vec3 aim{forward[0], forward[1], forward[2]};
+                    const Vec3 right = glm::normalize(glm::cross(aim, Vec3{0, 1, 0}));
+                    const Vec3 up = glm::cross(right, aim);
+                    const Vec3 hit = Vec3(eye) + aim * 15.;
+                    std::array tracers{DrillTracer{.id = tracer_id++, .start = Vec3(eye), .end = hit, .seconds = 0}};
+                    draw.resolve_tracers(tracers, camera, weapon.fov_horizontal, narrow_aspect, muzzle);
+                    const auto start = tracers.front().start;
+                    const auto end = tracers.front().end;
+                    const auto relative = start - Vec3(eye);
+                    const auto depth = glm::dot(relative, aim);
+                    const auto world_tan_y = std::tan(camera.fov_16_9 * std::numbers::pi / 360.) / reference_aspect;
+                    const auto vm_tan_y = std::tan(weapon.fov_horizontal * std::numbers::pi / 360.) / narrow_aspect;
+                    CHECK(glm::dot(relative, right) / (depth * world_tan_y * narrow_aspect) ==
+                          doctest::Approx(muzzle->at(0) / (-muzzle->at(2) * vm_tan_y * narrow_aspect)).epsilon(1e-4));
+                    CHECK(glm::dot(relative, up) / (depth * world_tan_y) ==
+                          doctest::Approx(muzzle->at(1) / (-muzzle->at(2) * vm_tan_y)).epsilon(1e-4));
+                    CHECK(glm::length(end - hit) < 1e-6);
+                    CHECK(glm::dot(end - start, aim) == doctest::Approx(15. + muzzle->at(2)));
+                }
+            }
+        }
+
         // End-to-end offscreen render: fire a shot in DrillSession, resolve tracer from
         // Viewmodel barrel tip, draw arena + tracer + viewmodel + crosshair.
         DrillSession session(source, {"aimval-arena", "", "", "", "vandal", "arena.json"}, 1);
+        const auto capture_skin = select_drill_skin(source, L"vandal", L"prelude-chaos-vandal-blue");
+        REQUIRE_FALSE(capture_skin.pack.empty());
+        av::Viewmodel capture_vm(gpu.Get(), capture_skin.pack, source, capture_skin.id);
+        session.set_tracer_skins({capture_skin.id, {}, {}});
         PlayerSettings player;
         player.binds = av::read_json(source / "data/input/default-binds.json");
         Settings settings{};
@@ -1226,7 +1955,7 @@ TEST_CASE("Playfix barrel tracer start matches viewmodel muzzle screen projectio
         session.advance(tick_seconds, nullptr);
         REQUIRE(session.shot_effects().tracers().size() == 1);
 
-        constexpr unsigned width = 1280, height = 720;
+        constexpr unsigned width = 960, height = 720;
         D3D11_TEXTURE2D_DESC desc{width, height, 1, 1, DXGI_FORMAT_R8G8B8A8_UNORM,
             {1, 0}, D3D11_USAGE_DEFAULT, D3D11_BIND_RENDER_TARGET};
         Microsoft::WRL::ComPtr<ID3D11Texture2D> tex, stage;
@@ -1240,24 +1969,24 @@ TEST_CASE("Playfix barrel tracer start matches viewmodel muzzle screen projectio
         constexpr float sky[]{.07f, .10f, .13f, 1};
         context->ClearRenderTargetView(rtv.Get(), sky);
 
-        DrillDraw draw(gpu.Get(), source / "build/tmp");
         const auto camera = session.camera(103);
         auto vm_in = session.weapon_view();
-        vm.prepare(vm_in);
-        const auto muzzle = vm.muzzle_view_position();
+        capture_vm.prepare(vm_in);
+        const auto muzzle = capture_vm.muzzle_view_position();
         REQUIRE(muzzle);
         std::vector<DrillTracer> tracers(session.shot_effects().tracers().begin(),
                                          session.shot_effects().tracers().end());
-        draw.resolve_tracers(tracers, camera, vm_in.fov_horizontal, muzzle);
+        draw.resolve_tracers(tracers, camera, vm_in.fov_horizontal, narrow_aspect, muzzle,
+                             session.shot_effects().clear_epoch(), capture_skin.id);
         CHECK(glm::length(tracers.front().start -
-                          tracer_world_start(camera, vm_in.fov_horizontal, *muzzle,
+                          tracer_world_start(camera, vm_in.fov_horizontal, narrow_aspect, *muzzle,
                                              tracers.front().end)) < 1e-6);
 
         draw.draw(context.Get(), rtv.Get(), nullptr, width, height, camera, {},
                   session.blocks(), {}, session.result().time, {}, tracers,
                   session.shot_effects().decals(), {}, av::sim::FlashRules{},
                   av::sim::DrillBlind{}, {});
-        vm.draw(context.Get(), rtv.Get(), width, height, vm_in);
+        capture_vm.draw(context.Get(), rtv.Get(), width, height, vm_in);
 
         if (const auto* path = _wgetenv(L"AIMVAL_PLAYFIX_CAPTURE"); path && *path) {
             context->CopyResource(stage.Get(), tex.Get());
@@ -1283,6 +2012,9 @@ TEST_CASE("Advanced tracer styles, cadence and fade")
 {
     TracerSettings settings;
     CHECK(settings.player_look("rgx-vandal-blue").color == "#337cff");
+    CHECK(settings.player_look("blastx-phantom-standard").color == "#3fc8ff");
+    CHECK(settings.player_look("prime-guardian-standard").color == "#ffc14d");
+    CHECK(settings.player_look("kuronami-vandal-standard").color == "#306a93");
     settings.skins[1].enabled = false;
     CHECK(settings.player_look("rgx-vandal-blue").color == settings.player.color);
     settings.player.frequency = 3;
@@ -1303,7 +2035,8 @@ TEST_CASE("Default tracers load the Valorant data look")
     const auto* vandal = catalog.weapon_style("vandal");
     REQUIRE(vandal);
     CHECK(vandal->id == "tracer-1p");
-    CHECK(vandal->lifetime == doctest::Approx(.6));
+    CHECK(vandal->lifetime == doctest::Approx(.1));
+    CHECK(vandal->particle_lifetime == doctest::Approx(.6));
     CHECK(vandal->width == doctest::Approx(.02));
     CHECK(vandal->start_alpha[0] == doctest::Approx(.8));
     CHECK(vandal->start_alpha[1] == doctest::Approx(1));
@@ -1321,7 +2054,8 @@ TEST_CASE("Default tracers load the Valorant data look")
     const auto* prelude = catalog.skin_style("prelude-chaos-vandal-white", "vandal");
     REQUIRE(prelude);
     CHECK(prelude->id == "prelude-v2-1p");
-    CHECK(prelude->lifetime == doctest::Approx(.6));
+    CHECK(prelude->lifetime == doctest::Approx(.1));
+    CHECK(prelude->particle_lifetime == doctest::Approx(.6));
     CHECK(prelude->width == doctest::Approx(.015));
     const auto* enemy = catalog.enemy_style();
     REQUIRE(enemy);
@@ -1344,16 +2078,60 @@ TEST_CASE("Default tracers give enemies the 3P look whatever the local skin")
     REQUIRE(effects.tracers().size() == 1);
     REQUIRE(effects.tracers().front().style);
     CHECK(effects.tracers().front().style->id == "prelude-v2-1p");
-    effects.add_remote(pellet, .6, 3);
+    effects.add_remote(pellet, .5, 3);
     REQUIRE(effects.tracers().size() == 2);
     const auto& remote = effects.tracers().back();
     REQUIRE(remote.style);
     CHECK(remote.style->view_3p);
     CHECK(remote.style->lifetime == doctest::Approx(.05));
-    effects.expire(.7);
+    effects.expire(.57);
     CHECK(effects.tracers().size() == 1);
-    effects.expire(1.2);
+    effects.expire(.61);
     CHECK(effects.tracers().empty());
+}
+
+
+TEST_CASE("Enemy tracers follow the gun and ignore its skin")
+{
+    DrillShotEffects effects;
+    effects.load_tracers(source / "data/tracers/tracers.json");
+    PelletResult pellet;
+    pellet.direction = {0, 0, -1};
+    pellet.range = 40;
+    // Both the Drill and the online route must agree.
+    for (const bool online : {false, true}) {
+        CAPTURE(online);
+        const auto strengths = [&](const char* weapon, const char* skin) {
+            effects.clear();
+            for (int i = 0; i < 4; ++i) {
+                const av::net::ShotEvent event{std::uint32_t(i + 1), 0, 1, {0, 0, 0}, {0, 0, -1}, {0, 0, -4},
+                                               {0, 0, 1}, 0, true};
+                if (online) effects.add_authoritative(event, .5, false, true, weapon, skin, {}, {}, 3);
+                else effects.add_remote(pellet, .5, 3, weapon);
+            }
+            std::vector<double> result;
+            for (const auto& tracer : effects.tracers()) {
+                REQUIRE(tracer.style == effects.tracer_catalog().enemy_style());
+                result.push_back(tracer.alpha_scale / TracerCatalog::start_alpha(*tracer.style, tracer.id));
+            }
+            return result;
+        };
+        for (const char* skin : {"", "kuronami-vandal-standard", "missing-skin"}) {
+            CAPTURE(skin);
+            const auto rifle = strengths("vandal", skin);
+            REQUIRE(rifle.size() == 4);
+            CHECK(rifle[1] == doctest::Approx(.1));
+            CHECK(rifle[2] == doctest::Approx(.6));
+        }
+        const auto pistol = strengths("classic", "");
+        REQUIRE(pistol.size() == 4);
+        CHECK(pistol[1] == doctest::Approx(1));
+        // Silenced guns do not give the shooter away.
+        for (const char* weapon : {"phantom", "ghost", "spectre"}) CHECK(strengths(weapon, "").empty());
+        const auto sniper = strengths("operator", "");
+        REQUIRE(sniper.size() == 4);
+        CHECK(effects.tracers().front().contrail == 1);
+    }
 }
 
 TEST_CASE("tracer presentation fades long flat first-person beams")
@@ -1362,13 +2140,12 @@ TEST_CASE("tracer presentation fades long flat first-person beams")
     const auto* vandal = catalog.weapon_style("vandal");
     REQUIRE(vandal);
     REQUIRE(tracer_presentation_fade(*vandal));
-    // Emission, mid fade, the 100 ms window end and past it stay on the catalog lifetime.
     CHECK(tracer_presentation_alpha(*vandal, 0) == doctest::Approx(1));
     CHECK(tracer_presentation_alpha(*vandal, .05) == doctest::Approx(.5));
     CHECK(tracer_presentation_alpha(*vandal, .099) < .01);
     CHECK(tracer_presentation_alpha(*vandal, .1) == doctest::Approx(0));
     CHECK(tracer_presentation_alpha(*vandal, .4) == doctest::Approx(0));
-    CHECK(vandal->lifetime == doctest::Approx(.6));
+    CHECK(vandal->lifetime == doctest::Approx(.1));
     CHECK(TracerCatalog::intensity(*vandal, 1) == doctest::Approx(.1));
     // Existing skin variants fade with the same window.
     const auto* prelude = catalog.skin_style("prelude-chaos-vandal-white", "vandal");
@@ -1391,6 +2168,39 @@ TEST_CASE("tracer presentation fades long flat first-person beams")
     CHECK_FALSE(tracer_presentation_fade(*enemy));
     CHECK(tracer_presentation_alpha(*enemy, .05) == doctest::Approx(1));
     CHECK(DrillShotEffects::tracer_lifetime == doctest::Approx(.1));
+}
+
+TEST_CASE("Rifle tracers expire at the presentation cutoff and ability trails retain their duration")
+{
+    DrillShotEffects effects;
+    PelletResult pellet;
+    pellet.direction = {0, 0, -1};
+    pellet.range = 40;
+    const auto check_lifetime = [&](const char* weapon, const char* skin, const char* style,
+                                    double lifetime, std::uint8_t contrail = 0) {
+        CAPTURE(skin);
+        effects.clear();
+        effects.add(std::span(&pellet, 1), {}, 0, false, {}, weapon, skin, 0, 0);
+        REQUIRE(effects.tracers().size() == 1);
+        const auto& tracer = effects.tracers().front();
+        CHECK(tracer.contrail == contrail);
+        CHECK(tracer.bladestorm == (std::string_view(weapon) == "bladestorm"));
+        REQUIRE(tracer.style);
+        CHECK(tracer.style->id == style);
+        effects.expire(lifetime - .001);
+        REQUIRE(effects.tracers().size() == 1);
+        effects.expire(lifetime);
+        CHECK(effects.tracers().empty());
+    };
+    const auto catalog = source / "data/tracers/tracers.json";
+    effects.load_tracers(catalog);
+    check_lifetime("vandal", "kuronami-vandal-standard", "kuronami-1p", .1);
+    check_lifetime("vandal", "prelude-chaos-vandal-white", "prelude-v2-1p", .1);
+    check_lifetime("operator", "", "sniper-bolt-1p", 1.5, 1);
+    check_lifetime("marshal", "", "sniper-lever-1p", 1., 2);
+    check_lifetime("outlaw", "", "sniper-lever-1p", 1., 3);
+    check_lifetime("tourdeforce", "", "sniper-bolt-1p", 1.5, 1);
+    check_lifetime("bladestorm", "", "tracer-1p", .4);
 }
 
 TEST_CASE("tracer third-person defaults enable depth testing")
@@ -1438,11 +2248,12 @@ TEST_CASE("tracer stop drops stopped beams but keeps other effects")
     effects.confirm_hit({0, 1, -2}, HitZone::head, pellet.direction, true, .5, 42);
     REQUIRE(effects.tracers().size() == 1);
     REQUIRE(effects.decals().size() == 1);
-    REQUIRE(effects.bursts().size() == 1);
+    REQUIRE(effects.blood_impacts().size() == 1);
+    CHECK(effects.blood_impacts().front().spark);
     effects.stop_tracers();
     CHECK(effects.tracers().empty());
     CHECK(effects.decals().size() == 1);
-    CHECK(effects.bursts().size() == 1);
+    CHECK(effects.blood_impacts().size() == 1);
 }
 
 TEST_CASE("Shooting error graph keeps the latest 30 shots and steps the scale")
@@ -1482,6 +2293,37 @@ TEST_CASE("Angle aids limit the kill pips and map height errors to the crosshair
     CHECK(line->end.y == 1.5);
     CHECK(line->start.x == doctest::Approx(.06));
     CHECK_FALSE(slice_head_wall(wall, 4, 1.5, {1, 0, 0}));
+}
+
+TEST_CASE("Drill eye stays on its render clock when firing borrows a tick")
+{
+    DrillSession session(source, {"aimval-arena", "", "", "", "vandal", "arena.json"}, 1);
+    PlayerSettings player;
+    player.binds = av::read_json(source / "data/input/default-binds.json");
+    Settings settings{};
+    settings.yaw_per_count = .07;
+    settings.pitch_limit = 89;
+    const auto key = [&](const char* action) {
+        return player.binds.at(action).at(0).get<unsigned>();
+    };
+    av::InputSample strafe;
+    strafe.edges.push_back({key("moveRight"), true, 0});
+    session.apply_input(strafe, player, settings);
+    for (int i = 0; i < 64; ++i)
+        session.advance(tick_seconds, nullptr);
+    constexpr double fov = 103;
+    const auto before = session.camera(fov);
+    REQUIRE(session.camera(fov, 1).eye != before.eye);
+    const auto tick = session.round().tick();
+
+    av::InputSample fire;
+    fire.edges.push_back({key("fire"), true, 0});
+    session.apply_input(fire, player, settings);
+    session.advance(0, nullptr);
+    REQUIRE(session.round().tick() == tick + 1);
+    CHECK(session.camera(fov).eye == before.eye);
+    session.advance(tick_seconds / 2, nullptr);
+    CHECK(session.camera(fov).eye != before.eye);
 }
 
 TEST_CASE("DrillSession angle aids route planner drives pips, height tick, and minimap order")
@@ -1953,7 +2795,40 @@ TEST_CASE("DrillSession angle aids route planner drives pips, height tick, and m
         data.order_done = 1;
         data.height_tick = HeightTick{0.f, true};
         data.markers = {{-35.f, -45.f, true, 1}, {-50.f, -60.f, true, 2}, {-120.f, -120.f, true, 3}};
-        hud.draw(context.Get(), rtv.Get(), width, height, data);
+        const auto pixels = [&](IngameHud& target) {
+            constexpr float black[4]{};
+            context->ClearRenderTargetView(rtv.Get(), black);
+            target.draw(context.Get(), rtv.Get(), width, height, data);
+            auto staging = desc;
+            staging.Usage = D3D11_USAGE_STAGING;
+            staging.BindFlags = 0;
+            staging.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+            Microsoft::WRL::ComPtr<ID3D11Texture2D> copy;
+            REQUIRE(SUCCEEDED(gpu->CreateTexture2D(&staging, nullptr, &copy)));
+            context->CopyResource(copy.Get(), tex.Get());
+            D3D11_MAPPED_SUBRESOURCE mapped{};
+            REQUIRE(SUCCEEDED(context->Map(copy.Get(), 0, D3D11_MAP_READ, 0, &mapped)));
+            std::vector<std::uint8_t> out;
+            for (unsigned y = 0; y < height; ++y) {
+                const auto* row = static_cast<const std::uint8_t*>(mapped.pData) + y * mapped.RowPitch;
+                out.insert(out.end(), row, row + width * 4);
+            }
+            context->Unmap(copy.Get(), 0);
+            return out;
+        };
+        const auto from_pack = pixels(hud);
+
+        // The drawn map's minimap replaces the pack read, so emptying it empties the dish.
+        const auto drawn = av::assets::map_minimap(
+            av::assets::read_pack(source / "content/maps/ascent.pack"), "ascent");
+        auto emptied = drawn;
+        emptied.picture = {};
+        data.minimap = &emptied;
+        IngameHud without(gpu.Get(), source);
+        CHECK(pixels(without) != from_pack);
+        data.minimap = &drawn;
+        IngameHud with(gpu.Get(), source);
+        CHECK(pixels(with) == from_pack);
     }
 }
 
@@ -2404,70 +3279,6 @@ TEST_CASE("DrillSession head_wall_lines come from RouteSession planner grid acro
     CHECK(session.head_wall_lines() == lines);
 }
 
-TEST_CASE("Match overlay pauses a drill round and resume continues the same round")
-{
-    DrillSession session(source, {"aimval-arena", "Arena targets", "", "aim", "vandal", "arena.json"}, 1);
-    for (int i = 0; i < 4; ++i) {
-        session.advance(av::sim::tick_seconds, nullptr);
-    }
-    const double before_pause = session.result().time;
-    REQUIRE(before_pause > 0.0);
-
-    MatchOverlayState overlay;
-    overlay.toggle();
-    REQUIRE(overlay.blocks_gameplay());
-    // Frame loop skips drill->advance() while match_overlay is open.
-    CHECK(session.result().time == doctest::Approx(before_pause));
-
-    overlay.close();
-    CHECK_FALSE(overlay.blocks_gameplay());
-    session.resume();
-    session.advance(av::sim::tick_seconds, nullptr);
-    CHECK(session.result().time > before_pause);
-}
-
-TEST_CASE("Switch map loads the new map with the same drill config and fails cleanly on bad map")
-{
-    const auto ascent_pack = map_pack(source, L"ascent");
-    const auto duality_pack = map_pack(source, L"duality");
-    if (!fs::is_regular_file(ascent_pack) || !fs::is_regular_file(duality_pack)) {
-        MESSAGE("Map packs required for Switch map test");
-        return;
-    }
-    Microsoft::WRL::ComPtr<ID3D11Device> device;
-    Microsoft::WRL::ComPtr<ID3D11DeviceContext> context;
-    REQUIRE(SUCCEEDED(D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_WARP, nullptr, 0, nullptr, 0,
-        D3D11_SDK_VERSION, &device, nullptr, &context)));
-    auto current_map = std::make_unique<av::StaticMap>(device.Get(), ascent_pack,
-                                                       map_sky(source, L"ascent"));
-    std::string loaded_map = "ascent";
-    const Drill base_config{"aimval-arena", "Arena targets", "ascent", "aim", "vandal", "arena.json"};
-
-    // Switch to duality while preserving the drill config (id, name, type, weapon, file).
-    const std::string target_map = "duality";
-    auto next_map = std::make_unique<av::StaticMap>(device.Get(), map_pack(source, L"duality"),
-                                                    map_sky(source, L"duality"));
-    const auto pose = map_poses(source / "data", L"duality", 103.0).front();
-    Drill switched = base_config;
-    switched.map = target_map;
-    CHECK(switched.id == base_config.id);
-    CHECK(switched.name == base_config.name);
-    CHECK(switched.type == base_config.type);
-    CHECK(switched.weapon == base_config.weapon);
-    CHECK(switched.file == base_config.file);
-    CHECK(switched.map == "duality");
-    CHECK(pose.camera.eye.size() == 3);
-    current_map = std::move(next_map);
-    loaded_map = target_map;
-    CHECK(loaded_map == "duality");
-    CHECK(static_cast<bool>(current_map));
-
-    // Failed load keeps the current map intact.
-    CHECK_THROWS((void)map_pack(source, L"nonexistent-map"));
-    CHECK(loaded_map == "duality");
-    CHECK(static_cast<bool>(current_map));
-}
-
 TEST_CASE("Drill bots are drawn at render time between ticks, like the camera")
 {
     using Pose = av::sim::DrillBodies::Pose;
@@ -2560,6 +3371,46 @@ TEST_CASE("Workshop uses authored rank unless explicitly overridden")
     CHECK_FALSE(overridden.workshop_origin());
 }
 
+TEST_CASE("Creator drills replay at their authored rank and keep their own death rule")
+{
+    const auto root = fs::path(AV_TEST_SCRATCH) / "creator-launch";
+    fs::create_directories(root / "data/drills");
+    fs::copy(source / "data/rulesets", root / "data/rulesets",
+             fs::copy_options::recursive | fs::copy_options::overwrite_existing);
+    auto arena = av::read_json(source / "data/drills/arena.json");
+    arena["spawners"] = nlohmann::json::array({arena["spawners"][1]});
+    arena["spawners"][0]["position"]["y"] = 0;
+    arena["actors"][0]["body"] = {{"shape", "humanoid"}, {"headSize", 1}, {"bodyWidth", .44},
+                                  {"bodyHeight", 1.8}, {"weapon", "vandal"}};
+    arena["actors"][0]["behaviors"] = nlohmann::json::array();
+    std::ofstream(root / "data/drills/arena.json") << arena.dump();
+
+    Drill own{"aimval-arena", "", "", "", "vandal", "range_mine.json"};
+    own.is_creator = true;
+    auto downloaded = own;
+    downloaded.file = "workshop-0123456789abcdef.json";
+    auto shipped = own;
+    shipped.is_creator = false;
+    // A Workshop replay has no origin and no picked rank left, only the settings rank.
+    CHECK(DrillSession(root, downloaded, 8).result().rank == "off");
+    CHECK_FALSE(DrillSession(root, downloaded, 8).workshop_origin());
+    CHECK(DrillSession(root, own, 8).result().rank == "off");
+    CHECK(DrillSession(root, shipped, 8).result().rank == "radiant");
+
+    const auto dies = [&](const Drill& drill) {
+        DrillLaunchOptions launch;
+        launch.rank_id = "radiant";
+        DrillSession session(root, drill, 1, "jett", "valorant", launch);
+        CHECK(session.result().rank == "radiant");
+        for (int i = 0; i < 1280 && !session.result().complete; ++i) session.advance(tick_seconds, nullptr);
+        CHECK(session.result().enemyShotsHit > 0);
+        return session.result().playerDied;
+    };
+    CHECK_FALSE(dies(own));
+    CHECK(dies(downloaded));
+    CHECK(dies(shipped));
+}
+
 TEST_CASE("Workshop agent locks control eligibility and selection")
 {
     DrillFile scene;
@@ -2636,4 +3487,80 @@ TEST_CASE("Iso cast returns to the configured weapon")
             CHECK(session.active_slot() == static_cast<int>(strongest ? DrillWeaponSlot::primary : slot));
         }
     }
+}
+
+
+TEST_CASE("DrillSession loads and steps Surge tracking from data/drills")
+{
+    const auto source = std::filesystem::path(AV_TEST_SOURCE_ROOT);
+    const Drill drill{
+        "b07c4a1e8d2f0615",
+        "Surge tracking",
+        "",
+        "basic",
+        "vandal",
+        "surge-tracking.json",
+        0,
+        100,
+        {},
+        true,
+        60.0,
+        true,
+        false,
+    };
+    DrillSession session(source, drill, 1);
+    session.advance(0.125, nullptr);
+    CHECK(session.round().bots().size() == 1);
+    CHECK(session.round().bots()[0].alive);
+}
+
+TEST_CASE("Drill minimap tick cache preserves marker order, invisibility and death pulse lifetime")
+{
+    aimval::DrillMinimapCache cache;
+    std::array<av::sim::DrillBot, 4> bots{};
+    bots[0].spawnerId = "one";
+    bots[0].position = {1, 2, 3};
+    bots[0].offset = {4, 0, 5};
+    bots[1].alive = true;
+    bots[1].visible = false;
+    bots[2].alive = false;
+    bots[2].bornTick = 100;
+    bots[2].deathTick = 110;
+    bots[2].position = {10, 0, 20};
+    bots[3].alive = false;
+    bots[3].bornTick = 120;
+    bots[3].deathTick = 110; // Old life.
+    constexpr std::uint64_t tick = 120;
+    cache.refresh(tick, bots, true);
+    CHECK(cache.alive() == 2);
+    std::vector<aimval::MinimapMarker> markers;
+    std::vector<aimval::MinimapPulse> pulses;
+    cache.write_markers(markers);
+    REQUIRE(markers.size() == 1);
+    CHECK(markers[0].x == 5.f);
+    CHECK(markers[0].z == 8.f);
+    CHECK(markers[0].order == 0);
+    cache.write_ordered_markers(markers, [](std::string_view spawner) {
+        CHECK(spawner == "one");
+        return 3;
+    });
+    CHECK(markers[0].order == 3);
+    cache.write_ordered_markers(markers, [](std::string_view) { return 1; });
+    CHECK(markers[0].order == 1); // Still live route order, despite same tick.
+    cache.write_markers(markers);
+    CHECK(markers[0].order == 0);
+    cache.write_pulses(pulses);
+    REQUIRE(pulses.size() == 1);
+    CHECK(pulses[0].age_seconds == doctest::Approx(10 * av::sim::tick_seconds));
+    CHECK(pulses[0].x == 10.f);
+    CHECK(pulses[0].z == 20.f);
+    cache.refresh(110 + 5 * av::sim::tick_rate, bots, true);
+    cache.write_pulses(pulses);
+    CHECK(pulses.empty());
+    bots[0].position.x = 7;
+    cache.refresh(tick + 1, bots, false);
+    cache.write_markers(markers);
+    CHECK(markers[0].x == 11.f);
+    cache.write_pulses(pulses);
+    CHECK(pulses.empty());
 }

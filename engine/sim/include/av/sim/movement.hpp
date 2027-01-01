@@ -53,6 +53,7 @@ struct PlayerState {
     double landSlowIntensity = 0;
     std::int8_t hitTagType = -1; // -1 none, 0 heavy, 1 light/far-shotgun, 2 wallpen.
     double hitTagElapsed = 0;
+    bool hitTagPostJump = false; // ForceModule_TagBase::IsInPostTagJump (MOVE_Falling while tagged).
     bool inKillVolume = false;
     // Rope traversal, ported from openVaim CnrSARj_.js: ropeT is metres along the cable,
     // ropeOx/Oy/Oz is the player's lateral offset that decays back onto it.
@@ -65,6 +66,8 @@ struct PlayerState {
     // Set by the last movement step for ability wall handling.
     bool hitWall = false;
     Vec3 wallNormal{};
+    Vec3 wedgedAt{};
+    int wedgedTicks = 0;
 };
 
 // What the HUD needs to draw the rope prompt. label points into the collision world.
@@ -81,10 +84,20 @@ inline constexpr std::array<std::array<double, 4>, 3> hitTagCurves{{
     {0.5, 0.7, 0.05695083, 0.772504},
     {0.35, 0.75, 0.0, 0.63453996},
 }};
+// ForceModule_TagBase::AboveMaxSpeedBraking (2.0 inherited by Light/ShotgunLongRange; 1.0 in Heavy/WallPen).
+inline constexpr std::array<double, 3> hitTagAboveMaxBraking{{1.0, 2.0, 1.0}};
 
+// ForceModule_TagBase::PostTagJumpDragFactor (0.85 inherited by Heavy/Light; 0.15 in WallPen).
+inline constexpr std::array<double, 3> hitTagPostJumpDrag{{0.85, 0.85, 0.15}};
+
+[[nodiscard]] std::int8_t bullet_hit_tag_type(std::string_view weaponId, bool wallbang,
+                                              double distanceMeters, std::size_t pelletIndex = 0,
+                                              bool buckyAlternate = false) noexcept;
 [[nodiscard]] double eval_tag_scale(std::int8_t tagType, double tagTime,
                                     std::span<const std::array<double, 4>> curves = hitTagCurves);
 [[nodiscard]] double tag_scale(const PlayerState& player);
+[[nodiscard]] double tag_above_max_braking(const PlayerState& player);
+[[nodiscard]] double tag_post_jump_drag(const PlayerState& player);
 void apply_hit_tag(PlayerState& player, int type);
 
 struct MovementPose {
@@ -128,7 +141,12 @@ struct MovementModifiers {
     double frictionMultiplier = 1;
     double brakingMultiplier = 1;
     std::optional<double> aboveMaxDecayOverride;
+    const Capsule* shape = nullptr;
+    std::optional<double> airAccel, airSpeedLimit, jumpVelocity;
     std::span<const MovementBlocker> blockers;
+    // An ability-specific airborne equivalent of weaponRunSpeed. Normal movement
+    // leaves this unset; High Gear removes excess sprint momentum in air.
+    std::optional<double> airborneRunSpeedOverride;
 };
 
 class MovementRules {
@@ -142,6 +160,7 @@ public:
                                                     std::string_view name);
     [[nodiscard]] static MovementRules from_json(const nlohmann::json& doc);
 
+    [[nodiscard]] MovementRules openvaim_rules2() const;
     [[nodiscard]] double weapon_run_speed(std::string_view id) const;
     // Readable rule value so settings and tests can confirm the selected ruleset.
     [[nodiscard]] bool min_friction_while_moving() const { return minFrictionWhileMoving_; }
@@ -154,6 +173,10 @@ public:
     void step(PlayerState& player, const MovementInput& input, const CollisionWorld& world,
               MovementModifiers modifiers) const;
     [[nodiscard]] MovementInput movement_input(const PlayerInput& input) const;
+    [[nodiscard]] double air_accel() const { return base_.accel * air_.accel; }
+    [[nodiscard]] double air_limit() const { return airSpeedLimit_; }
+    [[nodiscard]] double friction() const { return base_.friction; }
+    [[nodiscard]] double jump_height() const { return gravity_ > 0 ? launch_ * launch_ / (2 * gravity_) : 0; }
     [[nodiscard]] double gravity() const { return gravity_; }
     void step(PlayerState& player, const PlayerInput& input, const CollisionWorld& world,
               MovementModifiers modifiers) const;
@@ -203,12 +226,14 @@ private:
     // it never opposes active acceleration. The default keeps the upstream curve.
     bool minFrictionWhileMoving_ = true;
     double aboveMaxDecay_;
+    double landSlowAboveMaxDecay_ = 13;
     double launch_, gravity_, crouchHop_, airSpeedLimit_;
     double diagonalAngleCos_, counterSteerCos_, counterSteerMult_;
     double boostThreshold_, boostMultiplier_, airControl_, diagonalAxisMin_;
     double minFallForSlow_, landSlowDuration_;
     double crouchTransition_;
     double eyeStand_, eyeCrouch_;
+    bool tagCapOnly_ = false;
     double degreesPerCount_, pitchLimit_;
 };
 
@@ -216,6 +241,7 @@ private:
 class TickAccumulator {
 public:
     [[nodiscard]] int advance(double seconds);
+    [[nodiscard]] bool borrow();
     [[nodiscard]] double alpha() const { return remainder_ / tick_seconds; }
     void reset() { remainder_ = 0; }
 

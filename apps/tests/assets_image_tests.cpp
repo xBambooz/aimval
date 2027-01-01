@@ -3,7 +3,9 @@
 #include <doctest/doctest.h>
 #include <zstd.h>
 
+#include <barrier>
 #include <cstring>
+#include <future>
 
 namespace {
 
@@ -72,6 +74,34 @@ int bc4_first(const std::uint8_t* block)
 
 }
 
+TEST_CASE("concurrent Basis initialization and mixed codec callers produce stable output")
+{
+    constexpr std::size_t workers = 8;
+    std::barrier start(static_cast<std::ptrdiff_t>(workers));
+    std::vector<std::future<bool>> results;
+    for (std::size_t i = 0; i < workers; ++i) {
+        results.push_back(std::async(std::launch::async, [&, i] {
+            start.arrive_and_wait();
+            if (i % 2 == 0) {
+                // Same initialization gate as the native-store flipped path.
+                if (!assets::initialize_basis()) return false;
+                auto texture = assets::decode_ktx2(std::as_bytes(std::span(constant_ktx2)),
+                                                   assets::ImageUsage::normal);
+                return texture.format == assets::TextureFormat::bc5 && texture.mips.size() == 3 &&
+                       bc4_first(texture.mips.front().bytes.data()) >= 60 &&
+                       bc4_first(texture.mips.front().bytes.data() + 8) >= 120;
+            }
+            assets::Texture texture{assets::TextureFormat::rgba8, true,
+                                    {{64, 64, std::vector<std::uint8_t>(64 * 64 * 4, 255)}}};
+            assets::compress_opaque_color(texture);
+            if (texture.format != assets::TextureFormat::bc7 || texture.mips.size() != 7) return false;
+            return assets::decode_bc7(texture).mips.back().bytes ==
+                   std::vector<std::uint8_t>{255, 255, 255, 255};
+        }));
+    }
+    for (auto& result : results) CHECK(result.get());
+}
+
 TEST_CASE("packed PNG preserves all RGBA bytes including RGB at alpha zero")
 {
     const auto bytes = std::as_bytes(std::span(packed_png));
@@ -84,6 +114,19 @@ TEST_CASE("packed PNG preserves all RGBA bytes including RGB at alpha zero")
     CHECK(texture.mips[0].height == 1);
     CHECK(texture.mips[0].bytes ==
           std::vector<std::uint8_t>{19, 67, 239, 0, 251, 31, 172, 93});
+}
+
+TEST_CASE("RGBA8 mip generation validates the source before sampling")
+{
+    assets::Texture texture;
+    CHECK_THROWS_AS(assets::complete_rgba8_mips(texture), std::runtime_error);
+    texture.mips.push_back({2, 1, {1, 2, 3, 4, 5, 6, 7}});
+    CHECK_THROWS_AS(assets::complete_rgba8_mips(texture), std::runtime_error);
+    REQUIRE(texture.mips.size() == 1);
+    texture.mips.front().bytes.push_back(8);
+    assets::complete_rgba8_mips(texture);
+    REQUIRE(texture.mips.size() == 2);
+    CHECK(texture.mips.back().bytes == std::vector<std::uint8_t>{3, 4, 5, 6});
 }
 
 TEST_CASE("Basis preserves mips and transcodes color, normal and red channels")
@@ -111,6 +154,51 @@ TEST_CASE("Basis preserves mips and transcodes color, normal and red channels")
         CHECK(bc4_first(normal.mips[l].bytes.data() + 8) == doctest::Approx(128).epsilon(0.08));
         CHECK(bc4_first(red.mips[l].bytes.data()) == doctest::Approx(64).epsilon(0.08));
     }
+}
+
+TEST_CASE("Opaque albedo BC7 keeps exact alpha and the complete mip chain")
+{
+    assets::Texture texture{assets::TextureFormat::rgba8, true,
+                            {{64, 64, std::vector<std::uint8_t>(64 * 64 * 4, 255)}}};
+    auto alpha = texture;
+    alpha.mips.front().bytes[3] = 254;
+    assets::compress_opaque_color(alpha);
+    CHECK(alpha.format == assets::TextureFormat::rgba8);
+    CHECK(alpha.mips.front().bytes[3] == 254);
+
+    assets::compress_opaque_color(texture);
+    REQUIRE(texture.format == assets::TextureFormat::bc7);
+    REQUIRE(texture.mips.size() == 7);
+    CHECK(texture.mips.front().bytes.size() == 4096);
+    CHECK(texture.mips.back().bytes.size() == 16);
+    const auto decoded = assets::decode_bc7(texture);
+    CHECK(decoded.mips.back().bytes == std::vector<std::uint8_t>{255, 255, 255, 255});
+
+    texture.mips.back().bytes.pop_back();
+    CHECK_THROWS_WITH((void)assets::decode_bc7(texture), "Invalid BC7 texture size");
+}
+
+TEST_CASE("opaque compression rejection restores original mip data")
+{
+    assets::Texture texture{assets::TextureFormat::rgba8, true,
+                            {{64, 64, std::vector<std::uint8_t>(64 * 64 * 4, 255)}}};
+    // Deterministic high-entropy RGB cannot meet the strict BC7 quality bound.
+    std::uint32_t random = 0x8c21d97u;
+    for (std::size_t i = 0; i < texture.mips.front().bytes.size(); ++i) {
+        if (i % 4 == 3) continue;
+        random ^= random << 13;
+        random ^= random >> 17;
+        random ^= random << 5;
+        texture.mips.front().bytes[i] = static_cast<std::uint8_t>(random);
+    }
+    const auto original = texture.mips.front().bytes;
+    const auto* payload = texture.mips.front().bytes.data();
+    assets::compress_opaque_color(texture);
+    REQUIRE(texture.format == assets::TextureFormat::rgba8);
+    REQUIRE(texture.mips.size() == 1);
+    CHECK(texture.mips.front().bytes == original);
+    CHECK(texture.mips.front().bytes.data() == payload);
+    CHECK(texture.srgb);
 }
 
 TEST_CASE("native BC7 KTX2 preserves Zstandard-wrapped GPU blocks")
@@ -198,6 +286,15 @@ std::vector<std::uint8_t> pattern_bytes(std::size_t count, std::uint8_t seed)
 
 }
 
+TEST_CASE("native KTX2 levels cannot reuse another mip's payload")
+{
+    auto bytes = build_native_ktx2(134, 4, 4, {pattern_bytes(8, 1), pattern_bytes(8, 2)});
+    constexpr std::size_t header = 80, entry = 24;
+    std::memcpy(bytes.data() + header + entry, bytes.data() + header, entry);
+    CHECK_THROWS_WITH((void)assets::decode_ktx2(bytes, assets::ImageUsage::color),
+                      doctest::Contains("overlapping native KTX2 mips"));
+}
+
 TEST_CASE("native BC1 and BC3 KTX2 preserve mips, block bytes and sRGB usage")
 {
     // BC1: 8 bytes per 4x4 block (8x8 -> 32 bytes, 4x4 -> 8 bytes).
@@ -248,3 +345,4 @@ TEST_CASE("native BC1 and BC3 KTX2 preserve mips, block bytes and sRGB usage")
     CHECK_THROWS_WITH((void)assets::decode_ktx2(bad_bc3, assets::ImageUsage::color),
                       doctest::Contains("native BC3 KTX2 mip range"));
 }
+

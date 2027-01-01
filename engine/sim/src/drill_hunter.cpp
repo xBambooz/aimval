@@ -415,7 +415,7 @@ int aim_rush_lane(const Bot& bot)
     return lanes[static_cast<std::size_t>(((k % 5) + 5) % 5)];
 }
 
-bool aim_rush_near(const HunterSharedState& shared, const Bot* self, const std::string& gridKey,
+bool aim_rush_near(const HunterSharedState& shared, std::uint32_t self, const std::string& gridKey,
                    double x, double z, std::int64_t tick, double radius)
 {
     for (const auto& [other, pos] : shared.positions) {
@@ -566,7 +566,7 @@ void hunter_separation(const HunterSharedState& shared, const Bot& self, const s
     sx = 0.0;
     sz = 0.0;
     for (const auto& [other, q] : shared.positions) {
-        if (other == &self || q.gridKey != gridKey || q.tick > tick || tick - q.tick > 2) {
+        if (other == self.view.id || q.gridKey != gridKey || q.tick > tick || tick - q.tick > 2) {
             continue;
         }
         const double ax = pos.x - q.x;
@@ -610,7 +610,8 @@ void steer_and_collide(Bot& bot, const ReplayBehavior& replay, HunterNavGrid& g,
     const double L = std::hypot(wx, wz);
     const double cur = std::hypot(s.vx, s.vz);
     const double brake = cur * cur / (2.0 * accel) + 0.04;
-    const double want = (v <= 0.0 || L < 0.03) ? 0.0 : (arrive && L <= brake ? 0.0 : v);
+    const bool holding = bot.combatHold && replay.hold != "move";
+    const double want = (holding || v <= 0.0 || L < 0.03 || (arrive && L <= brake)) ? 0.0 : v;
     double tvx = L > 1e-6 ? wx / L * want : 0.0;
     double tvz = L > 1e-6 ? wz / L * want : 0.0;
     if (allowCrowd && want > 0.0) {
@@ -768,7 +769,7 @@ void aim_rush_update(Bot& bot, const ReplayBehavior& replay, const Frame& frame,
                     tz = p.z + (tz - p.z) * 0.6;
                 }
                 if (aim_rush_clear(g, p.x, p.z, tx, tz) && std::hypot(tx - p.x, tz - p.z) > 0.6
-                    && !aim_rush_near(*frame.hunter, &bot, gridKey, tx, tz, tick, 1.4)) {
+                    && !aim_rush_near(*frame.hunter, bot.view.id, gridKey, tx, tz, tick, 1.4)) {
                     s.fx = tx;
                     s.fz = tz;
                     return true;
@@ -817,7 +818,7 @@ void aim_rush_update(Bot& bot, const ReplayBehavior& replay, const Frame& frame,
                     const double tx = p.x + px * side * len * f + ux * 0.8;
                     const double tz = p.z + pz * side * len * f + uz * 0.8;
                     if (aim_rush_clear(g, p.x, p.z, tx, tz)
-                        && !aim_rush_near(*frame.hunter, &bot, gridKey, tx, tz, tick, 1.4)) {
+                        && !aim_rush_near(*frame.hunter, bot.view.id, gridKey, tx, tz, tick, 1.4)) {
                         return len * f;
                     }
                 }
@@ -936,7 +937,7 @@ void aim_rush_update(Bot& bot, const ReplayBehavior& replay, const Frame& frame,
                     tz = p.z + (tz - p.z) * 0.6;
                 }
                 if (aim_rush_clear(g, p.x, p.z, tx, tz) && std::hypot(tx - p.x, tz - p.z) > 0.6
-                    && !aim_rush_near(*frame.hunter, &bot, gridKey, tx, tz, tick, 1.4)) {
+                    && !aim_rush_near(*frame.hunter, bot.view.id, gridKey, tx, tz, tick, 1.4)) {
                     s.fx = tx;
                     s.fz = tz;
                     return;
@@ -1153,7 +1154,7 @@ void aim_rush_update(Bot& bot, const ReplayBehavior& replay, const Frame& frame,
     bot.view.position = p;
     bot.replayAir = s.air;
     bot.mirrorVy = s.vy;
-    (*frame.hunter).positions[&bot] = {p.x, p.z, tick, gridKey};
+    (*frame.hunter).positions[bot.view.id] = {p.x, p.z, tick, gridKey};
 }
 
 // port: app/site/next/js/BiMsX6Xn.js aimH2Plan (4672-4704) @1.5.0
@@ -1387,7 +1388,7 @@ void aim_hunter2_update(Bot& bot, const ReplayBehavior& replay, const Frame& fra
                 const double tx = p.x + px * side * len * f + ux * 0.8;
                 const double tz = p.z + pz * side * len * f + uz * 0.8;
                 if (aim_rush_clear(g, p.x, p.z, tx, tz)
-                    && !aim_rush_near(*frame.hunter, &bot, gridKey, tx, tz, tick, 1.4)) {
+                    && !aim_rush_near(*frame.hunter, bot.view.id, gridKey, tx, tz, tick, 1.4)) {
                     return len * f;
                 }
             }
@@ -1636,6 +1637,9 @@ void aim_hunter2_update(Bot& bot, const ReplayBehavior& replay, const Frame& fra
         return;
     }
 
+    bot.replayFire = fire == 1;
+    if (!bot.replayFire) bot.combatHold = false;
+
     double sx = 0.0;
     double sz = 0.0;
     hunter_separation(*frame.hunter, bot, gridKey, p, tick, sx, sz);
@@ -1649,7 +1653,6 @@ void aim_hunter2_update(Bot& bot, const ReplayBehavior& replay, const Frame& fra
     p = {outX, outY, outZ};
     s.air = false;
     s.vy = 0.0;
-    bot.replayFire = fire == 1;
 
     const double G = frame.settings.gravity;
     const double jv = std::sqrt(2.0 * G * replay.jumpHeight.value_or(1.15));
@@ -1674,7 +1677,7 @@ void aim_hunter2_update(Bot& bot, const ReplayBehavior& replay, const Frame& fra
     bot.view.position = p;
     bot.replayAir = s.air;
     bot.mirrorVy = s.vy;
-    (*frame.hunter).positions[&bot] = {p.x, p.z, tick, gridKey};
+    (*frame.hunter).positions[bot.view.id] = {p.x, p.z, tick, gridKey};
 }
 
 } // namespace

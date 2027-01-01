@@ -4,39 +4,129 @@
     <link type="text/rcss" href="/ui/theme.rcss"/>
     <link type="text/rcss" href="player.rcss"/>
     <style>
-        .room-fields { margin-bottom: 16px; }
         .room-fields label { display: block; margin: 8px 0 6px; }
-        .room-fields select, .room-fields input { width: 100%; box-sizing: border-box; padding: 8px; }
+        .room-fields select, .room-fields input { width: 100%; box-sizing: border-box; }
         .room-actions { display: flex; gap: 8px; margin-top: 12px; }
-        .room-actions button { height: 34px; line-height: 32px; }
-        .join-fields { margin-top: 20px; }
+        .room-options { display: flex; flex-wrap: wrap; gap: 0 12px; }
+        .room-option { flex: 0 1 184px; min-width: 0; }
+        .room-option.hidden, .room-actions.hidden { display: none; }
+        .room-status { align-items: center; flex-wrap: wrap; }
+        .room-location { display: flex; gap: 12px; }
+        .room-location button { flex: 1; height: 37px; }
+        .room-location button[aria-pressed=true] { background-color: #ff465521; border-color: #ff4655; }
+        .lab-room .round-panel { max-height: 100%; overflow-y: auto; }
+        .lab-room .room-fields { max-width: 380px; }
+        .lab-room .join-fields { max-width: 300px; }
+        .room-loadout { min-height: 72px; }
+        #room-capacity { height: 36px; }
+        #room-host-status { margin-top: 8px; }
+        .room-map-choice { position: relative; }
+        .room-map-photo {
+            display: block;
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            border-radius: 8px;
+            image-color: #a6a6a6;
+            pointer-events: none;
+        }
+        .room-map-choice:hover .room-map-photo { image-color: #e0e0e0; }
+        #room-map { position: relative; display: block; }
+        #room-map selectvalue { font-size: 22px; font-weight: 700; }
+        .room-map-photo.has-art ~ #room-map { background-color: transparent; }
+        .room-map-photo.has-art ~ #room-map selectvalue { color: #f5f0f2; }
+        .room-map-photo.has-art ~ #room-map.menu-select-open { background-color: rgba(244, 245, 247, 0.09); }
+        .room-map-photo.has-art ~ #room-map selectarrow { border-color: #f5f0f2; }
+        #room-map selectbox option.has-art {
+            min-height: 62px;
+            box-sizing: border-box;
+            padding: 0 12px;
+            color: #f5f0f2;
+            font-size: 19px;
+            line-height: 60px;
+            image-color: #a6a6a6;
+        }
+        #room-map selectbox option.has-art:hover { image-color: #e0e0e0; }
     </style>
 </head>
-<body class="center es-bg es-text es-head">
+<body class="lab-room es-bg es-text es-head">
     <div class="round-panel es-panel es-line es-red-top">
-        <div class="panel-head"><h1>Online</h1></div>
-        <div id="error" class="error-banner es-red-2"></div>
+        <div class="panel-head">
+            <h1>Host server</h1>
+            <button action="online-home" class="es-control">Back</button>
+        </div>
+        <div class="room-columns">
         <div class="room-fields">
-            <label for="room-map">Map</label>
-            <select id="room-map" class="es-control"></select>
-            <label for="room-rank">Solo opponent</label>
-            <select id="room-rank" class="es-control"></select>
-            <label for="room-weapon">Duel loadout</label>
-            <select id="room-weapon" class="es-control"></select>
-            <div class="room-actions">
-                <button action="host-pvp" class="es-control">Host PvP</button>
-                <button action="host-duels" class="es-control">Host duels</button>
-                <button action="host-solo" class="es-primary">Solo Duels</button>
+            <div id="room-location" class="room-location" role="group" aria-label="Host location">
+                <button id="room-nae" class="es-control" action="room-location" value="nae">Official (NAE)</button>
+                <button id="room-pc" class="es-control" action="room-location" value="pc">This PC</button>
             </div>
+            <div class="room-options">
+                <div class="room-option">
+                    <label for="room-mode">Mode</label>
+                    <select id="room-mode" class="es-control">
+                        <option value="duels" selected="selected">Duels</option>
+                        <option value="deathmatch">Deathmatch</option>
+                        <option value="solo">Solo Duels</option>
+                    </select>
+                </div>
+                <div id="room-format-field" class="room-option">
+                    <label for="room-format">Match format</label>
+                    <select id="room-format" class="es-control">
+                        <option value="lobby" selected="selected">1v1 lobby</option>
+                        <option value="open">Open server</option>
+                    </select>
+                </div>
+                <div id="room-visibility-field" class="room-option hidden">
+                    <label for="room-visibility">Visibility</label>
+                    <select id="room-visibility" class="es-control">
+                        <option value="private" selected="selected">Invite only</option>
+                        <option value="public">Public</option>
+                    </select>
+                </div>
+                <div id="room-rank-field" class="room-option hidden">
+                    <label for="room-rank">Bot rank</label>
+                    <select id="room-rank" class="es-control"></select>
+                </div>
+            </div>
+            <label for="room-map">Map</label>
+            <div class="room-map-choice">
+                <menu-clip id="room-map-photo" class="room-map-photo" aria-hidden="true"/>
+                <div class="room-map-shade"></div>
+                <select id="room-map" class="es-control"></select>
+            </div>
+            <div class="room-loadout">
+                <div class="room-options">
+                    <div id="room-weapon-field" class="room-option hidden">
+                        <label for="room-weapon">Weapon</label>
+                        <select id="room-weapon" class="es-control"></select>
+                    </div>
+                    <div id="room-capacity-field" class="room-option hidden">
+                        <label id="room-capacity-label" for="room-capacity">Players (2)</label>
+                        <input id="room-capacity" type="range" min="2" max="8" step="1" value="2"/>
+                    </div>
+                </div>
+            </div>
+            <div class="room-actions">
+                <button id="room-host" action="host-room" class="es-primary">Host 1v1 lobby</button>
+            </div>
+            <div id="room-host-status" class="es-muted" role="status"></div>
+            <div id="room-host-error" class="error-banner es-red-2" role="status"></div>
+            <div id="room-quick-status" class="room-actions room-status hidden" role="status"></div>
         </div>
         <div class="room-fields join-fields">
-            <label for="room-code">Room code</label>
-            <input id="room-code" class="es-control" type="text" maxlength="32"/>
+            <h2>Join a server</h2>
+            <label for="room-code">Code or invite</label>
+            <input id="room-code" class="es-input" type="text" maxlength="96"/>
             <div class="room-actions">
-                <button action="join-room" class="es-primary">Join room</button>
-                <button action="servers" class="es-control">Servers</button>
-                <button action="leave" class="es-control">Back</button>
+                <button action="join-room" class="es-control">Join room</button>
+                <button action="servers" class="es-control">Browse all</button>
             </div>
+            <div id="room-join-error" class="error-banner es-red-2" role="status"></div>
+            <div id="room-join-status" class="room-actions room-status hidden" role="status"></div>
+        </div>
         </div>
     </div>
 </body>

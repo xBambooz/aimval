@@ -51,6 +51,17 @@ inline double length(double x, double z)
     return std::sqrt(x * x + z * z);
 }
 
+// Remove excess horizontal speed without changing direction (or vertical speed).
+inline void cap_horizontal_speed(double& x, double& z, double limit)
+{
+    const double speed = length(x, z);
+    if (limit >= 0 && speed > limit && speed > 0) {
+        const double scale = limit / speed;
+        x *= scale;
+        z *= scale;
+    }
+}
+
 inline double mix(double from, double to, double fraction)
 {
     return from + (to - from) * fraction;

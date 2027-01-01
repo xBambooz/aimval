@@ -52,7 +52,7 @@ std::size_t default_rank(const SceneDoc& doc, const nlohmann::json& ranks)
 
 }
 
-// port: app/enemy-rank.js (applyRank, rankRules, sceneWithRank) @f74986c
+// port: app/enemy-rank.js (applyRank, rankRules, sceneWithRank) @4b511f99
 void apply_rank(DrillFile& drill, const nlohmann::json& data,
                 const DrillOptions& options, DrillResult& result)
 {
@@ -103,18 +103,10 @@ void apply_rank(DrillFile& drill, const nlohmann::json& data,
         shooter.rePeekReaction.reset();
         behaviors.insert(slot, Behavior{BehaviorKind::shooter, std::move(shooter)});
     }
+    // Kill Contract handles its own deaths. Refills on a kill stay the drill's own setting at every rank.
     if (rank > 0 && !options.ownDrill && humanoids > 0) {
-        auto name = drill.item.name;
-        std::ranges::transform(name, name.begin(), [](unsigned char c) {
-            return static_cast<char>(std::tolower(c));
-        });
-        const bool holdSite = drill.doc.environment.map && humanoids >= 4 && humanoids <= 5
-            && (drill.item.type == DrillType::hold || name.find("hold") != std::string::npos);
-        drill.doc.rules.playerDeath = "endRound";
-        drill.doc.rules.healOnKill = rank >= (holdSite ? 6u : 8u);
-        drill.doc.rules.extras.erase("healAmount");
-        drill.doc.rules.shieldOnKill.reset();
-        drill.doc.rules.shieldAmount.reset();
+        if (drill.doc.rules.extras.contains("isoDuel")) drill.doc.rules.playerDeath.reset();
+        else drill.doc.rules.playerDeath = "endRound";
     }
 }
 

@@ -1,5 +1,6 @@
 #include "contrail_vfx.hpp"
 #include "contrail_data.hpp"
+#include "shader_once.hpp"
 
 // contrail-v1: VALORANT bullet contrails for the Operator, Marshal and Outlaw (Original tracers).
 // port: openVaim app/site/next/js/OkAdunfX.js B1 (trails), U1/D1/O1 (material), Ql/Oa
@@ -223,8 +224,8 @@ ComPtr<ID3DBlob> compile(const char* entry, const char* target)
 {
     ComPtr<ID3DBlob> code;
     ComPtr<ID3DBlob> errors;
-    if (FAILED(D3DCompile(shader, std::strlen(shader), "contrail", nullptr, nullptr, entry, target,
-                          D3DCOMPILE_OPTIMIZATION_LEVEL3, 0, &code, &errors))) {
+    if (FAILED(av::client::compile_shader_once(shader, std::strlen(shader), "contrail", entry, target,
+                          D3DCOMPILE_OPTIMIZATION_LEVEL3, &code, &errors))) {
         std::string message = "Contrail shader compile failed";
         if (errors) {
             message.append(": ").append(static_cast<const char*>(errors->GetBufferPointer()),
@@ -418,7 +419,7 @@ void ContrailVfx::draw(ID3D11DeviceContext* context, ID3D11RenderTargetView* tar
     if (camera.roll != 0.f) view = view * XMMatrixRotationZ(camera.roll);
     const auto tan_y = std::tan(camera.fov_16_9 * (std::numbers::pi_v<float> / 360.f)) * 9.f / 16.f;
     const auto projection = XMMatrixPerspectiveFovRH(std::atan(tan_y) * 2.f,
-                                                     float(width) / float(height), .1f, av::map_camera_far);
+                                                     float(width) / float(height), av::map_camera_near, av::map_camera_far);
     XMFLOAT4X4 view_rows{};
     XMStoreFloat4x4(&view_rows, view);
     const auto view_z = [&](const av::sim::Vec3& p) {

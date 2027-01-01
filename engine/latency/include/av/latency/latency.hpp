@@ -1,8 +1,11 @@
 #pragma once
 
+#include "av/latency/frame_deadline.hpp"
+
 #include <array>
 #include <atomic>
 #include <cstdint>
+#include <memory>
 #include <span>
 
 struct ID3D11Device;
@@ -10,6 +13,18 @@ struct ID3D11Device;
 namespace av {
 
 enum class ReflexMode { off, on, boost };
+
+// The saved preference is shared across hardware. Anti-Lag 2 is binary,
+// and a previously saved NVIDIA Boost preference maps to On only on AMD.
+[[nodiscard]] constexpr bool amd_anti_lag_requested(ReflexMode mode, bool foreground) noexcept
+{
+    return foreground && mode != ReflexMode::off;
+}
+
+[[nodiscard]] constexpr bool use_amd_anti_lag_adapter(unsigned vendor_id) noexcept
+{
+    return vendor_id == 0x1002;
+}
 
 enum class LatencyMarker {
     simulation_start,
@@ -32,7 +47,16 @@ struct LatencyStats {
     double present_ms{};
     double gpu_ms{};
     bool driver_sleep{};
+    bool sleep_status_valid{}, driver_vrr{}, driver_vsync_override{};
+    unsigned driver_sleep_interval_us{};
     int report_status{};
+};
+
+struct FramePacingStats {
+    std::uint64_t frames{}, intervals{}, interval_ns{}, driver_calls{}, driver_wait_ns{};
+    std::uint64_t app_wait_frames{}, app_wait_ns{}, max_app_overshoot_ns{};
+    unsigned cap_fps{}, amd_limiter_fps{};
+    bool force_application{};
 };
 
 class Latency {
@@ -45,9 +69,21 @@ public:
     void configure(ReflexMode mode, unsigned cap_fps, unsigned spin_us,
                    bool foreground = true) noexcept;
     void sleep();
+    // Non-presenting menu/connection flows still poll controls, without
+    // arming a second FPS limiter. Presented frames use sleep() instead.
+    void before_input() noexcept;
+    [[nodiscard]] FramePacingStats pacing_stats() const noexcept { return pacing_; }
+    void shutdown_amd() noexcept;
     void mark(std::uint64_t frame, LatencyMarker marker) noexcept;
     [[nodiscard]] LatencyStats stats(std::span<const double> camera_offsets_ms = {}) const noexcept;
-    [[nodiscard]] bool available() const noexcept { return available_; }
+    [[nodiscard]] bool available() const noexcept { return available_; } // NVIDIA Reflex only
+    [[nodiscard]] bool amd_device() const noexcept { return amd_device_; }
+    [[nodiscard]] bool amd_available() const noexcept { return amd_available_.load(); }
+    [[nodiscard]] bool amd_effective() const noexcept { return amd_effective_.load(); }
+    [[nodiscard]] int amd_status() const noexcept { return amd_status_.load(); }
+    [[nodiscard]] unsigned amd_updates() const noexcept { return amd_updates_; }
+    [[nodiscard]] unsigned amd_update_errors() const noexcept { return amd_update_errors_; }
+    [[nodiscard]] static bool amd_sdk_built() noexcept;
     [[nodiscard]] ReflexMode effective_mode() const noexcept;
     [[nodiscard]] unsigned driver_interval_us() const noexcept;
     [[nodiscard]] unsigned marker_errors() const noexcept { return marker_errors_.load(); }
@@ -56,6 +92,14 @@ public:
     [[nodiscard]] unsigned sleep_errors() const noexcept { return sleep_errors_; }
 
 private:
+    struct AmdState;
+    std::unique_ptr<AmdState> amd_;
+    bool amd_device_{};
+    std::atomic<bool> amd_available_{};
+    std::atomic<bool> amd_effective_{};
+    std::atomic<int> amd_status_{};
+    unsigned amd_updates_{};
+    unsigned amd_update_errors_{};
     ID3D11Device* device_;
     void* timer_{};
     bool initialized_{};
@@ -66,7 +110,13 @@ private:
     unsigned cap_fps_{};
     unsigned spin_us_{};
     unsigned sleep_errors_{};
-    std::uint64_t frame_start_ns_{};
+    FrameDeadline deadline_;
+    FramePacingStats pacing_{};
+    std::uint64_t learned_spin_ns_{250'000};
+    bool force_application_{};
+    void update_amd(unsigned limiter_fps) noexcept;
+    void wait_until(std::uint64_t deadline);
+
     std::atomic<int> mode_status_{};
     std::atomic<unsigned> marker_errors_{};
     std::atomic<int> last_marker_error_{};

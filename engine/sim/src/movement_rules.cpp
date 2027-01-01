@@ -33,6 +33,17 @@ MovementRules MovementRules::load_ruleset(const std::filesystem::path& rulesets,
     throw std::invalid_argument("Unknown movement ruleset " + std::string(name));
 }
 
+MovementRules MovementRules::openvaim_rules2() const
+{
+    auto doc = document();
+    doc["eye"] = {{"stand", 1.75}, {"crouch", 1.35}};
+    doc["jump"]["landSlowAboveMaxDecay"] = doc.at("aboveMaxDecay");
+    auto rules = from_json(doc);
+    rules.tagCapOnly_ = true;
+    rules.capsule_.flatFoot = false;
+    return rules;
+}
+
 MovementRules MovementRules::from_json(const nlohmann::json& doc)
 {
     const auto number = [](const nlohmann::json& value, std::string_view key) {
@@ -100,6 +111,8 @@ MovementRules MovementRules::from_json(const nlohmann::json& doc)
     rules.diagonalAxisMin_ = number(jump, "diagonalAxisMin");
     rules.minFallForSlow_ = number(jump, "minFallForSlow");
     rules.landSlowDuration_ = number(jump, "landSlowDuration");
+    rules.landSlowAboveMaxDecay_ = jump.contains("landSlowAboveMaxDecay")
+        ? number(jump, "landSlowAboveMaxDecay") : rules.aboveMaxDecay_;
     rules.landIntensity_ = keys(jump.at("landSlowIntensity"));
     rules.landCurve_ = keys(jump.at("landSlowCurve"));
 
@@ -110,15 +123,21 @@ MovementRules MovementRules::from_json(const nlohmann::json& doc)
     rules.eyeStand_ = number(eye, "stand");
     rules.eyeCrouch_ = number(eye, "crouch");
     const auto& capsule = doc.at("capsule");
-    rules.capsule_ = {number(capsule, "radius"), number(capsule, "halfHeight"),
-                      number(capsule, "stepHeight"), cosine(number(capsule, "walkableSlopeDeg"))};
+    const double capsuleRadius = number(capsule, "radius");
+    const double capsuleHalfHeight = number(capsule, "halfHeight");
+    const double crouchedHalfHeight = capsule.contains("crouchedHalfHeight")
+        ? number(capsule, "crouchedHalfHeight") : capsuleHalfHeight;
+    rules.capsule_ = {capsuleRadius, capsuleHalfHeight, number(capsule, "stepHeight"),
+                      cosine(number(capsule, "walkableSlopeDeg")), crouchedHalfHeight};
     const auto& look = doc.at("look");
     rules.degreesPerCount_ = number(look, "degreesPerCount");
     rules.pitchLimit_ = number(look, "pitchLimitDeg") * movement_math::radians_per_degree;
 
     if (rules.base_.maxSpeed <= 0 || apexTime <= 0 || rules.crouchTransition_ <= 0
-        || rules.landSlowDuration_ <= 0 || rules.capsule_.radius <= 0
-        || rules.capsule_.halfHeight < rules.capsule_.radius
+        || rules.landSlowDuration_ <= 0 || rules.landSlowAboveMaxDecay_ < 0
+        || rules.capsule_.radius <= 0 || rules.capsule_.halfHeight < rules.capsule_.radius
+        || rules.capsule_.crouchedHalfHeight < rules.capsule_.radius
+        || rules.capsule_.crouchedHalfHeight > rules.capsule_.halfHeight
         || rules.capsule_.stepHeight < 0 || rules.pitchLimit_ < 0) {
         throw std::runtime_error("Invalid movement ruleset dimensions or timing");
     }

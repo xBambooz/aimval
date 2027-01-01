@@ -13,6 +13,12 @@ namespace aimval {
 // Returns %APPDATA%/AimVal/lobby-cache (or AIMVAL_LOBBY_CACHE override for isolated tests).
 [[nodiscard]] std::filesystem::path lobby_cache_dir();
 
+// Recolors a transparent map plan with the Lab's floor, site and door palette.
+[[nodiscard]] std::string ensure_loading_minimap_png(
+    std::string_view png, const struct Theme& theme, int turns = 0);
+[[nodiscard]] std::string ensure_loading_map_fallback_png(const std::filesystem::path& data,
+    std::string_view map, const struct Theme& theme);
+
 // Renders the flat drill plan (desaturated minimap or arena blocks, patrol lines, bot dots, player chevron).
 // Returns virtual RmlUi path under "lobby-cache/...".
 [[nodiscard]] std::string ensure_drill_plan_png(
@@ -20,7 +26,7 @@ namespace aimval {
     const std::filesystem::path& data_root,
     const av::sim::DrillPlan& plan,
     std::string_view code,
-    bool whole_map);
+    bool whole_map, const struct Theme& theme, bool loading_preview = false);
 
 // Renders the last-N runs polyline chart to PNG (520x320 @ 2x -> 1040x640).
 [[nodiscard]] std::string ensure_stats_chart_png(
@@ -72,6 +78,8 @@ namespace aimval {
 [[nodiscard]] std::string ensure_picker_head_png(const std::filesystem::path& cache_dir);
 
 // Renders crisp 32x32 UI tool icons (full, fav, stats, rename, search, close, go, chev-down, chev-up).
+void set_tool_icon_theme(std::string_view accent, std::string_view text);
+
 [[nodiscard]] std::string ensure_tool_icon_png(
     const std::filesystem::path& cache_dir,
     std::string_view name,

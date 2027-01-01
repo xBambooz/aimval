@@ -3,9 +3,11 @@
 #include <filesystem>
 #include <nlohmann/json.hpp>
 #include <simdjson.h>
+#include <string>
 
 namespace av {
 
+[[nodiscard]] std::string read_json_bytes(const std::filesystem::path& path);
 [[nodiscard]] nlohmann::json read_json(const std::filesystem::path& path);
 
 // The element is valid until the parser is destroyed, moved, or used again.

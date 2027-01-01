@@ -16,7 +16,7 @@ enum class DuelControl : std::uint8_t {
     mapFailed, changeMap, endSession, buyWeapon, buyArmor
 };
 enum class DuelFlagReason : std::uint8_t { stuckSpawn, seenAtSpawn, unfairAngle, other };
-// A living player may buy in any phase of a loaded scene.
+// Players may buy in any phase of a loaded scene.
 inline bool duel_buy_phase(DuelPhase phase)
 {
     return phase == DuelPhase::freeze || phase == DuelPhase::fight || phase == DuelPhase::death
@@ -100,6 +100,8 @@ struct DuelState {
     std::uint32_t mapGeneration = 0, loadId = 0;
     std::uint16_t sceneLimit = 0;
     Tick deathTick = 0, nextFreeze = 0;
+    // Elapsed round ticks plus one. Zero means no authoritative clock in this snapshot.
+    Tick roundClock = 0;
     std::string map, loadingMap;
     std::string weapon;
     std::uint8_t flagFailures = 0;
@@ -108,6 +110,7 @@ struct DuelState {
     std::array<std::uint8_t, 2> deathRegion{1, 1}, deathDamage{};
     std::array<std::int8_t, 2> deathFrom{};
     std::vector<DuelSmokeState> smokes;
+    std::uint32_t blindFrom = 0, blindUntil = 0; // Local-seat blind tick window.
     bool operator==(const DuelState&) const = default;
 };
 

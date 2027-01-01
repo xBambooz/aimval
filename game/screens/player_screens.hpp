@@ -1,5 +1,8 @@
 #pragma once
 
+#include "menu_select.hpp"
+#include "menu_theme.hpp"
+
 #include "av/ui/rml_context.hpp"
 #include "av/sim/collision.hpp"
 #include "av/sim/lobby_data.hpp"
@@ -10,6 +13,7 @@
 #include "i18n.hpp"
 #include "lobby_art.hpp"
 #include "lobby_motion.hpp"
+#include "buy_menu_view.hpp"
 #include "menus.hpp"
 #include "migration.hpp"
 #include "valorant_preview.hpp"
@@ -70,6 +74,8 @@ struct LobbyPlaylistsHook {
 
 class PlayerScreens final : private Rml::EventListener {
 public:
+    static constexpr int chat_settings_tab = 7;
+    void suspend_menu_clips() { ui_.suspend_clips(); }
     PlayerScreens(Menus&, const av::D3D11Renderer&);
     void submit_workshop_score(const WorkshopOrigin& origin, const av::sim::DrillResult& result, std::shared_ptr<const av::client::DrillRecording> recording);
     void add_coach_playlist(std::string coach, std::vector<std::string> codes);
@@ -77,17 +83,27 @@ public:
     MenuAction draw(const av::D3D11Renderer&, Screen, bool escape, double fov,
                     bool reflex_available, float combat_report_opacity = 1);
     bool message(unsigned, std::uintptr_t, std::intptr_t);
+    bool dismiss_menu_select();
+    bool capture_open_control(std::string_view selector);
     void draw_online_hud(const av::D3D11Renderer&, const std::string&);
     [[nodiscard]] std::string creator_place() const;
     [[nodiscard]] std::string equipped_buddy(std::string_view weapon) const;
     void finish_creator_recording(const CreatorRecordingLaunch& launch, std::optional<nlohmann::json> take);
-    [[nodiscard]] bool playlist_running() const { return playlist_running_; }
+    [[nodiscard]] bool playlist_running() const { return playlist_running_ && !playlist_paused_; }
+    [[nodiscard]] std::string likely_drill_map() const;
     void invalidate() { update_ = true; }
     void invalidate_duel_panel() { update_duel_panel_ = true; }
     void reload_locale();
+    void apply_theme();
+    void install_menu_header();
+    void install_menu_backdrop();
+    void update_pause_map_art(Rml::Element& element, const std::string& map);
+    std::optional<bool> pending_playlist_tab_;
+    bool open_workshop_from_header_{};
 
     static std::string markup(std::string_view plain);
     static void set_text(Rml::ElementDocument* doc, const char* id, const std::string& rml);
+    static bool set_text_if_changed(Rml::Element& element, const std::string& rml);
 
 private:
     void ProcessEvent(Rml::Event&) override;
@@ -99,8 +115,29 @@ private:
     [[nodiscard]] std::filesystem::path lobby_data_dir() const;
     static std::string format_score(double value, bool time_based);
     void lobby_load_state();
+    void update_home();
+    void update_home_standings();
+    void update_home_social();
+    void set_home_chat_scope(MatchChatScope scope);
+    void handle_home_chat_action(Rml::Element& element, std::string_view action);
+    void seed_home_chat_capture();
+    void set_home_chat_open(bool open, bool user = false);
+    void send_home_chat();
+    std::string home_drill_card(const av::sim::LobbyDrillEntry& entry, int width);
+    std::vector<const av::sim::LobbyDrillEntry*> same_map_drills(const av::sim::LobbyDrillEntry& current);
+    void update_more_drills();
+    void check_home_empty_shelves();
+    void check_results_pick();
+    void update_home_rooms();
+    void update_quick_status(const char* id, bool show = true);
+    void join_browser_room(std::string code);
+    int update_room_list(const char* list_id, const char* sort_id, const nlohmann::json& rooms);
+    void update_home_loadout();
+    bool handle_home_action(const std::string& action, Rml::Element* element);
+    bool scroll_home_shelf(Rml::Element* target, int step);
     void update_lobby();
     void update_lobby_motion(double now);
+    void update_drill_cards(Rml::Element* list);
     void lobby_motion_reset();
     bool dismiss_lobby_overlay();
     void start_lobby_picker_close();
@@ -121,6 +158,7 @@ private:
     void update_playlist_results();
     const av::sim::DrillFile* cached_lobby_drill(const av::sim::LobbyDrillEntry& entry);
     std::string playlist_drill_thumb(const av::sim::LobbyDrillEntry& entry);
+    std::string playlist_art(const av::sim::LobbyDrillEntry& entry);
     static void ensure_playlist_elements_registered();
     bool sync_lobby_launch_config(const av::sim::PlaylistItem* row = nullptr);
     bool handle_lobby_action(const std::string& action, Rml::Element* element);
@@ -128,12 +166,12 @@ private:
     bool handle_lobby_keydown(Rml::Event& event);
     void handle_lobby_search_keydown(Rml::Event& event);
     void select_lobby_result(int step, bool start);
-    void handle_lobby_hover(Rml::Element* element);
     void initialize_duel_panel();
     void update_duel_panel();
     void change_duel_panel_control(Rml::Element&);
-    std::string lobby_row(const nlohmann::json& entry) const;
     void update_online();
+    void update_host_controls();
+    void host_online_room();
     void update_duel_lobby();
     void send_lobby_chat();
     void update_loading();
@@ -141,12 +179,20 @@ private:
     void update_servers();
     void directory_action(const std::string& action, int index = -1);
     void update_settings();
+    void layout_theme_cards();
     void update_collection();
     void update_calibration();
     void update_agent_picker();
     void update_creator();
     void request_workshop();
     void request_workshop_identity();
+    void load_workshop_account();
+    void ensure_workshop_account();
+    void drop_workshop_session();
+    void poll_workshop_account();
+    void watch_workshop_run(const std::string& code, int place, std::string name, double score);
+    void open_drill_page();
+    void update_lobby_board(const av::sim::LobbyDrillEntry* entry);
     void update_duel_setups();
     void update_combat_report();
     void update_duel_summary();
@@ -158,9 +204,7 @@ private:
     void add_import_files(const std::vector<std::filesystem::path>&);
     void handle_import_event(Rml::Event&);
     void hover_buy(Rml::Element* element);
-    void fit_buy_stage(unsigned width, unsigned height);
     [[nodiscard]] std::string buy_icon(std::string_view id) const;
-    [[nodiscard]] std::string buy_detail(const std::string& id, const BuyState&) const;
     void apply_translations();
 
     bool handle_settings_action(const std::string& action, Rml::Element* element);
@@ -178,6 +222,7 @@ private:
     void creator_new();
     void creator_load();
     bool creator_save_draft();
+    bool creator_backup_before_replace();
     void creator_export();
     void creator_import();
     void creator_import_run();
@@ -206,23 +251,62 @@ private:
 
     Menus& menus_;
     av::RmlContext ui_;
+    MenuSelect menu_select_;
     Rml::ElementDocument* document_{};
     Screen screen_{Screen::playing};
     MenuAction action_{MenuAction::none};
     bool update_{true};
     bool updating_replay_seek_{};
+    bool updating_vulcan_color_{};
     bool update_duel_panel_{true};
     std::array<std::string, 4> duel_panel_markup_;
     int drill_columns_{4};
+    unsigned home_width_{};
+    int capture_control_stage_{};
+    double capture_control_opened_at_{};
+    bool home_active_{true};
+    // Expanded until the player collapses it, then collapsed for the rest of the session.
+    bool home_chat_expanded_{true};
+    bool home_chat_open_{}, home_chat_focus_{}, home_chat_scroll_after_layout_{};
+    std::optional<float> home_chat_scroll_;
+    MatchChatScope home_chat_scope_{MatchChatScope::global};
+    std::array<std::string, 3> home_chat_drafts_;
+    ChatHit home_chat_selected_;
+    int home_chat_reply_{};
+    bool home_chat_resume_input_{}, home_chat_syncing_checkbox_{};
+    bool home_chat_people_{}, home_chat_report_confirm_{}, home_chat_capture_seeded_{};
+    bool practice_active_{};
+    std::string practice_map_;
+    std::vector<PracticePose> practice_poses_;
+    std::string home_map_; // The map behind Home's Play again button.
+    bool home_workshop_failed_{};
+    bool home_workshop_loaded_{};
+    std::future<nlohmann::json> home_catalog_;
+    std::future<std::vector<Menus::HomeStanding>> home_standings_request_, home_avatar_request_;
+    std::vector<Menus::HomeStanding> home_standings_;
+    std::chrono::steady_clock::time_point home_standings_due_{};
+    bool home_standings_loaded_{};
+    struct WorkshopCard { std::string code, title, map; bool ranked{}; };
+    std::vector<WorkshopCard> home_maps_;
+    bool workshop_play_from_home_{};
+    std::array<int, 2> home_first_card_{};
+    int home_columns_{1};
     std::string error_;
     std::string room_status_;
+    bool room_join_feedback_{};
+    std::optional<Menus::PlayerMenu> drawn_player_menu_;
     std::filesystem::path data_;
 
-    // Loading motion. The sweep advances on the wall clock, like the upstream CSS
+    // Loading motion is decorative and advances on the wall clock.
     // animation, so a long load between presents skips ahead instead of stalling.
     std::chrono::steady_clock::time_point loading_started_at_{};
     std::string loading_destination_;
     bool loading_motion_started_{};
+    struct LoadingPlanResult { std::string key, art; unsigned bots{}, starts{}; };
+    std::future<LoadingPlanResult> loading_plan_future_;
+    std::string loading_plan_key_, loading_plan_attempted_, loading_plan_art_;
+    unsigned loading_plan_bots_{}, loading_plan_starts_{};
+    std::uint64_t loading_plan_serial_{};
 
     // S13 Training lobby state
     LobbyPlaylistsHook lobby_playlists_;
@@ -270,7 +354,6 @@ private:
     std::string lobby_menu_;        // "", "map", "sort", "gun"
     std::string lobby_search_;
     bool lobby_reveal_selection_{};
-    std::string lobby_hovered_map_;
     bool lobby_full_map_{};
     bool lobby_stats_open_{};
     bool lobby_duels_open_{true};
@@ -296,6 +379,7 @@ private:
     lobby_motion::Eased lobby_stats_fade_;
     lobby_motion::Eased lobby_stats_panel_;
     lobby_motion::Eased lobby_chevron_;
+    lobby_motion::Eased lobby_duels_slide_;
     lobby_motion::Eased lobby_nav_fade_;
     std::vector<lobby_motion::Eased> lobby_band_weights_;
     std::vector<std::string> lobby_band_labels_;
@@ -315,8 +399,10 @@ private:
 
     I18nCatalog i18n_;
     CollectionCatalog catalog_;
+    nlohmann::json skin_clips_;
     double fov_{103.0};
     bool reflex_available_{true};
+    bool amd_anti_lag_available_{};
 
     // Sensitivity tools & numeric inline-edit state
     std::string num_edit_field_;
@@ -328,14 +414,17 @@ private:
     std::string sens_status_;
     std::string sens_edit_target_;
     // Settings page motion and per-category scroll (screen_settings.cpp)
-    bool settings_enter_{};
     bool openvaim_import_open_{};
     std::optional<MigrationPreview> openvaim_preview_;
     std::string openvaim_status_;
     int settings_scroll_tab_{};
-    std::array<float, 6> settings_scroll_{};
+    std::array<float, 8> settings_scroll_{};
+    std::array<std::string, 2> chat_word_drafts_;
+    bool chat_reset_confirm_{};
+    const Theme* theme_{};
     // Scroll to apply after the next layout, when a rebuild changes the content height.
     float pending_scroll_{-1.0f};
+    std::optional<bool> pending_theme_focus_;
 
     // Crosshair editor state
     std::string xh_scope_{"primary"};
@@ -376,6 +465,10 @@ private:
     CreatorMap creator_map_;
     std::string creator_status_;
     std::future<void> creator_download_;
+    std::future<nlohmann::json> workshop_edit_;
+    nlohmann::json creator_workshop_ = nlohmann::json::object();
+    std::string workshop_edit_token_, workshop_updating_;
+    bool workshop_edit_stale_{};
     struct CoachDownload {
         std::string coach;
         std::vector<std::string> codes;
@@ -422,8 +515,9 @@ private:
     int workshop_total_{};
     int workshop_page_size_{1};
     std::future<nlohmann::json> workshop_catalog_;
-    std::stop_source workshop_sign_in_stop_;
-    std::future<std::optional<av::workshop::WorkshopSession>> workshop_sign_in_;
+    std::future<av::workshop::WorkshopSession> workshop_sign_in_;
+    bool workshop_sign_in_stale_{};
+    bool header_signed_in_{};
     std::optional<av::workshop::WorkshopSession> workshop_session_;
     std::future<std::pair<std::string, nlohmann::json>> workshop_identity_;
     bool workshop_identity_stale_{};
@@ -437,6 +531,18 @@ private:
     std::string workshop_scores_pending_;
     std::string workshop_scores_code_;
     std::vector<std::pair<unsigned, std::future<nlohmann::json>>> workshop_scores_;
+    // Drills page leaderboard. One request at a time. The open board reloads every 10 seconds.
+    struct LobbyBoard { nlohmann::json scores; std::string token; std::chrono::steady_clock::time_point at{std::chrono::steady_clock::now()}; };
+    std::map<std::string, LobbyBoard> lobby_boards_;
+    std::future<nlohmann::json> lobby_board_request_;
+    std::string lobby_board_pending_, lobby_board_token_, lobby_board_code_;
+    std::string lobby_board_note_, lobby_board_status_;
+    bool lobby_board_full_{};
+    std::chrono::steady_clock::time_point lobby_board_due_{std::chrono::steady_clock::time_point::max()};
+    std::optional<std::filesystem::path> workshop_account_dir_;
+    bool workshop_account_tried_{};
+    struct WorkshopRun { std::string code; bool ranked{}; };
+    std::optional<WorkshopRun> workshop_run_;
     bool creator_loaded_{};
     bool creator_export_ok_{};
     bool creator_detailed_{};
@@ -460,6 +566,7 @@ private:
     bool creator_cursor_top_{};
     double creator_cursor_z_{-2.0};
     CreatorMap duel_map_;
+    const Theme* duel_map_theme_ = nullptr;
     std::optional<av::sim::CollisionWorld> duel_collision_;
     nlohmann::json duel_drafts_, duel_approved_;
     std::unordered_map<std::string, std::string> duel_rejected_reasons_;
@@ -468,7 +575,10 @@ private:
     bool duel_defender_{};
     std::optional<BuyState> buy_menu_drawn_;
     std::string buy_hover_;
+    BuyHoverSound buy_sound_;
     std::array<unsigned, 2> buy_size_{};
+    unsigned buy_open_seen_{};
+    std::string buy_clicked_;
     std::shared_ptr<CalibrationRuntime> calibration_;
 };
 

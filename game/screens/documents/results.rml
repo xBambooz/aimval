@@ -3,13 +3,14 @@
     <title>Results</title>
     <link type="text/rcss" href="/ui/theme.rcss"/>
     <link type="text/rcss" href="player.rcss"/>
+    <link type="text/rcss" href="home.rcss"/>
 </head>
-<body class="center es-bg es-text es-head">
+<body class="lab-results es-bg es-text es-head">
     <!-- openVaim app/theme-esports.css:931-951,1439-1802 @ f74986c5 -->
     <div class="round-panel recap es-panel es-line es-red-top">
         <div class="panel-head">
             <h1 id="drill-name">Results</h1>
-            <span id="verdict" class="verdict es-primary">Results</span>
+            <span id="verdict" class="verdict es-red-wash es-red"></span>
         </div>
         <div id="error" class="error-banner es-red-2"></div>
         <div id="movement-summary"></div>
@@ -19,24 +20,30 @@
             <div class="stat es-raised es-line"><strong id="hit-rate"></strong><span id="lbl-hit-rate" class="es-muted">Hit rate</span></div>
             <div class="stat es-raised es-line"><strong id="kills"></strong><span id="lbl-kills" class="es-muted">Kills</span></div>
         </div>
-        <div id="recap-records" class="records-section">
-            <h2 id="lbl-records">Rank records</h2>
-            <div id="records" class="records-list es-muted"></div>
-        </div>
-        <div id="replay-panel" class="replay-panel is-hidden">
-            <div id="replay-arena" class="replay-arena es-raised es-line"></div>
-            <div class="replay-controls">
-                <button id="replay-play" action="replay-play" class="es-control">Play</button>
-                <button id="replay-speed" action="replay-speed" class="es-control">1x</button>
-                <span id="replay-time" class="es-muted">0:00</span>
-                <input type="range" id="replay-seek" min="0" max="1000" value="0" />
-                <button action="replay-close" class="es-control">Close</button>
+        <div class="recap-details">
+            <div id="recap-records" class="records-section">
+                <h2 id="lbl-records">Rank records</h2>
+                <div id="records" class="records-list es-muted"></div>
+            </div>
+            <div id="replay-panel" class="replay-panel is-hidden">
+                <div id="replay-arena" class="replay-arena es-raised es-line"></div>
+                <div class="replay-controls">
+                    <button id="replay-play" action="replay-play" class="es-control">Play</button>
+                    <button id="replay-speed" action="replay-speed" class="es-control">1x</button>
+                    <span id="replay-time" class="es-muted">0:00</span>
+                    <input type="range" id="replay-seek" min="0" max="1000" value="0" />
+                    <button action="replay-close" class="es-control">Close</button>
+                </div>
             </div>
         </div>
         <div class="toolbar recap-actions">
             <button id="btn-retry" action="retry" class="es-primary">Play again</button>
             <button id="btn-leave" action="leave" class="es-control">Drills</button>
             <button id="replay-open" action="replay-open" class="es-control is-hidden">Replay</button>
+        </div>
+        <div id="more-drills" class="is-hidden">
+            <h2 id="lbl-more-drills">More on this map</h2>
+            <div id="more-drills-track" class="home-track"></div>
         </div>
     </div>
     <div id="playlist-result" class="hidden"></div>

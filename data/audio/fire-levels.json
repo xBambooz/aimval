@@ -1,0 +1,138 @@
+{
+  "about": "First-person fire loudness in VALORANT (loudest 50 ms RMS, dBFS, before the shared -9 dB bus), rendered from each Wwise event by tools/audio/fire-levels.ps1. The client plays every fire clip at its gun's level relative to the reference.",
+  "reference": "media/blackthorn-vandal",
+  "skins": {
+    "media/blackthorn-vandal": {
+      "event": "Play_Wp_AK47_Rose_Fire",
+      "valorantDb": -3.3
+    },
+    "media/forsaken-vandal": {
+      "event": "Play_Wp_AK47_Fallen_Fire",
+      "valorantDb": -4.4
+    },
+    "media/prelude-chaos-vandal": {
+      "event": "Play_Wp_AK47_DStone_Fire",
+      "valorantDb": -4.9
+    },
+    "media/kuronami-vandal": {
+      "event": "Play_Wp_AK47_Ninja_Fire",
+      "valorantDb": -5.3
+    },
+    "media/kuronami-vandal-white": {
+      "event": "Play_Wp_AK47_Ninja_Fire",
+      "valorantDb": -5.3
+    },
+    "media/rgx-vandal-yellow": {
+      "event": "Play_Wp_AK47_AfterGlow_Fire",
+      "valorantDb": -6
+    },
+    "media/gaia-vandal-orange": {
+      "event": "Play_Wp_AK47_Ashen_Fire",
+      "valorantDb": 0.9
+    },
+    "media/champions-vandal": {
+      "event": "Play_Wp_Gun_AK47_Fire",
+      "valorantDb": -3.9
+    },
+    "media/primordium-vandal": {
+      "event": "Play_Wp_AK47_Hellfire_Fire",
+      "valorantDb": -4.1
+    },
+    "media/blastx-phantom": {
+      "event": "Play_Wp_URF_Carbine_Sil_Fire",
+      "valorantDb": -8.5
+    },
+    "media/helix-phantom-purple": {
+      "event": "Play_Wp_Carbine_Snake_Fire",
+      "valorantDb": -10.5
+    },
+    "media/mystbloom-phantom": {
+      "event": "Play_Wp_Carbine_Spirit_Fire",
+      "valorantDb": -9.6
+    },
+    "media/phaseguard-ghost": {
+      "event": "Play_Wp_Luger_Commando_Fire",
+      "valorantDb": -6.7
+    },
+    "media/singularity-sheriff": {
+      "event": "Play_Wp_Revolver_Edge_Fire",
+      "valorantDb": -7
+    },
+    "media/rogue-operator": {
+      "event": "Play_Wp_BoltSniper_Rogue_Fire",
+      "valorantDb": -4.3
+    },
+    "media/prime-guardian": {
+      "event": "Play_Wp_DMR_HypeBeast_Fire",
+      "valorantDb": -2.5
+    },
+    "media/aeris-vandal": {
+      "event": "Play_Wp_AK47_SkyMage_Fire",
+      "valorantDb": -5.4
+    },
+    "media/dolmir-s-revenge-vandal": {
+      "event": "Play_Wp_AK47_Golem_Fire",
+      "valorantDb": -1.8
+    },
+    "media/gaia-s-vengeance-vandal": {
+      "event": "Play_Wp_AK47_Ashen_Fire",
+      "valorantDb": 0.9
+    },
+    "media/glitchpop-vandal": {
+      "event": "Play_Wp_AK47_CyberPunk_Fire",
+      "valorantDb": -5.3
+    },
+    "media/helix-phantom": {
+      "event": "Play_Wp_Carbine_Snake_Fire",
+      "valorantDb": -10.5
+    },
+    "media/overdrive-vandal": {
+      "event": "Play_Wp_AK_Motor_Fire",
+      "valorantDb": -2.3
+    },
+    "media/phaseguard-vandal": {
+      "event": "Play_Wp_AK47_Commando_Fire",
+      "valorantDb": -4.1
+    },
+    "media/prime-vandal": {
+      "event": "Play_Wp_AK47_HypeBeast_Fire",
+      "valorantDb": -1.5
+    },
+    "media/rgx-11z-pro-phantom": {
+      "event": "Play_Wp_Carbine_AfterGlow_Fire",
+      "valorantDb": -12.2
+    },
+    "media/rgx-11z-pro-vandal": {
+      "event": "Play_Wp_AK47_AfterGlow_Fire",
+      "valorantDb": -6
+    },
+    "media/arcane-sheriff": {
+      "event": "Play_Wp_Revolver_XP1_Fire",
+      "valorantDb": -3.8
+    },
+    "media/champions-2025-vandal": {
+      "event": "Play_Wp_AK47_Midas_Fire",
+      "valorantDb": -4.6
+    },
+    "media/kuronami-sheriff": {
+      "event": "Play_Wp_Revolver_Ninja_Fire",
+      "valorantDb": -4
+    },
+    "media/oni-phantom": {
+      "event": "Play_Wp_Carbine_Oni_Silenced_Fire",
+      "valorantDb": -9
+    },
+    "media/rogue-vandal": {
+      "event": "Play_Wp_AK47_Rogue_Fire",
+      "valorantDb": -3.7
+    },
+    "media/singularity-vandal": {
+      "event": "Play_Wp_AK47_Edge_Fire",
+      "valorantDb": -2.6
+    },
+    "media/solarstride-vandal": {
+      "event": "Play_Wp_AK_Lny26_Fire",
+      "valorantDb": -3.9
+    }
+  }
+}

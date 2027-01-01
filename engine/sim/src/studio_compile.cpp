@@ -5,9 +5,11 @@
 #include <initializer_list>
 #include <limits>
 #include <map>
+#include <numeric>
 #include <optional>
 #include <set>
 #include <string>
+#include <tuple>
 #include <unordered_map>
 #include <vector>
 
@@ -1793,10 +1795,14 @@ std::vector<int> flash_ways(const json& bot)
     if (bot.contains("flash") && bot["flash"].is_object()
         && flag(bot["flash"], "on", false) && bot.contains("route")
         && bot["route"].is_array()) {
-        const auto chance = number(bot["flash"], "chance", 100);
-        if (chance == 25) return {1, 0, 0, 0};
-        if (chance == 50) return {1, 0};
-        if (chance == 75) return {1, 1, 1, 0};
+        const auto chance = number_in(bot["flash"], "chance", 100);
+        if (chance > 0 && chance < 100) {
+            const int percent = static_cast<int>(std::clamp(std::lround(chance / 5), 1L, 19L)) * 5;
+            const int divisor = std::gcd(percent, 100);
+            std::vector<int> ways(100 / divisor, 0);
+            std::fill_n(ways.begin(), percent / divisor, 1);
+            return ways;
+        }
     }
     return {-1};
 }
@@ -2001,12 +2007,21 @@ json random_spot_dispatcher(const json& source, long n, const json& drill,
     }
     const auto modes = text(item, "move") == "peek" ? peek_modes(item) : std::vector<Vec2>{{1, 0}};
     const auto flashes = flash_ways(item);
+    // The original quarter-step odds exported a distinct template for each route.
+    const bool reuse_templates = flashes.size() > 4;
     json actors = json::array();
     json routes = json::array();
     long v = 0;
     const auto spots = spots_with_zones(item, start, drill, random, floor_at);
+    std::map<std::tuple<std::size_t, bool, std::size_t>, json> versions;
     for (std::size_t g = 0; g < spots.size(); ++g) {
         for (const auto& mode : modes) for (const auto flash : flashes) {
+            const auto variant = reuse_templates ? static_cast<std::size_t>(flash) : routes.size();
+            const auto key = std::tuple{g, mode.x != 0.0, variant};
+            if (const auto found = versions.find(key); found != versions.end()) {
+                routes.push_back(found->second);
+                continue;
+            }
             json bot = item;
             bot["x"] = spots[g]["x"];
             bot["y"] = spots[g]["y"];
@@ -2061,6 +2076,17 @@ json random_spot_dispatcher(const json& source, long n, const json& drill,
                     }
                 }
             }
+            if (move == "patrol") {
+                for (const auto& behavior : actor["behaviors"]) {
+                    if (text(behavior, "kind") == "path" && behavior.contains("waypoints")
+                        && !behavior["waypoints"].empty()) {
+                        route["at"] = behavior["waypoints"][0];
+                        route["point"] = true;
+                        break;
+                    }
+                }
+            }
+            versions.emplace(key, route);
             routes.push_back(route);
         }
     }
@@ -2076,9 +2102,12 @@ json random_spot_dispatcher(const json& source, long n, const json& drill,
                                                   : "r" + std::to_string(i));
     }
     json dispatcher{{"id", "dispatcher-" + std::to_string(n)}, {"name", item_name(drill, source)},
-        {"routes", routes}, {"order", groups.size() > 1 ? "random" : "sequence"},
+        {"routes", routes}, {"order", groups.size() > 1 || reuse_templates ? "random" : "sequence"},
         {"maxAlive", 1}, {"interval", json::array({r2(lo), r2(lo + extra)})},
         {"faceTarget", !fixed_yaw(item).has_value()}};
+    if (reuse_templates) {
+        dispatcher["repeat"] = true;
+    }
     if (peek && flag(item, "back", true) && !clear) {
         const double back = std::max(0.0, number_in(item, "backAfter", 1.5));
         dispatcher["killDelay"] =
@@ -2627,6 +2656,7 @@ json compile_doc(const json& source, std::uint64_t seed, std::string& type,
                     ? peek_modes(item)
                     : std::vector<Vec2>{{1, 0}};
                 const auto flashes = flash_ways(item);
+                const bool reuse_templates = flashes.size() > 4;
                 json ways = json::array();
                 for (std::size_t g = 0; g < spot_list.size(); ++g) {
                     for (const auto& mode : modes) {
@@ -2637,9 +2667,19 @@ json compile_doc(const json& source, std::uint64_t seed, std::string& type,
                     }
                 }
                 json pick = json::array();
-                for (std::size_t v = 0; v < ways.size(); ++v) {
+                std::map<std::tuple<long, bool, std::size_t>, json> versions;
+                for (const auto& way : ways) {
+                    const auto group = way["g"].get<long>();
+                    const auto mode = way["mode"].get<bool>();
+                    const auto flash = way["flash"].get<int>();
+                    const auto variant = reuse_templates ? static_cast<std::size_t>(flash) : pick.size();
+                    const auto key = std::tuple{group, mode, variant};
+                    if (const auto found = versions.find(key); found != versions.end()) {
+                        pick.push_back(found->second);
+                        continue;
+                    }
                     json sb = item;
-                    const auto& spot = ways[v]["spot"];
+                    const auto& spot = way["spot"];
                     sb["x"] = spot["x"];
                     sb["y"] = spot["y"];
                     sb["z"] = spot["z"];
@@ -2653,20 +2693,20 @@ json compile_doc(const json& source, std::uint64_t seed, std::string& type,
                     for (const auto& [key, value] : spot_fields.items()) {
                         sb[key] = value;
                     }
-                    sb["peekStrafe"] = ways[v]["mode"];
-                    const int flash = ways[v]["flash"].get<int>();
+                    sb["peekStrafe"] = mode;
                     if (flash >= 0) {
                         sb["flash"]["on"] = flash != 0;
                         sb["flash"]["chance"] = 100;
                     }
                     sb = with_floors(sb, floor_at);
-                    const std::string tid = v ? id + "-spot" + std::to_string(v + 1) : id;
+                    const std::string tid = versions.empty() ? id
+                        : id + "-spot" + std::to_string(versions.size() + 1);
                     doc["actors"].push_back(bot_template(sb, drill, tid, item_name(drill, item),
                         start, true, random, ctx));
                     const bool fixed_v = fixed_yaw(sb).has_value();
                     json route{{"templateId", tid}, {"streak", json::array({1, 1})}};
                     if (modes.size() * flashes.size() > 1) {
-                        route["group"] = id + ":" + std::to_string(ways[v]["g"].get<long>());
+                        route["group"] = id + ":" + std::to_string(group);
                     }
                     const auto move = text(sb, "move");
                     if (move == "still" || move == "strafe") {
@@ -2683,12 +2723,23 @@ json compile_doc(const json& source, std::uint64_t seed, std::string& type,
                     }
                     if (move == "still") {
                         route["point"] = true;
+                    } else if (move == "patrol" && flash == 0) {
+                        const auto& first = sb["route"].front();
+                        route["at"] = point_json(number(first, "x", 0.0), number(first, "y", 0.0),
+                            number(first, "z", 0.0));
+                        route["point"] = true;
                     }
+                    versions.emplace(key, route);
                     pick.push_back(route);
                 }
                 if (text(round, "goal") == "clear") {
-                    routes.push_back(pick[static_cast<std::size_t>(
-                        std::min<double>(pick.size() - 1, std::floor(random.next() * pick.size())))]);
+                    auto chosen = pick[static_cast<std::size_t>(
+                        std::min<double>(pick.size() - 1, std::floor(random.next() * pick.size())))];
+                    if (flashes.size() > 1) {
+                        // Keep the editable weights while a clear round spawns one version.
+                        chosen["studioFlashRoutes"] = std::move(pick);
+                    }
+                    routes.push_back(std::move(chosen));
                 } else {
                     for (const auto& route : pick) {
                         routes.push_back(route);
@@ -3385,24 +3436,7 @@ StudioCompiled compile(const StudioDrill& drill, std::uint64_t seed,
     const StudioLevels* levels_ptr = levels.at ? &levels : nullptr;
     studio_detail::json raw = studio_detail::compile_doc_json(
         drill, seed, type, floor_at, levels_ptr);
-    // Targets use sway/decay behaviors the shipped corpus does not have yet; keep
-    // them in the raw doc but parse the common part here.
-    try {
-        return {parse_scene_doc(raw, "studio"), type};
-    } catch (const SceneDocError&) {
-        studio_detail::json reduced = raw;
-        for (auto& actor : reduced["actors"]) {
-            studio_detail::json kept = studio_detail::json::array();
-            for (auto& behavior : actor["behaviors"]) {
-                const auto kind = studio_detail::text(behavior, "kind");
-                if (kind != "sway" && kind != "decay") {
-                    kept.push_back(behavior);
-                }
-            }
-            actor["behaviors"] = kept;
-        }
-        return {parse_scene_doc(reduced, "studio"), type};
-    }
+    return {parse_scene_doc(raw, "studio"), type};
 }
 
 } // namespace av::sim
