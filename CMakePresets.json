@@ -88,6 +88,21 @@
         "AIMVAL_HEADLESS": "ON",
         "CMAKE_EXE_LINKER_FLAGS": "-static-libstdc++ -static-libgcc"
       }
+    },
+    {
+      "name": "linux-client",
+      "generator": "Ninja",
+      "binaryDir": "${sourceDir}/build/${presetName}",
+      "toolchainFile": "$env{VCPKG_ROOT}/scripts/buildsystems/vcpkg.cmake",
+      "condition": {
+        "type": "equals",
+        "lhs": "${hostSystemName}",
+        "rhs": "Linux"
+      },
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Release",
+        "VCPKG_MANIFEST_FEATURES": "linux-client"
+      }
     }
   ],
   "buildPresets": [
@@ -100,7 +115,8 @@
     { "name": "windows-replay", "configurePreset": "windows-replay", "targets": ["aimval_tests"], "jobs": 4 },
     { "name": "linux-replay", "configurePreset": "linux-replay", "targets": ["aimval_tests"], "jobs": 2 },
     { "name": "linux-sanitize", "configurePreset": "linux-sanitize", "targets": ["aimval_tests"], "jobs": 2 },
-    { "name": "linux-server", "configurePreset": "linux-server", "targets": ["aimval_tests"], "jobs": 2 }
+    { "name": "linux-server", "configurePreset": "linux-server", "targets": ["aimval_tests"], "jobs": 2 },
+    { "name": "linux-client", "configurePreset": "linux-client", "targets": ["aimval", "aimval_import", "aimval-launcher"], "jobs": 4 }
   ],
   "testPresets": [
     {
