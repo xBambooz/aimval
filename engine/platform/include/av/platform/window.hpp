@@ -14,6 +14,12 @@
 #include <functional>
 #include <optional>
 #include <string>
+#include <utility>
+
+#ifndef _WIN32
+union SDL_Event;
+struct SDL_Window;
+#endif
 
 namespace av {
 
@@ -40,6 +46,11 @@ public:
     [[nodiscard]] bool focused() const noexcept;
     [[nodiscard]] bool closed() const noexcept { return closed_; }
     [[nodiscard]] std::string recent_messages_summary() const;
+#ifndef _WIN32
+    // Sees every event for this window as SDL receives it, before the messages are pumped.
+    using EventHandler = std::function<void(const SDL_Event&)>;
+    void set_event_handler(EventHandler handler) const { event_handler_ = std::move(handler); }
+#endif
 
 private:
     struct MessageLog {
@@ -49,7 +60,13 @@ private:
         std::uint64_t time_ms{};
     };
 
+#ifdef _WIN32
     static LRESULT CALLBACK procedure(HWND window, UINT message, WPARAM wp, LPARAM lp);
+#else
+    void handle_event(const SDL_Event& event);
+    SDL_Window* window_{};
+    mutable EventHandler event_handler_;
+#endif
     HWND handle_{};
     bool no_activate_{};
     bool borderless_{};

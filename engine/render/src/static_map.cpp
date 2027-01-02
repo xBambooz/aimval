@@ -330,6 +330,9 @@ ID3D11SamplerState* sampler(ID3D11Device* device, Samplers& cache,
                          slot.min_filter != 9986;
         const bool mag = slot.mag_filter != 9728;
         const bool mip = slot.min_filter == 0 || slot.min_filter >= 9986;
+#ifndef _WIN32
+        constexpr unsigned D3D11_FILTER_REDUCTION_TYPE_STANDARD = 0; // Not in the MinGW headers.
+#endif
         desc.Filter = D3D11_ENCODE_BASIC_FILTER(static_cast<unsigned>(min),
             static_cast<unsigned>(mag), static_cast<unsigned>(mip),
             D3D11_FILTER_REDUCTION_TYPE_STANDARD);

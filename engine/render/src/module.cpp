@@ -167,8 +167,8 @@ void D3D11Renderer::create_swapchain()
     }
 
     const auto size = fixed_size_.cx ? fixed_size_ : render_size(window_, stretched_, width_scale_);
-    width_ = static_cast<UINT>(std::max(size.cx, 1L));
-    height_ = static_cast<UINT>(std::max(size.cy, 1L));
+    width_ = static_cast<UINT>(std::max<LONG>(size.cx, 1));
+    height_ = static_cast<UINT>(std::max<LONG>(size.cy, 1));
     DXGI_SWAP_CHAIN_DESC1 desc{};
     desc.Width = width_;
     desc.Height = height_;

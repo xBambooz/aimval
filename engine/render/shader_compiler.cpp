@@ -4,6 +4,9 @@
 #include <d3dcompiler.h>
 #include <nlohmann/json.hpp>
 #include <wrl/client.h>
+#ifndef _WIN32
+#include <vkd3d_shader.h>
+#endif
 
 #include <algorithm>
 #include <cctype>
@@ -110,7 +113,24 @@ struct ReflectionInfo {
     std::vector<InputParam> inputs;
 };
 
-ReflectionInfo reflect_dxbc(const void* data, std::size_t size)
+void add_binding(ReflectionInfo& info, ReflectionInfo::Binding binding)
+{
+    if (binding.slot < 32) {
+        const std::uint32_t bit = 1u << binding.slot;
+        if (binding.type == D3D_SIT_CBUFFER || binding.type == D3D_SIT_TBUFFER) {
+            info.cbuffer_mask |= bit;
+        } else if (binding.type == D3D_SIT_TEXTURE || binding.type == D3D_SIT_STRUCTURED ||
+                   binding.type == D3D_SIT_BYTEADDRESS) {
+            info.srv_mask |= bit;
+        } else if (binding.type == D3D_SIT_SAMPLER) {
+            info.sampler_mask |= bit;
+        }
+    }
+    info.bindings.push_back(std::move(binding));
+}
+
+#ifdef _WIN32
+void read_dxbc(ReflectionInfo& info, const void* data, std::size_t size)
 {
     ComPtr<ID3D11ShaderReflection> refl;
     const HRESULT hr = D3DReflect(data, size, IID_PPV_ARGS(&refl));
@@ -123,29 +143,75 @@ ReflectionInfo reflect_dxbc(const void* data, std::size_t size)
         throw std::runtime_error("ID3D11ShaderReflection::GetDesc failed");
     }
 
-    ReflectionInfo info{};
-    std::uint64_t h = 14695981039346656037ull;
-
     for (UINT i = 0; i < desc.BoundResources; ++i) {
         D3D11_SHADER_INPUT_BIND_DESC b{};
         if (FAILED(refl->GetResourceBindingDesc(i, &b))) {
             throw std::runtime_error("GetResourceBindingDesc failed");
         }
-        ReflectionInfo::Binding rec{b.Type, b.Name ? b.Name : "", b.BindPoint, b.BindCount};
-        info.bindings.push_back(rec);
+        add_binding(info, {b.Type, b.Name ? b.Name : "", b.BindPoint, b.BindCount});
+    }
 
-        if (b.BindPoint < 32) {
-            const std::uint32_t bit = 1u << b.BindPoint;
-            if (b.Type == D3D_SIT_CBUFFER || b.Type == D3D_SIT_TBUFFER) {
-                info.cbuffer_mask |= bit;
-            } else if (b.Type == D3D_SIT_TEXTURE || b.Type == D3D_SIT_STRUCTURED ||
-                       b.Type == D3D_SIT_BYTEADDRESS) {
-                info.srv_mask |= bit;
-            } else if (b.Type == D3D_SIT_SAMPLER) {
-                info.sampler_mask |= bit;
-            }
+    for (UINT i = 0; i < desc.InputParameters; ++i) {
+        D3D11_SIGNATURE_PARAMETER_DESC p{};
+        if (FAILED(refl->GetInputParameterDesc(i, &p))) {
+            throw std::runtime_error("GetInputParameterDesc failed");
+        }
+        info.inputs.push_back({p.SemanticName ? p.SemanticName : "", p.SemanticIndex});
+    }
+}
+#else
+// Names and slots come from the RDEF chunk: a header of eight words, then eight words per binding.
+void read_resources(ReflectionInfo& info, const char* data, std::size_t size)
+{
+    const auto word = [&](std::size_t offset) {
+        std::uint32_t value{};
+        if (offset > size || size - offset < sizeof(value)) throw std::runtime_error("Truncated RDEF chunk");
+        std::memcpy(&value, data + offset, sizeof(value));
+        return value;
+    };
+    const std::size_t count = word(8);
+    const std::size_t first = word(12);
+    for (std::size_t i = 0; i < count; ++i) {
+        const std::size_t at = first + i * 32;
+        const std::size_t name = word(at);
+        if (name >= size) throw std::runtime_error("Bad resource name in RDEF chunk");
+        add_binding(info, {static_cast<D3D_SHADER_INPUT_TYPE>(word(at + 4)),
+                           std::string(data + name, strnlen(data + name, size - name)),
+                           word(at + 20), word(at + 24)});
+    }
+}
+
+void read_dxbc(ReflectionInfo& info, const void* data, std::size_t size)
+{
+    const vkd3d_shader_code code{data, size};
+    vkd3d_shader_dxbc_desc dxbc{};
+    if (vkd3d_shader_parse_dxbc(&code, 0, &dxbc, nullptr) < 0) {
+        throw std::runtime_error("Could not parse compiled shader");
+    }
+    for (std::size_t i = 0; i < dxbc.section_count; ++i) {
+        const auto& section = dxbc.sections[i];
+        if (std::memcmp(&section.tag, "RDEF", 4) == 0) {
+            read_resources(info, static_cast<const char*>(section.data.code), section.data.size);
         }
     }
+    vkd3d_shader_free_dxbc(&dxbc);
+
+    vkd3d_shader_signature inputs{};
+    if (vkd3d_shader_parse_input_signature(&code, &inputs, nullptr) < 0) {
+        throw std::runtime_error("Could not read shader inputs");
+    }
+    for (unsigned i = 0; i < inputs.element_count; ++i) {
+        info.inputs.push_back({inputs.elements[i].semantic_name, inputs.elements[i].semantic_index});
+    }
+    vkd3d_shader_free_shader_signature(&inputs);
+}
+#endif
+
+ReflectionInfo reflect_dxbc(const void* data, std::size_t size)
+{
+    ReflectionInfo info{};
+    read_dxbc(info, data, size);
+    std::uint64_t h = 14695981039346656037ull;
 
     std::sort(info.bindings.begin(), info.bindings.end(),
               [](const auto& a, const auto& b) {
@@ -162,16 +228,10 @@ ReflectionInfo reflect_dxbc(const void* data, std::size_t size)
         h = av::fnv1a_64(";", h);
     }
 
-    for (UINT i = 0; i < desc.InputParameters; ++i) {
-        D3D11_SIGNATURE_PARAMETER_DESC p{};
-        if (FAILED(refl->GetInputParameterDesc(i, &p))) {
-            throw std::runtime_error("GetInputParameterDesc failed");
-        }
-        std::string sem = p.SemanticName ? p.SemanticName : "";
-        info.inputs.push_back({sem, p.SemanticIndex});
-        h = av::fnv1a_64(sem, h);
+    for (const auto& input : info.inputs) {
+        h = av::fnv1a_64(input.semantic, h);
         h = av::fnv1a_64("#", h);
-        h = av::fnv1a_64(std::to_string(p.SemanticIndex), h);
+        h = av::fnv1a_64(std::to_string(input.index), h);
         h = av::fnv1a_64(";", h);
     }
 

@@ -88,14 +88,8 @@ private:
 
     static bool hot_reload_enabled() noexcept
     {
-        char* val = nullptr;
-        std::size_t len = 0;
-        if (_dupenv_s(&val, &len, "AIMVAL_SHADER_HOT_RELOAD") != 0 || !val) {
-            return false;
-        }
-        const bool on = std::strcmp(val, "1") == 0;
-        std::free(val);
-        return on;
+        const char* val = std::getenv("AIMVAL_SHADER_HOT_RELOAD");
+        return val && std::strcmp(val, "1") == 0;
     }
 
     class DevInclude final : public ID3DInclude {

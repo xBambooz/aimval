@@ -21,6 +21,15 @@
 #include <utility>
 #include <vector>
 
+#ifndef _WIN32
+// Paths are char here.
+#define ma_resource_manager_register_file_w ma_resource_manager_register_file
+#define ma_resource_manager_unregister_file_w ma_resource_manager_unregister_file
+#define ma_resource_manager_data_buffer_init_w ma_resource_manager_data_buffer_init
+#define ma_decoder_init_file_w ma_decoder_init_file
+#define ma_encoder_init_file_w ma_encoder_init_file
+#endif
+
 namespace av::audio {
 namespace {
 

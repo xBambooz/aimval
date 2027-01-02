@@ -12,6 +12,10 @@
 #include <utility>
 #include <vector>
 
+#ifndef _WIN32
+#include <SDL3/SDL_events.h>
+#endif
+
 namespace av {
 
 // Typing bindings use the virtual key belonging to the US position, independent of layout.
@@ -65,6 +69,10 @@ struct RawInputTestAccess;
     return button == XBUTTON1 ? VK_XBUTTON1 : button == XBUTTON2 ? VK_XBUTTON2 : 0;
 }
 
+#ifndef _WIN32
+// SDL reports side buttons as buttons.
+[[nodiscard]] inline constexpr unsigned browser_command_key(UINT, LPARAM) noexcept { return 0; }
+#else
 [[nodiscard]] inline constexpr unsigned browser_command_key(UINT message, LPARAM data) noexcept
 {
     if (message != WM_APPCOMMAND) return 0;
@@ -93,6 +101,7 @@ private:
     RECT held_{};
     bool clipped_{};
 };
+#endif
 }
 
 class RawInput {
@@ -141,8 +150,12 @@ public:
         wheel_rest_ = hwheel_rest_ = 0;
     }
     void begin_sample();
+#ifdef _WIN32
     void consume(std::span<const std::byte> bytes, unsigned count, std::int64_t qpc,
                  bool side_buttons_only = false);
+#else
+    void consume(const SDL_Event& event);
+#endif
     // Test seam: end a drain the way drain() does, without a window.
     void finish_sample();
     void finish_late_sample() { std::swap(late_sample_, sample_); }
@@ -169,14 +182,20 @@ public:
 
 private:
     friend struct detail::RawInputTestAccess;
+#ifdef _WIN32
     static LRESULT CALLBACK window_message(HWND window, UINT message, WPARAM state,
                                            LPARAM data, UINT_PTR id, DWORD_PTR self);
+#else
+    void window_event(const SDL_Event& event);
+#endif
     void set_capture(bool capture);
     void read_queued_reports(bool discard = false, bool dispatch_passive = true);
+#ifdef _WIN32
     // On failure, previously returned batches have already been removed from the queue.
     bool drain_buffered(bool discard, decltype(&GetRawInputBuffer) read = GetRawInputBuffer);
     void drain_messages(bool discard);
     void finish_passive_side_buttons(bool dispatch);
+#endif
     void edge(unsigned key, bool down, std::int64_t qpc);
     void motion(std::int64_t dx, std::int64_t dy, std::int64_t qpc);
     void note_batch(unsigned records);
@@ -196,7 +215,13 @@ private:
     RawInputStats stats_;
     bool diagnostics_{};
     std::vector<float> ages_us_;
+#ifdef _WIN32
     detail::MouseClip clip_;
+#else
+    std::vector<SDL_Event> queue_;
+    double motion_rest_x_{};
+    double motion_rest_y_{};
+#endif
     MouseRetimer retimer_;
     unsigned hidden_{};
     bool captured_{};
