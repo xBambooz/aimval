@@ -41,6 +41,7 @@
 
 #include "av/core/file_layers.hpp"
 #include "av/core/clock.hpp"
+#include "av/core/gun_buddy.hpp"
 #include "av/core/json.hpp"
 #include "av/core/log.hpp"
 #include "av/input/raw_input.hpp"
@@ -344,7 +345,7 @@ nlohmann::json run(Options options, const Settings& settings,
         std::string skin_key, model, selected;
         // Frozen speculative appearance hints. They do not change asset identity
         // or grant entitlement; the live input still selects the authorized look.
-        std::array<bool, 2> warm_buddies{};
+        std::array<bool, 3> warm_buddies{};
         std::string warm_arms_agent;
         bool observed{};
         bool operator==(const WeaponLoad& other) const {
@@ -1642,6 +1643,7 @@ nlohmann::json run(Options options, const Settings& settings,
                 const auto& id = found->get_ref<const std::string&>();
                 request.warm_buddies[0] |= id == "immortal";
                 request.warm_buddies[1] |= id == "radiant";
+                request.warm_buddies[2] |= av::is_midnight_jade_buddy(id);
             }
         }
         if (!preferences.agent.empty() && preferences.agent != "none")
@@ -1653,7 +1655,7 @@ nlohmann::json run(Options options, const Settings& settings,
         appearance.arms_agent = request.warm_arms_agent;
         // Warm on the unpublished model's loading thread, not on draw.
         model.warm_appearance(appearance);
-        constexpr std::array<const char*, 2> ids{"immortal", "radiant"};
+        constexpr std::array<const char*, 3> ids{"immortal", "radiant", "midnight"};
         for (std::size_t i = 0; i < ids.size(); ++i) {
             if (!request.warm_buddies[i]) continue;
             appearance.gun_buddy = ids[i];

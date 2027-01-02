@@ -13,7 +13,7 @@
 
 // screen-fx-v1 (brief 7). Exact web values, each with its file:line. The web draws these with a
 // 2D canvas ('lighter') or a full-screen premultiplied shader; ImGui draw lists only have
-// SrcAlpha/OneMinusSrcAlpha, so the additive parts are approximated (see team/freebuff-screen-fx-notes.md).
+// SrcAlpha/OneMinusSrcAlpha, so the additive parts are approximated.
 
 namespace aimval {
 namespace {

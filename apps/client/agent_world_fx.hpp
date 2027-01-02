@@ -1,7 +1,6 @@
 #pragma once
 
 // agent-world-fx-v1: Reyna, Iso and Raze ability effects drawn in the 3D world of a drill round.
-// Spec: team/freebuff-vfx-spec.md 2.1, 2.2, 2.3, 3.1, 3.2, 3.4, 4.1, 4.2, 4.3.
 // port: original/app/site/local/reyna-display.mjs (soul orb, devour beam, screen tint)
 // port: original/app/site/local/iso-display.mjs (shield orb, pop, timeout, timer bar)
 // port: original/app/site/local/iso-bot-shield.mjs (shield on a bot)

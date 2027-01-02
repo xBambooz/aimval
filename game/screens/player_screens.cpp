@@ -611,9 +611,8 @@ std::string PlayerScreens::creator_place() const
 
 std::string PlayerScreens::equipped_buddy(std::string_view weapon) const
 {
-    if (!workshop_session_ || workshop_session_->token.empty() || workshop_identity_.valid() || workshop_identity_stale_)
-        return "none";
-    return av::workshop::equipped_buddy(*workshop_session_, menus_.ui_prefs_.buddy_selections, weapon);
+    const bool signed_in = workshop_session_ && !workshop_session_->token.empty() && !workshop_identity_.valid() && !workshop_identity_stale_;
+    return av::workshop::equipped_buddy(signed_in ? *workshop_session_ : av::workshop::WorkshopSession{}, menus_.ui_prefs_.buddy_selections, weapon);
 }
 
 std::string PlayerScreens::tr(std::string_view text) const
