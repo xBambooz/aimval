@@ -51,6 +51,7 @@ std::string contents(const fs::path& path)
 
 }
 
+#ifdef _WIN32
 TEST_CASE("client startup uses APPDATA or the Windows roaming folder for settings")
 {
     const RestoreAppData restore;
@@ -66,6 +67,7 @@ TEST_CASE("client startup uses APPDATA or the Windows roaming folder for setting
     REQUIRE(folder.get() != nullptr);
     CHECK(aimval::player_settings_path() == fs::path(folder.get()) / "AimVal" / "settings.json");
 }
+#endif
 
 TEST_CASE_FIXTURE(StartupFiles, "client startup preserves malformed settings and keeps earlier copies")
 {
@@ -119,6 +121,7 @@ TEST_CASE_FIXTURE(StartupFiles, "client startup persists the skip death animatio
     CHECK_FALSE(aimval::load_player_settings(path, defaults).skip_death_cam);
 }
 
+#ifdef _WIN32
 TEST_CASE_FIXTURE(StartupFiles, "client startup disables saves if an unreadable settings file cannot be copied")
 {
     const auto original = root / "settings.json";
@@ -136,6 +139,7 @@ TEST_CASE_FIXTURE(StartupFiles, "client startup disables saves if an unreadable 
     }
     CHECK(contents(original) == "{");
 }
+#endif
 
 TEST_CASE_FIXTURE(StartupFiles, "client startup chooses a log folder by opening both files")
 {

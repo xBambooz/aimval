@@ -236,7 +236,8 @@ TEST_CASE("Supporter gradient controls exist in the supported locales")
     for (const auto code : {"es", "pt-BR", "ru"}) {
         const auto catalog = av::read_json(data / "i18n" / (std::string(code) + ".json"));
         for (const auto label : labels) {
-            CAPTURE(code, label);
+            CAPTURE(code);
+            CAPTURE(label);
             CHECK_FALSE(catalog.value(std::string(label), std::string{}).empty());
         }
     }

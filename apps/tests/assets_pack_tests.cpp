@@ -4,6 +4,9 @@
 #include "collection_catalog.hpp"
 
 #include <doctest/doctest.h>
+#ifndef _WIN32
+#include <windows.h> // _putenv_s
+#endif
 
 #include <cstdlib>
 #include <fstream>

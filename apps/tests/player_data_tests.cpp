@@ -238,6 +238,7 @@ TEST_CASE("Player data backup keeps the inventory and hashes")
     CHECK(fs::file_size(backup / "drills.sqlite3") > 0);
 }
 
+#ifdef _WIN32
 TEST_CASE("Player backup finalizes after a temporary directory lock clears")
 {
     const auto root = scratch("locked-backup");
@@ -258,6 +259,7 @@ TEST_CASE("Player backup finalizes after a temporary directory lock clears")
     CHECK(fs::is_regular_file(backup / "backup.json"));
     CHECK(read_text(backup / "settings.json") == "{}");
 }
+#endif
 
 TEST_CASE("Player data launch retention keeps ten and spares other reasons")
 {
@@ -1220,6 +1222,7 @@ TEST_CASE("Migration preview reports conflicts and unsupported shell settings")
     CHECK(matched.conflicts.empty());
 }
 
+#ifdef _WIN32
 TEST_CASE("Migration restores the pre-import settings when the UI write fails")
 {
     const auto profile = scratch("migration-failure-profile");
@@ -1245,6 +1248,7 @@ TEST_CASE("Migration restores the pre-import settings when the UI write fails")
     CHECK(json::parse(read_text(ui_path)).at("language") == "en");
     CHECK(!fs::exists(aimval::migration_marker_path(root)));
 }
+#endif
 
 TEST_CASE("Migration removes a half import when the backup has no settings files")
 {
@@ -1303,8 +1307,13 @@ TEST_CASE("A malformed unrelated draft cannot prevent migration rollback")
 
 TEST_CASE("Process detection matches a running executable without case")
 {
+#ifdef _WIN32
     CHECK(aimval::process_running("aimval_tests.exe"));
     CHECK(aimval::process_running("AIMVAL_TESTS.EXE"));
+#else
+    CHECK(aimval::process_running("aimval_tests"));
+    CHECK(aimval::process_running("AIMVAL_TESTS"));
+#endif
     CHECK(!aimval::process_running("definitely-not-running.exe"));
 }
 

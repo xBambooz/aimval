@@ -25,6 +25,7 @@ TEST_CASE("Borderless DXGI presentation drops queued frames after focus loss")
     }
 }
 
+#ifdef _WIN32
 TEST_CASE("Borderless focus changes reuse the D3D11 back buffer")
 {
     USEROBJECTFLAGS flags{};
@@ -57,6 +58,7 @@ TEST_CASE("Borderless focus changes reuse the D3D11 back buffer")
     CHECK(renderer.resize());
     CHECK_FALSE(renderer.exclusive());
 }
+#endif
 
 TEST_CASE("Fullscreen keeps its saved selection separate from borderless and explicit windowed launches")
 {

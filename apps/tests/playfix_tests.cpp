@@ -638,6 +638,7 @@ TEST_CASE("Drill Ultimate accepts both side buttons and driver remaps")
             ? nlohmann::json::array({0, key}) : nlohmann::json::array({key, 0});
         REQUIRE_FALSE(session.round().abilities().bladestormActive);
         av::InputSample press;
+#ifdef _WIN32
         if (av::detail::is_side_button(key)) {
             av::RawInput input(nullptr);
             RAWINPUT report{};
@@ -647,7 +648,9 @@ TEST_CASE("Drill Ultimate accepts both side buttons and driver remaps")
                 : RI_MOUSE_BUTTON_5_DOWN | RI_MOUSE_BUTTON_5_UP;
             input.consume(std::as_bytes(std::span{&report, 1}), 1, 0);
             press = input.sample();
-        } else {
+        } else
+#endif
+        {
             press.edges = {{key, true, 0}, {key, false, 0}};
         }
         session.apply_input(press, player, Settings{});
@@ -3483,7 +3486,8 @@ TEST_CASE("Iso cast returns to the configured weapon")
 {
     for (const bool strongest : {false, true}) {
         for (const auto slot : {DrillWeaponSlot::secondary, DrillWeaponSlot::melee}) {
-            CAPTURE(strongest, slot);
+            CAPTURE(strongest);
+            CAPTURE(slot);
             DrillSession session(source, {"aimval-arena", "", "", "", "vandal", "arena.json"}, 1, "iso");
             PlayerSettings player;
             player.binds = av::read_json(source / "data/input/default-binds.json");

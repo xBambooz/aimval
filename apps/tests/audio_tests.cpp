@@ -7,6 +7,9 @@
 
 #define DOCTEST_CONFIG_IMPLEMENT_WITH_MAIN
 #include <doctest/doctest.h>
+#ifndef _WIN32
+#include <windows.h> // _wgetenv
+#endif
 
 #include <algorithm>
 #include <chrono>
