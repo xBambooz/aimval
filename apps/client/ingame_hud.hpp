@@ -171,6 +171,7 @@ struct ChatHudLine {
     bool notice{}, warning{}, collapsed{};
     int repeats{1};
     float received_age{-1.f};
+    NameGradient name_gradient{};
 };
 
 inline void fold_chat_lines(std::vector<ChatHudLine>& lines, int seconds)
@@ -309,6 +310,7 @@ struct IngameHudData {
     int right_score{};
     bool show_scores{};
     bool deathmatch_mode{};
+    const char* deathmatch_phase_label{};
     int deathmatch_goal{40};
     struct DeathmatchTopCard {
         std::string agent_id;
@@ -382,6 +384,7 @@ private:
     ChatRenderState chat_render_;
     ImFont* chat_history_font_{};
     ChatEmojiGlyphs chat_emoji_glyphs_;
+    ChatEmojiGlyphs name_emoji_glyphs_;
     struct Sprite {
         Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> view;
         Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> backing;
@@ -407,7 +410,7 @@ private:
     void draw_minimap(ID3D11DeviceContext*, unsigned width, unsigned height,
                       const IngameHudData&, float scale);
     void draw_killfeed(ImDrawList*, ImFont*, const IngameHudData&, unsigned width, unsigned height,
-                       float scale);
+                       float scale, double now);
     const Sprite* killfeed_portrait(const std::string& agent, int color);
     const Sprite* scoreboard_portrait(const std::string& agent, int color);
 
@@ -499,17 +502,24 @@ private:
     // Indexed by [agent: 0=jett, 1=neon, 2=chamber, 3=reyna, 4=iso, 5=raze, 6=hush][slot: 0=C, 1=Q, 2=E, 3=X].
     std::unordered_map<std::string, std::array<Sprite, ability_icon_slots.size()>> ability_icons_;
 
-    std::string loaded_map_;
     struct MinimapCallout {
         std::string name;
         float x, z;
         std::array<char, 2> site{};
     };
-    std::vector<MinimapCallout> minimap_callouts_;
-    float minimap_top() const { return minimap_callouts_.empty() ? 10.f : 42.f; }
-    Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> map_srv_;
-    double scale_u_{1.0}, offset_u_{0.0}, scale_v_{1.0}, offset_v_{0.0};
-    bool has_map_{};
+    struct Minimap {
+        std::string id;
+        std::vector<MinimapCallout> callouts;
+        Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> texture;
+        double scale_u{1.0}, offset_u{0.0}, scale_v{1.0}, offset_v{0.0};
+    };
+    // Keep the current map, its staged replacement, and the waiting range ready.
+    std::array<Minimap, 3> minimaps_;
+    // The Deathmatch portrait strip reaches the left edge, so its map starts below it.
+    float minimap_top(bool portrait_strip) const
+    {
+        return (portrait_strip ? 56.f : 0.f) + (minimaps_.front().callouts.empty() ? 10.f : 42.f);
+    }
 };
 
 } // namespace aimval

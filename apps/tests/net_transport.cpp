@@ -332,11 +332,14 @@ TEST_CASE("Client receive rejects malformed post-auth welcome, kit, roster and s
         client.receive(seal(Kind::arenaRoster, {77, 1, 0}, badStart.data, key), 2);
         CHECK(client.roster().empty());
 
-        auto writeRowHeader = [](Writer& w, std::uint64_t session) {
+        auto writeRowHeader = [](Writer& w, std::uint64_t session,
+                                 std::uint32_t kills = 0, std::uint32_t deaths = 0) {
             w.put<std::uint64_t>(session);
             w.put<std::uint64_t>(0);
             w.put<std::uint64_t>(0);
-            for (int i = 0; i < 8; ++i) w.put<std::uint32_t>(0);
+            w.put(kills);
+            w.put(deaths);
+            for (int i = 0; i < 6; ++i) w.put<std::uint32_t>(0);
             w.put<std::uint16_t>(0);
         };
 
@@ -376,6 +379,27 @@ TEST_CASE("Client receive rejects malformed post-auth welcome, kit, roster and s
         client.receive(seal(Kind::arenaRoster, {77, 1, 0}, validRoster.data, key), 2);
         REQUIRE(client.roster().size() == 1);
         CHECK(client.roster()[0].name == "player1");
+        CHECK_FALSE(client.roster()[0].look.has_value());
+
+        Writer scores;
+        scores.put<std::uint8_t>(0);
+        scores.put<std::uint8_t>(4);
+        const auto add = [&](std::uint64_t session, std::uint32_t kills,
+                             std::uint32_t deaths, std::string_view name) {
+            writeRowHeader(scores, session, kills, deaths);
+            scores.put(static_cast<std::uint8_t>(name.size()));
+            scores.data += name;
+        };
+        add(77, 1, 0, "Zoe");
+        add(88, 4, 2, "Ada");
+        add(99, 4, 1, "Lia");
+        add(100, 4, 1, "Bea");
+        client.receive(seal(Kind::arenaRoster, {77, 2, 0}, scores.data, key), 2);
+        REQUIRE(client.roster().size() == 4);
+        CHECK(client.roster()[0].session == 100);
+        CHECK(client.roster()[1].session == 99);
+        CHECK(client.roster()[2].session == 88);
+        CHECK(client.roster()[3].session == 77);
     }
 
     // Malformed Kind::snapshot bodies do not advance snapshot_count().

@@ -19,7 +19,7 @@
             <button id="nav-settings" action="settings" class="tb-tab"><div class="tb-slant"></div><span id="nav-settings-l">Settings</span></button>
         </div>
         <div class="tb-end">
-            <button action="cal-back" id="cal-back" class="es-control" disabled="disabled">Back</button>
+            <button action="cal-back" id="cal-back" class="es-control es-icon-control" disabled="disabled" aria-label="Back"><span class="menu-chevron menu-chevron-left" aria-hidden="true"></span></button>
             <button id="nav-quit" action="quit" class="es-control">Quit</button>
         </div>
     </div>

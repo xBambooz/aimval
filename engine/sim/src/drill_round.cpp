@@ -217,6 +217,16 @@ struct DrillRound::State {
     std::vector<int> emittedWaveScratch;
     std::optional<ReplayAimGate> replayAimGate;
     std::vector<Bot> actors;
+    struct WaitingRange {
+        SceneActor target{.id = "target", .name = "Target", .health = 100., .armor = 0.};
+        Random random;
+        Vec3 origin{};
+        Vec3 benchEye{};
+        double yaw{};
+        std::int64_t resetAt{};
+        int scoreboardScore{};
+    };
+    std::optional<WaitingRange> waitingRange;
     std::vector<MovementBlocker> blockers;
     std::vector<DrillBot> views;
     std::vector<DrillSpawn> spawns;
@@ -371,6 +381,14 @@ struct DrillRound::State {
         });
         reset_player();
         player.view.yaw = drill.doc.playerSpawn.yaw;
+        if (options.waitingRange) {
+            auto& range = waitingRange.emplace();
+            range.random = round.fork(0x52414e47u);
+            range.origin = point(options.waitingRange->position);
+            range.yaw = options.waitingRange->yaw;
+            range.benchEye = movement.interpolate(player, player, 1).eye;
+            range.resetAt = 60 * tick_rate;
+        }
         const auto& score = rules.at("scoring");
         tracking = drill.doc.rules.scoring == "tracking";
         trackingZones = drill.doc.rules.extras.value("trackingZones", false);
@@ -1888,7 +1906,19 @@ struct DrillRound::State {
             emitted.reserve(dispatchers.size());
             for (const auto& d : dispatchers) emitted.push_back(d.emitted);
         }
-        if (!waitingForAim) spawn_bots(actors, spawners, dispatchers, lastId, spawns, frame, armedWaves);
+        if (waitingRange) {
+            auto& range = *waitingRange;
+            if (tick >= range.resetAt) {
+                actors.clear();
+                range.resetAt = tick + 60 * tick_rate;
+                range.scoreboardScore = 0;
+            }
+            std::erase_if(actors, [](const Bot& bot) { return !bot.view.alive; });
+            fill_waiting_range(range.target, actors, lastId, range.random, range.origin, range.yaw,
+                               range.benchEye, movement.capsule(), frame);
+        } else if (!waitingForAim) {
+            spawn_bots(actors, spawners, dispatchers, lastId, spawns, frame, armedWaves);
+        }
         if (trackWaveEmissions) {
             for (std::size_t i = 0; i < dispatchers.size(); ++i) {
                 if (!dispatchers[i].wave || dispatchers[i].emitted == emitted[i]) continue;
@@ -2032,6 +2062,13 @@ struct DrillRound::State {
         }
         const int tickKills = static_cast<int>(result.kills - killsBefore);
         if (tickKills > 0) {
+            if (waitingRange) {
+                auto& range = *waitingRange;
+                range.resetAt = tick + 60 * tick_rate;
+                range.scoreboardScore += tickKills;
+                fill_waiting_range(range.target, actors, lastId, range.random, range.origin, range.yaw,
+                                   range.benchEye, movement.capsule(), frame);
+            }
             std::vector<AbilityKill> killed;
             if (ability.agent == AgentId::reyna || ability.agent == AgentId::iso) {
                 for (std::size_t i = static_cast<std::size_t>(killsBefore);
@@ -2079,7 +2116,7 @@ struct DrillRound::State {
             ? (waves->over && !waveAlive && (waves->config.value("endRound", false)
                 || targets_exhausted(actors, spawners, dispatchers, true)))
             : targets_exhausted(actors, spawners, dispatchers);
-        result.complete |= frame.elapsed >= scene.duration || cleared;
+        result.complete |= !waitingRange && (frame.elapsed >= scene.duration || cleared);
         if (result.complete) {
             result.endReason = cleared ? "cleared" : result.playerDied ? "died" : "time";
             if (drill.doc.rules.moment) {
@@ -2202,6 +2239,40 @@ void DrillRound::set_armor(std::string_view kind)
     state_->armorPool = state_->armorReserve = values[2];
 }
 std::uint64_t DrillRound::tick() const { return state_->tick; }
+void DrillRound::reset_waiting_range(std::string_view weapon)
+{
+    auto& s = *state_;
+    auto& range = s.waitingRange.value();
+    s.actors.clear();
+    s.views.clear();
+    s.spawns.clear();
+    s.hits.clear();
+    s.resolved = {};
+    s.lastId = 0;
+    s.tick = 0;
+    range.resetAt = 60 * tick_rate;
+    range.scoreboardScore = 0;
+    s.player = {};
+    s.reset_player();
+    s.player.view.yaw = s.drill.doc.playerSpawn.yaw;
+    s.health = s.tuning.health;
+    s.weapon = s.baseWeapon = &s.weapons.weapon(weapon);
+    s.gun = s.baseGun = equip_weapon(*s.weapon);
+    s.equipCount = 0;
+    s.result = {.targetsTotal = s.result.targetsTotal,
+                .trackingZones = s.trackingZones, .trackPct = s.trackPct};
+    s.misses = s.expired = 0;
+    s.killScore = s.reactionScore = s.coverage = 0;
+    s.lastKill = s.lastHurt = -1;
+    s.mirrorHistory = {};
+    s.hunterState = {};
+}
+
+int DrillRound::waiting_range_score() const
+{
+    return state_->waitingRange ? state_->waitingRange->scoreboardScore : 0;
+}
+
 void DrillRound::set_timer_paused(bool paused) { state_->timerPaused = paused; }
 double DrillRound::paused_seconds() const { return state_->pausedSeconds; }
 bool DrillRound::is_iso_duel() const { return state_->isoDuelConfig.present; }

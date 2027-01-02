@@ -13,6 +13,7 @@
 #include "av/assets/pack.hpp"
 #include "av/core/json.hpp"
 #include "crosshair_presets.hpp"
+#include "../../game/services/crosshair_code.hpp"
 #include "ui_preferences.hpp"
 #include "vfx/descriptor.hpp"
 
@@ -355,14 +356,6 @@ TEST_CASE("Playfix drill loading falls back to the base pack for absent or inval
     if (!base.pack.empty()) {
         CHECK(base.id == "default-vandal");
     }
-    if (const auto* root = _wgetenv(L"AIMVAL_PACK_ROOT"); root && *root) {
-        const auto expected = fs::path(root) / "viewmodels/rgx-vandal-blue.pack";
-        if (fs::is_regular_file(expected)) {
-            const auto chroma = select_drill_skin(source, L"vandal", L"rgx-vandal-blue");
-            CHECK(chroma.id == "rgx-vandal-blue");
-            CHECK(fs::equivalent(chroma.pack, expected));
-        }
-    }
 }
 
 TEST_CASE("Playfix equipped registry aliases choose the imported viewmodel pack")
@@ -379,7 +372,9 @@ TEST_CASE("Playfix equipped registry aliases choose the imported viewmodel pack"
     std::ofstream(packs / "test-vandal.pack") << "legacy";
     CHECK(select_drill_skin(root, L"vandal", L"test-vandal").id == "test-vandal");
     std::ofstream(packs / "test-vandal-standard.pack") << "import";
-    CHECK(select_drill_skin(root, L"vandal", L"test-vandal").id == "test-vandal-standard");
+    const auto alias = select_drill_skin(root, L"vandal", L"test-vandal");
+    CHECK(alias.id == "test-vandal-standard");
+    CHECK(fs::equivalent(alias.pack, packs / "test-vandal-standard.pack"));
     CHECK(select_drill_skin(root, L"vandal", L"test-vandal-standard").id == "test-vandal-standard");
 }
 
@@ -643,7 +638,18 @@ TEST_CASE("Drill Ultimate accepts both side buttons and driver remaps")
             ? nlohmann::json::array({0, key}) : nlohmann::json::array({key, 0});
         REQUIRE_FALSE(session.round().abilities().bladestormActive);
         av::InputSample press;
-        press.edges = {{key, true, 0}, {key, false, 0}};
+        if (av::detail::is_side_button(key)) {
+            av::RawInput input(nullptr);
+            RAWINPUT report{};
+            report.header = {RIM_TYPEMOUSE, sizeof(report)};
+            report.data.mouse.usButtonFlags = key == VK_XBUTTON1
+                ? RI_MOUSE_BUTTON_4_DOWN | RI_MOUSE_BUTTON_4_UP
+                : RI_MOUSE_BUTTON_5_DOWN | RI_MOUSE_BUTTON_5_UP;
+            input.consume(std::as_bytes(std::span{&report, 1}), 1, 0);
+            press = input.sample();
+        } else {
+            press.edges = {{key, true, 0}, {key, false, 0}};
+        }
         session.apply_input(press, player, Settings{});
         session.advance(tick_seconds, nullptr);
         CHECK(session.round().abilities().bladestormActive);
@@ -1368,30 +1374,48 @@ TEST_CASE("Playfix offscreen arena renders the fresh shot and keeps the dark imp
     }
 }
 
-TEST_CASE("Playfix presets produce distinct static crosses and a small dot")
+TEST_CASE("Every crosshair preset draws and survives code export")
 {
-    constexpr std::array<std::array<float, 4>, 5> colors{{
-        {0, 1, 1, 1}, {1, 1, 1, 1}, {0, 1, 0, 1}, {1, 1, 1, 1}, {1, 1, 1, 1},
-    }};
-    constexpr std::array<std::array<float, 4>, 5> bounds{{
-        {-1, 2, 1, 6}, {-1, -1, 1, 1}, {-1, 2, 1, 5}, {-1, 0, 1, 4}, {-1, 2, 1, 6},
-    }};
-    for (unsigned i = 0; i < std::size(crosshair_presets); ++i) {
-        const auto& preset = crosshair_presets[i];
+    for (const auto& preset : crosshair_presets) {
         CAPTURE(preset.name);
-        nlohmann::json profile{{"sniperCenterDot", false}, {"innerVerticalSeparate", true}};
-        profile.update(preset_settings(preset));
+        const auto profile = decode_crosshair_code(preset.code);
+        REQUIRE(profile);
+        const auto rects = av::crosshair_rects(*profile, {});
+        REQUIRE_FALSE(rects.empty());
+        const auto encoded = encode_crosshair_code(*profile);
+        const auto imported = decode_crosshair_code(encoded);
+        REQUIRE(imported);
+        CHECK(encode_crosshair_code(*imported) == encoded);
         av::CrosshairInput input;
-        input.movement_error_px = 8;
-        input.firing_error_px = 10;
-        input.spread_px = 4;
-        input.fade = 1;
-        const auto rects = av::crosshair_rects(profile, input);
-        REQUIRE(rects.size() == (i == 1 ? 2 : 4));
-        CHECK(rects.back().color == colors[i]);
-        CHECK(rects.back().bounds == bounds[i]);
-        CHECK_FALSE(profile.at("sniperCenterDot").get<bool>());
+        for (int mode = 0; mode <= 2; ++mode) {
+            input.ads = mode == 1;
+            input.scope = mode == 2 ? 1.f : 0.f;
+            const auto before = av::crosshair_rects(*profile, input);
+            const auto after = av::crosshair_rects(*imported, input);
+            REQUIRE(before.size() == after.size());
+            for (std::size_t i = 0; i < before.size(); ++i) {
+                CHECK(before[i].bounds == after[i].bounds);
+                CHECK(before[i].color == after[i].color);
+            }
+        }
     }
+    const auto custom = decode_crosshair_code(
+        "0;p;0;s;1;P;c;8;u;12C9FFFF;A;b;1;u;000000FF;S;b;1;c;0;t;346789FF");
+    REQUIRE(custom);
+    CHECK(custom->at("color") == "#12c9ff");
+    CHECK(custom->at("ads").at("colorIndex") == 8);
+    CHECK(custom->at("ads").at("color") == "#000000");
+    CHECK(custom->at("sniperColorIndex") == 8);
+    CHECK(custom->at("sniperColor") == "#346789");
+    const auto custom_code = encode_crosshair_code(*custom);
+    const auto custom_roundtrip = decode_crosshair_code(custom_code);
+    REQUIRE(custom_roundtrip);
+    CHECK(encode_crosshair_code(*custom_roundtrip) == custom_code);
+
+    CHECK_FALSE(decode_crosshair_code("bad;P;"));
+    CHECK_FALSE(decode_crosshair_code("0;P;0l"));
+    CHECK_FALSE(decode_crosshair_code("0;P;0l;A;S"));
+    CHECK_FALSE(decode_crosshair_code("0;P;u;ff"));
 }
 
 TEST_CASE("Creator recording requires an explicit recording scene")

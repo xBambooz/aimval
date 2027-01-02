@@ -22,7 +22,8 @@ enum class MoveButton : std::uint32_t {
     jump = 1u << 0, // A jump edge, valid for this tick only.
     crouch = 1u << 1,
     walk = 1u << 2,
-    use = 1u << 3, // Held: grab a rope, or let go after the minimum attach time.
+    // Bit 3 is the 0.3.1 wire bit that meant both use and reload (see net/moves.cpp).
+    use = 1u << 24, // Held: grab a rope, or let go after the minimum attach time.
 };
 
 struct ViewAngles {

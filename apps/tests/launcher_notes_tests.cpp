@@ -49,6 +49,7 @@ TEST_CASE("Launcher notes history lists cached versions newest first")
     const auto first_page = notes_history_text(entries, 0, 2);
     CHECK(first_page.find("## 0.1.0\n") != std::string::npos);
     CHECK(first_page.find("## 0.0.9\n") == std::string::npos);
+    CHECK(notes_history_text(entries, 0, 2, "0.1.0") == "- Current release\n\n## 0.1.0-dev.abc123\n- Dev build\n");
     const auto next_page = notes_history_text(entries, 2, 1);
     CHECK(next_page == "## 0.0.9\n- Older release\n");
     CHECK(compare_versions("0.10.0", "0.9.0") > 0);

@@ -19,6 +19,11 @@
       "event": "WwiseAudio/Events/SFX/UI/Events_UI_OutofGame/PlayScreen/Play_UI_MatchFound_Sweetener",
       "note": "match found sweetener when the Duel starts"
     },
+    "duel_start": {
+      "event": "WwiseAudio/Events/SFX/Maps/Events_Map_Spawn_Barrier/Play_Rad_Barrier_Dissolve",
+      "db": -20,
+      "note": "spawn barrier drop, used when an opponent ends the wait in the Duels range; level chosen to sit beside the shop sounds"
+    },
     "shop_open": {
       "event": "WwiseAudio/Events/SFX/UI/Events_UI_InGame/InGame/Play_UI_Shop_Open",
       "db": -14,

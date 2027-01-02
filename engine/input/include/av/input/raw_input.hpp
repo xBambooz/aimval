@@ -51,11 +51,29 @@ struct InputAgeSummary {
 };
 
 namespace detail {
+struct RawInputTestAccess;
+
+[[nodiscard]] inline constexpr bool is_side_button(unsigned key) noexcept
+{
+    return key == VK_XBUTTON1 || key == VK_XBUTTON2;
+}
+
 [[nodiscard]] inline constexpr unsigned window_side_button(UINT message, WPARAM state) noexcept
 {
     if (message != WM_XBUTTONDOWN && message != WM_XBUTTONDBLCLK && message != WM_XBUTTONUP) return 0;
     const auto button = HIWORD(state);
     return button == XBUTTON1 ? VK_XBUTTON1 : button == XBUTTON2 ? VK_XBUTTON2 : 0;
+}
+
+[[nodiscard]] inline constexpr unsigned browser_command_key(UINT message, LPARAM data) noexcept
+{
+    if (message != WM_APPCOMMAND) return 0;
+    const bool keyboard = GET_DEVICE_LPARAM(data) == FAPPCOMMAND_KEY;
+    switch (GET_APPCOMMAND_LPARAM(data)) {
+    case APPCOMMAND_BROWSER_BACKWARD: return keyboard ? VK_BROWSER_BACK : VK_XBUTTON1;
+    case APPCOMMAND_BROWSER_FORWARD: return keyboard ? VK_BROWSER_FORWARD : VK_XBUTTON2;
+    default: return 0;
+    }
 }
 
 class MouseClip {
@@ -123,7 +141,8 @@ public:
         wheel_rest_ = hwheel_rest_ = 0;
     }
     void begin_sample();
-    void consume(std::span<const std::byte> bytes, unsigned count, std::int64_t qpc);
+    void consume(std::span<const std::byte> bytes, unsigned count, std::int64_t qpc,
+                 bool side_buttons_only = false);
     // Test seam: end a drain the way drain() does, without a window.
     void finish_sample();
     void finish_late_sample() { std::swap(late_sample_, sample_); }
@@ -137,6 +156,11 @@ public:
     {
         return key < held_.size() && held_[key];
     }
+    [[nodiscard]] bool key_down(unsigned key) const noexcept
+    {
+        return (detail::is_side_button(key) && (side_held_[key - VK_XBUTTON1] || held_[key])) ||
+            physical_key_down(key);
+    }
 
     // openVaim 1.5.0 Smooth aim (mouse-retime-v1). Off by default; when on, the
     // drained mouse counts are spread over the frame span with a short delay.
@@ -144,13 +168,15 @@ public:
     [[nodiscard]] bool smooth_aim() const noexcept { return retimer_.enabled(); }
 
 private:
+    friend struct detail::RawInputTestAccess;
     static LRESULT CALLBACK window_message(HWND window, UINT message, WPARAM state,
                                            LPARAM data, UINT_PTR id, DWORD_PTR self);
     void set_capture(bool capture);
-    void read_queued_reports();
+    void read_queued_reports(bool discard = false, bool dispatch_passive = true);
     // On failure, previously returned batches have already been removed from the queue.
-    bool drain_buffered();
-    void drain_messages();
+    bool drain_buffered(bool discard, decltype(&GetRawInputBuffer) read = GetRawInputBuffer);
+    void drain_messages(bool discard);
+    void finish_passive_side_buttons(bool dispatch);
     void edge(unsigned key, bool down, std::int64_t qpc);
     void motion(std::int64_t dx, std::int64_t dy, std::int64_t qpc);
     void note_batch(unsigned records);
@@ -175,6 +201,10 @@ private:
     unsigned hidden_{};
     bool captured_{};
     std::vector<KeyEdge> window_side_edges_;
+    std::vector<KeyEdge> browser_commands_;
+    std::bitset<2> side_held_;
+    std::bitset<2> passive_presses_;
+    std::bitset<2> passive_window_presses_;
     bool capture_interrupted_{};
     bool standard_{false};
 };

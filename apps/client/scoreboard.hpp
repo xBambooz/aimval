@@ -7,6 +7,7 @@
 #include "combat_report.hpp"
 #include "duel_scoreboard.hpp"
 #include "player_rank_poll.hpp"
+#include "name_gradient.hpp"
 #include "scroll_input.hpp"
 
 #include <algorithm>
@@ -28,6 +29,17 @@ namespace aimval {
 
 enum class ScoreboardMode : std::uint8_t { hidden, drill, arena, duel, pvp };
 enum class ScoreboardTeamTone : std::uint8_t { ally, enemy, neutral };
+
+[[nodiscard]] constexpr ScoreboardTeamTone free_for_all_scoreboard_tone(bool self) noexcept
+{
+    return self ? ScoreboardTeamTone::ally : ScoreboardTeamTone::enemy;
+}
+
+[[nodiscard]] inline std::string scoreboard_weapon_name(std::string_view id)
+{
+    if (id == "tourdeforce") return "Tour De Force";
+    return combat_display_name(id);
+}
 
 [[nodiscard]] constexpr ScoreboardMode scoreboard_mode_for(
     bool has_drill, bool online, bool in_arena, bool has_duel_state, bool pvp_mode) noexcept
@@ -89,7 +101,23 @@ struct ScoreboardRow {
     bool self{}, selected{}, alive{true};
     std::uint64_t session{};
     std::uint8_t rank{no_player_rank};
+    NameGradient name_gradient{};
+    std::optional<ScoreboardTeamTone> tone;
 };
+
+[[nodiscard]] inline bool scoreboard_row_precedes(const ScoreboardRow& a, const ScoreboardRow& b)
+{
+    if (a.kills != b.kills) return a.kills > b.kills;
+    if (a.deaths != b.deaths) return a.deaths < b.deaths;
+    return a.name < b.name;
+}
+
+[[nodiscard]] inline int scoreboard_selection_index(const auto& rows, std::uint64_t session, int fallback)
+{
+    const auto found = std::ranges::find(rows, session, [](const auto& row) { return row.session; });
+    if (found != rows.end()) return static_cast<int>(found - rows.begin());
+    return std::clamp(fallback, 0, std::max(0, static_cast<int>(rows.size()) - 1));
+}
 
 [[nodiscard]] inline std::string scoreboard_ping_text(std::optional<double> rtt)
 {
@@ -105,7 +133,7 @@ struct ScoreboardRow {
     row.agent = std::move(agent);
     row.agent_color = color;
     row.ping = scoreboard_ping_text(ping);
-    if (session && !row.agent.empty()) {
+    if (session) {
         if (const auto rank = ranks.find(session); rank != ranks.end()) row.rank = rank->second;
     }
     return row;
@@ -277,6 +305,8 @@ struct DuelScoreboardInput {
     enemies.rows.push_back(row(1, false));
     hud.teams.push_back(std::move(allies));
     hud.teams.push_back(std::move(enemies));
+    if (scoreboard_row_precedes(hud.teams[1].rows.front(), hud.teams[0].rows.front()))
+        std::swap(hud.teams[0], hud.teams[1]);
     return hud;
 }
 
@@ -334,7 +364,6 @@ struct DrillScoreboardInput {
     bots.name = "Bots";
     bots.tone = ScoreboardTeamTone::enemy;
     for (const auto& bot : in.bots) {
-        if (bots.rows.size() >= 5) break;
         ScoreboardRow row;
         row.name = bot.name;
         row.agent = bot.agent;
@@ -350,6 +379,8 @@ struct DrillScoreboardInput {
         row.alive = false;
         bots.rows.push_back(std::move(row));
     }
+    std::ranges::stable_sort(bots.rows, scoreboard_row_precedes);
+    if (bots.rows.size() > 5) bots.rows.resize(5);
     hud.teams.push_back(std::move(bots));
 
     hud.info.push_back({"Drill", in.drill_name});

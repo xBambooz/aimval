@@ -266,10 +266,6 @@
 .home-main { flex: 1; min-width: 0; gap: 15px; }
 .home-duels { width: 400px; flex-shrink: 0; gap: 12px; }
 @media (max-width: 1439px) { .home-duels { width: 350px; } }
-@media (max-width: 1140px) {
-    .home-active #lab-header { height: auto; min-height: 37px; flex-wrap: wrap; gap: 8px; }
-    .home-active .lab-nav { flex-wrap: wrap; flex-shrink: 1; }
-}
 .home-head, .home-title, .home-tools, .home-duels-actions, .home-track {
     display: flex;
     align-items: center;
@@ -350,13 +346,27 @@ button.home-star:hover { background-color: #0c0a0e59; }
 button.home-star, button.home-room { border-width: 0; }
 button.home-star:focus-visible, button.home-room:focus-visible, button.home-drill-hit:focus-visible { border: 2px #ff4655; }
 .home-duels-actions { gap: 7px; }
-.home-duels-actions button { flex: 1; }
+.home-duels-actions button { position: relative; flex: 1 1 0; min-width: 0; height: 37px; white-space: nowrap; }
+#home-bot-toggle { padding-right: 24px; }
+#home-bot-toggle .menu-chevron { left: auto; right: 9px; transition: transform 0.16s cubic-out; }
+#home-bot-toggle[aria-expanded="true"] .menu-chevron { margin-top: 2px; transform: translate(-50%, -50%) rotate(315deg); }
+@media (max-width: 1439px) { .home-duels-actions button { padding: 0 8px; } #home-bot-toggle { padding-right: 20px; } }
+#home-bot { animation: home-bot-in 0.16s cubic-out; }
+#home-bot.hidden { display: none; }
+@keyframes home-bot-in { from { opacity: 0; } to { opacity: 1; } }
+body.es-ui-performance #home-bot, .es-ui-reduced-motion #home-bot { animation: none; }
+#home-bot-setup { margin-top: 6px; font-size: 13px; }
 .home-duels h3 { font-size: 13px; font-weight: 700; white-space: nowrap; }
-.home-server-button { height: 37px; margin: 0; padding: 0 12px; }
-.home-code-row { display: flex; gap: 7px; }
+#home-refresh { width: 37px; height: 37px; margin: 0; }
+.home-code-row { position: relative; display: flex; gap: 7px; }
+.home-code-row button { height: 37px; }
+#home-code-placeholder { position: absolute; top: 0; left: 12px; line-height: 37px; font-size: 13px; pointer-events: none; }
+#home-code-placeholder.hidden { display: none; }
 .home-code-row input { flex: 1; min-width: 0; height: 37px; box-sizing: border-box; }
+.home-code-row select { flex: 1; min-width: 0; height: 37px; line-height: 37px; box-sizing: border-box; margin: 0; padding: 0 30px 0 12px; }
 .home-duels label { font-size: 13px; }
 #home-rooms { flex: 0 1 auto; min-height: 64px; }
+#home-rooms[data-rooms] { min-height: 159px; }
 @media (max-width: 1039px) {
     #home-rooms { flex: none; max-height: 324px; }
 }
@@ -367,7 +377,14 @@ button.home-star:focus-visible, button.home-room:focus-visible, button.home-dril
 #home-rooms .home-room-players { min-width: 65px; justify-content: flex-end; }
 #home-rooms .home-room-players img { width: 16px; height: 16px; }
 #home-rooms .home-ping { font-size: 13px; white-space: nowrap; }
-#home-rooms .home-server-join { font-weight: 700; }
+#home-rooms .home-server-join {
+    min-width: 56px; min-height: 30px; line-height: 28px; padding: 0 8px;
+    text-align: center; font-weight: 700; pointer-events: none;
+}
+#home-rooms .home-room:hover .home-server-join {
+    background-color: #ff6b77; border-color: #ff6b77;
+}
+#home-rooms .home-room:focus-visible .home-server-join { border-color: #f4f5f7; }
 .home-active .update-toast {
     position: relative;
     right: auto;
@@ -420,6 +437,7 @@ button.home-room {
 .home-room-players strong { font-size: 21px; }
 .home-room-players img { width: 20px; height: 20px; }
 .home-room-line > span:first-child { flex: 1; min-width: 0; }
+.home-room-location { display: block; flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; }
 .home-room-line > :last-child { flex-shrink: 0; white-space: nowrap; }
 .home-ping { font-size: 15px; font-weight: 700; }
 .home-ping.good { color: #6fe3a1; }
@@ -430,22 +448,23 @@ button.home-room {
     flex-direction: column;
     flex: none;
     gap: 8px;
-    padding: 12px 14px;
-    border-radius: 14px;
 }
 .home-standings-card .home-tools { flex-shrink: 0; }
-.home-standings-rows {
-    height: 242px;
-    overflow-y: auto;
-    overflow-x: hidden;
-    tab-index: auto;
-    box-sizing: border-box;
-    border: 1px transparent;
-    border-radius: 8px;
+.home-standings-rows { min-height: 240px; }
+.home-standing:nth-child(n+6) { display: none; }
+@media (min-height: 1250px) {
+    .home-standings-rows { min-height: 336px; }
+    .home-standing:nth-child(n+6) { display: flex; }
+    .home-standing:nth-child(n+8) { display: none; }
 }
-@media (min-height: 1250px) { .home-standings-rows { height: 338px; } }
-.home-standings-rows:focus-visible { border-color: #ff4655; }
+@media (max-height: 1249px) {
+    .home-chat-open .home-standings-rows { min-height: 144px; }
+    .home-chat-open .home-standing:nth-child(n+4) { display: none; }
+}
 .home-standings-rows > span { display: block; padding: 10px 0; }
+.home-standings-rows .es-muted, #home-global-chat .es-muted, #home-global-chat .es-soft {
+    color: #f4f5f7;
+}
 .home-standing { display: flex; height: 48px; box-sizing: border-box; align-items: center; gap: 9px; padding-right: 8px; }
 .home-standing + .home-standing { border-top: 1px #272d39; }
 .home-standing-rank { width: 26px; flex-shrink: 0; text-align: center; font-size: 15px; font-weight: 700; }
@@ -494,7 +513,8 @@ button.home-room {
 @media (max-height: 800px) {
     .home-tile { min-height: 184px; }
     .home-tile-art { flex-basis: 68px; }
-    .home-standings-rows { height: 146px; }
+    .home-standings-rows { min-height: 144px; }
+    .home-standing:nth-child(n+4) { display: none; }
     #home-workshop .home-drill-copy strong { font-size: 17px; }
     .home-skin-details { display: flex; gap: 7px; align-items: center; }
     .home-skin-name { min-width: 0; }
@@ -512,50 +532,38 @@ button.home-room {
 .home-mode-icon { width: 38px; height: 38px; image-color: #f4f5f7; }
 .home-skin-image { flex: 1; max-width: 600px; pointer-events: none; }
 
-/* Home's chat is a dock under the server list, clear of the shelves and tiles. */
 .home-online-count { margin-top: -7px; font-size: 13px; }
 .home-online-count strong { color: #f4f5f7; }
 .home-count-scope { margin-left: 4px; font-size: 11px; }
-.home-duels { box-sizing: border-box; padding-bottom: 49px; }
-/* Keep open servers above the expanded chat. */
-.home-chat-open .home-duels { margin-bottom: 380px; padding-bottom: 0; overflow-y: auto; }
 #home-global-chat { display: none; }
 .home-active #home-global-chat {
     display: flex;
-    flex-direction: column-reverse;
-    position: absolute;
-    z-index: 12;
-    right: 24px;
-    bottom: 15px;
-    width: 400px;
+    flex: none;
+    flex-direction: column;
+    margin-top: auto;
     gap: 5px;
-    font-family: Roboto;
 }
+@media (max-width: 1039px) { .home-active #home-global-chat { padding-bottom: 5px; } }
 .updates-open #home-global-chat { display: none; }
 #home-chat-toggle {
-    align-self: flex-start;
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    height: 34px;
-    padding: 0 10px;
-    white-space: nowrap;
-    background-color: #151922;
+    margin-left: auto;
+    background-color: transparent;
 }
-#home-chat-toggle:hover, #home-chat-toggle:focus-visible { background-color: #242a37; }
+.home-chat-open #home-chat-toggle { margin-left: 0; }
+#home-chat-toggle:hover, #home-chat-toggle:focus-visible { background-color: rgba(244,245,247,.15); }
+.home-active:not(.home-chat-open) #home-chat-global,
+.home-active:not(.home-chat-open) #home-chat-private,
+.home-active:not(.home-chat-open) #home-chat-people,
+.home-active:not(.home-chat-open) #home-chat-settings { display: none; }
+.home-chat-open #home-chat-title { display: none; }
 .home-chat-unread { font-size: 12px; border-radius: 6px; padding: 2px 5px; }
 #home-chat-body {
-    width: 100%;
-    box-sizing: border-box;
-    border-width: 1px;
-    border-radius: 8px;
-    padding: 8px;
     font-size: 14px;
 }
 .home-chat-toolbar, .home-chat-options { display: flex; align-items: center; gap: 5px; }
-.home-chat-toolbar .es-control { padding: 0 8px; }
+.home-chat-toolbar .es-control:not(.es-icon-control) { padding: 0 8px; }
 .home-chat-toolbar .on { color: #ff4655; background-color: rgba(255,70,85,.13); }
-.home-chat-settings { margin-left: auto; }
+#home-chat-settings { margin-left: auto; }
 .home-chat-options { justify-content: space-between; min-height: 28px; font-size: 13px; }
 .home-chat-options label { position: relative; white-space: nowrap; }
 #home-chat-recipient { overflow: hidden; white-space: nowrap; }
@@ -622,18 +630,12 @@ button.home-room {
 }
 @media (max-height: 800px) {
     #home-chat-log { height: 120px; }
-    .home-chat-open .home-duels { margin-bottom: 310px; }
 }
 .home-chat-line { padding-bottom: 5px; white-space: normal; word-break: break-all; }
 #home-chat-status { font-size: 12px; padding: 3px 4px; }
 .home-chat-compose { display: flex; align-items: center; gap: 6px; }
 #home-chat-input { flex: 1; min-width: 0; box-sizing: border-box; }
 #home-chat-send { flex-shrink: 0; }
-@media (max-width: 1439px) { .home-active #home-global-chat { width: 350px; } }
-@media (max-width: 1039px) {
-    .home-active #home-screen { margin-bottom: 57px; }
-    .home-duels, .home-chat-open .home-duels { margin-bottom: 0; padding-bottom: 0; overflow-y: visible; }
-    .home-active #home-global-chat { left: 24px; right: auto; }
-}
 .home-swatches { display: flex; gap: 6px; margin-top: 8px; }
 button.home-swatch { width: 30px; height: 30px; padding: 0; margin: 0; border-width: 1px; border-radius: 6px; }
+button.home-swatch img { display: block; width: 100%; height: 100%; pointer-events: none; }

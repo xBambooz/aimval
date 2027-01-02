@@ -2524,7 +2524,7 @@ TEST_CASE("Lobby and buy menu sounds keep their game levels on the effects chann
 {
     namespace fs = std::filesystem;
     auto manifest = av::read_json(test::root / "data/audio/lobby-sfx.json");
-    for (const auto* name : {"join", "leave", "chat", "match_found", "shop_open", "shop_close",
+    for (const auto* name : {"join", "leave", "chat", "match_found", "duel_start", "shop_open", "shop_close",
                              "shop_hover", "shop_buy", "shop_error", "match_title"}) {
         CAPTURE(name);
         REQUIRE(manifest.at("events").contains(name));

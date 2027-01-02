@@ -39,7 +39,7 @@
                                 <h2 id="account-panel-name" class="es-text">Profile</h2>
                                 <span id="account-panel-handle" class="es-muted">Not signed in</span>
                             </div>
-                            <button action="profile-close" class="account-close es-quiet">Close</button>
+                            <button action="profile-close" class="account-close es-quiet es-icon-control" aria-label="Close"><svg class="lab-icon" src="/ui/screens/chrome/x.svg" aria-hidden="true"/></button>
                         </div>
                         <div id="account-panel-signed-in" class="account-panel-body">
                             <label for="profile-name-input">Display name</label>
@@ -131,63 +131,77 @@
         <aside class="home-duels">
             <div class="home-head">
                 <h2>Servers</h2>
-                <button id="home-refresh" class="es-control home-server-button" action="home-refresh">Refresh</button>
+                <div class="home-tools">
+                    <button class="es-control" action="servers">Browse all</button>
+                    <button id="home-refresh" class="es-control es-icon-control" action="home-refresh" aria-label="Refresh"><svg class="lab-icon" src="/ui/screens/chrome/refresh.svg" aria-hidden="true"/></button>
+                </div>
             </div>
             <div id="home-online-count" class="home-online-count es-muted" role="status"
                  title="People in the lobby and games. Does not include bots.">Checking players online...</div>
             <div class="home-duels-actions">
-                <button class="es-control" action="servers">Browse all</button>
                 <button class="es-primary" action="online">Host server</button>
+                <button id="home-bot-toggle" class="es-control" action="home-bot-toggle" aria-expanded="false"><svg class="btn-icon" src="/ui/screens/chrome/bot.svg" aria-hidden="true"/>Play vs bot<span class="menu-chevron menu-chevron-down" aria-hidden="true"></span></button>
             </div>
-            <label for="home-code">Code or invite</label>
+            <div id="home-bot" class="hidden">
+                <div class="home-code-row">
+                    <select id="home-bot-rank" class="es-control" aria-label="Bot rank"></select>
+                    <button class="es-control home-server-button" action="home-bot-duel">Play</button>
+                </div>
+                <div id="home-bot-setup" class="es-muted"></div>
+            </div>
             <div class="home-code-row">
-                <input id="home-code" class="es-input" type="text" maxlength="96"/>
+                <input id="home-code" class="es-input" type="text" maxlength="96" aria-label="Code or invite"/>
+                <span id="home-code-placeholder" class="es-muted" aria-hidden="true">Code or invite</span>
                 <button class="es-control home-server-button" action="home-join-code">Join</button>
             </div>
             <div id="home-quick-status" class="duel-actions hidden" role="status"></div>
             <div class="home-head"><h3 id="home-rooms-title">Open servers</h3><div id="home-sort" class="home-sort" role="group" aria-label="Sort servers"></div></div>
             <div id="home-rooms" class="home-room-list"></div>
-            <section class="home-standings-card es-panel" aria-labelledby="home-standings-title">
+            <section class="home-standings-card" aria-labelledby="home-standings-title">
                 <div class="home-head">
                     <h2 id="home-standings-title">Standings</h2>
                     <div class="home-tools"><button class="es-control" action="home-standings">Full standings</button></div>
                 </div>
-                <div id="home-standings-rows" class="home-standings-rows" tabindex="0" role="group" aria-labelledby="home-standings-title"></div>
+                <div id="home-standings-rows" class="home-standings-rows"></div>
+            </section>
+            <section id="home-global-chat" aria-label="Chat">
+                <div class="home-chat-toolbar">
+                    <h2 id="home-chat-title">Chat</h2><span id="home-chat-unread"></span>
+                    <button id="home-chat-global" class="es-control" action="home-chat-global"
+                            aria-pressed="true">Global</button>
+                    <button id="home-chat-private" class="es-control hidden" action="home-chat-private"
+                            aria-pressed="false">Private</button>
+                    <button id="home-chat-people" class="es-control hidden" action="home-chat-people"
+                            aria-expanded="false">People</button>
+                    <button id="home-chat-settings" class="es-control es-icon-control" action="home-chat-settings"
+                            aria-label="Chat settings"><svg class="lab-icon" src="/ui/screens/chrome/settings.svg" aria-hidden="true"/></button>
+                    <button id="home-chat-toggle" class="es-control es-icon-control" action="home-chat-toggle"
+                            aria-label="Expand chat" aria-controls="home-chat-body" aria-expanded="false">
+                        <span class="menu-chevron menu-chevron-up" aria-hidden="true"></span>
+                    </button>
+                </div>
+                <div id="home-chat-body" class="hidden">
+                    <div class="home-chat-options">
+                        <label>
+                            <input id="home-chat-show-global" type="checkbox" checked="checked"/>
+                            <span class="home-chat-checkmark" aria-hidden="true"></span>Global chat
+                        </label>
+                        <span id="home-chat-recipient" class="es-muted"></span>
+                    </div>
+                    <div class="home-chat-viewport">
+                        <div id="home-chat-log" role="log" aria-label="Messages" tabindex="0"></div>
+                        <div id="home-chat-menu" class="hidden"></div>
+                    </div>
+                    <div id="home-chat-status" class="es-muted" role="status"></div>
+                    <div class="home-chat-compose">
+                        <input id="home-chat-input" class="es-input" type="text" maxlength="500"
+                               placeholder="Message" aria-label="Message"/>
+                        <button id="home-chat-send" class="es-control" action="home-chat-send" disabled="">Send</button>
+                    </div>
+                </div>
             </section>
         </aside>
     </div>
-    <aside id="home-global-chat" aria-label="Chat">
-        <button id="home-chat-toggle" class="es-control es-line" action="home-chat-toggle"
-                aria-controls="home-chat-body" aria-expanded="false"><span>Chat</span><span aria-hidden="true">+</span></button>
-        <div id="home-chat-body" class="es-panel es-line hidden">
-            <div class="home-chat-toolbar">
-                <button id="home-chat-global" class="es-control" action="home-chat-global"
-                        aria-pressed="true">Global</button>
-                <button id="home-chat-private" class="es-control hidden" action="home-chat-private"
-                        aria-pressed="false">Private</button>
-                <button id="home-chat-people" class="es-control hidden" action="home-chat-people"
-                        aria-expanded="false">People</button>
-                <button class="es-control home-chat-settings" action="home-chat-settings">Settings</button>
-            </div>
-            <div class="home-chat-options">
-                <label>
-                    <input id="home-chat-show-global" type="checkbox" checked="checked"/>
-                    <span class="home-chat-checkmark" aria-hidden="true"></span>Global chat
-                </label>
-                <span id="home-chat-recipient" class="es-muted"></span>
-            </div>
-            <div class="home-chat-viewport">
-                <div id="home-chat-log" role="log" aria-label="Messages" tabindex="0"></div>
-                <div id="home-chat-menu" class="hidden"></div>
-            </div>
-            <div id="home-chat-status" class="es-muted" role="status"></div>
-            <div class="home-chat-compose">
-                <input id="home-chat-input" class="es-input" type="text" maxlength="500"
-                       placeholder="Message" aria-label="Message"/>
-                <button id="home-chat-send" class="es-control" action="home-chat-send" disabled="">Send</button>
-            </div>
-        </div>
-    </aside>
     <div id="practice-screen">
         <div class="practice-main">
             <div class="home-head"><h1>Practice</h1></div>
@@ -293,14 +307,14 @@
 
         <div id="ml-picker" class="ml-picker menu-popover hidden">
             <div id="ml-fan" class="ml-fan">
-                <div class="home-head"><h2>Maps</h2><button id="ml-fan-head" action="ml-toggle-map" class="es-control">Close</button></div>
+                <div class="home-head"><h2>Maps</h2><button id="ml-fan-head" action="ml-toggle-map" class="es-control es-icon-control" aria-label="Close"><svg class="lab-icon" src="/ui/screens/chrome/x.svg" aria-hidden="true"/></button></div>
                 <div id="ml-fan-list" class="ml-fan-list"></div>
             </div>
         </div>
         </div>
 
         <div id="drills-full-map" class="drills-full-map hidden">
-            <div class="home-head"><h2>Full map</h2><button action="ml-full" class="es-control">Close</button></div>
+            <div class="home-head"><h2>Full map</h2><button action="ml-full" class="es-control es-icon-control" aria-label="Close"><svg class="lab-icon" src="/ui/screens/chrome/x.svg" aria-hidden="true"/></button></div>
             <div id="drills-full-map-art"></div>
         </div>
         <div id="ml-stats" class="ml-stats hidden">
@@ -344,6 +358,7 @@
                         <option value="private" selected="selected">Private</option>
                         <option value="public">Public</option>
                     </select>
+                    <div class="es-muted">Players see your country on public servers.</div>
                 </div>
                 <div id="panel-capacity-field" class="dh-field hidden">
                     <label id="panel-capacity-label" for="panel-capacity">Players: 2</label>
@@ -371,8 +386,8 @@
                     <h2>Open servers</h2>
                     <div class="dh-tools">
                         <button id="panel-browse-servers" action="servers" class="dh-small es-control">Browse servers</button>
-                        <button action="panel-refresh" class="dh-small es-control">Refresh</button>
-                        <button id="duels-close" action="ml-toggle-duels" class="dh-small es-control">Close</button>
+                        <button action="panel-refresh" class="dh-small es-control es-icon-control" aria-label="Refresh"><svg class="lab-icon" src="/ui/screens/chrome/refresh.svg" aria-hidden="true"/></button>
+                        <button id="duels-close" action="ml-toggle-duels" class="dh-small es-control es-icon-control" aria-label="Close"><svg class="lab-icon" src="/ui/screens/chrome/x.svg" aria-hidden="true"/></button>
                     </div>
                 </div>
                 <div class="dh-field dh-code">

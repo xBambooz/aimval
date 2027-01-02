@@ -3,6 +3,8 @@
 #include "player_settings.hpp"
 
 #include <functional>
+#include <optional>
+#include <utility>
 
 namespace aimval {
 
@@ -19,11 +21,34 @@ struct ValorantProfile {
     bool active{};
 };
 
-// One saved crosshair profile from a local VALORANT account folder. The account id keeps
-// profiles from different accounts apart in the picker.
-struct LocalValorantProfile {
-    std::string account;
-    ValorantProfile profile;
+enum class LocalCrosshairStatus { ready, missing_config, no_profiles, unreadable };
+
+struct LocalCrosshairProfiles {
+    LocalCrosshairStatus status{LocalCrosshairStatus::unreadable};
+    std::vector<ValorantProfile> profiles;
+};
+
+class CrosshairUndo {
+public:
+    bool apply(nlohmann::json& current, nlohmann::json next)
+    {
+        if (current == next) return false;
+        previous_ = std::exchange(current, std::move(next));
+        return true;
+    }
+
+    bool restore(nlohmann::json& current)
+    {
+        if (!previous_) return false;
+        current = std::move(*previous_);
+        previous_.reset();
+        return true;
+    }
+
+    explicit operator bool() const { return previous_.has_value(); }
+
+private:
+    std::optional<nlohmann::json> previous_;
 };
 
 struct ValorantImport {
@@ -38,10 +63,8 @@ struct ValorantImport {
 
 std::filesystem::path valorant_config_root();
 bool valorant_running();
-// Reads every saved crosshair profile under the local VALORANT config root, newest account
-// first. Read only: it never checks for or touches a running game and never writes a file.
-std::vector<LocalValorantProfile> read_local_crosshair_profiles(
-    const std::filesystem::path& config_root);
+// Reads only the last-used local account. The account ID stays inside this function.
+LocalCrosshairProfiles read_local_crosshair_profiles(const std::filesystem::path& config_root);
 std::string format_keybind_code(unsigned vk);
 ValorantImport read_valorant(const std::vector<std::filesystem::path>&,
                              const std::filesystem::path& config_root = valorant_config_root());

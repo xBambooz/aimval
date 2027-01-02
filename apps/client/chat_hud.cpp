@@ -1,5 +1,7 @@
 #include "chat_hud.hpp"
 #include "ingame_hud.hpp"
+#include "draw_name.hpp"
+#include "i18n.hpp"
 #include "../installer_common/theme.hpp"
 
 #include <imgui.h>
@@ -8,6 +10,7 @@
 #include <cmath>
 #include <ctime>
 #include <format>
+#include <numbers>
 
 namespace aimval {
 namespace {
@@ -145,11 +148,14 @@ std::vector<Row> build_rows(ImFont& font, float size, float width, const IngameH
 
 float draw_chat(ImDrawList& dl, ImFont& font, ImFont& history_font, const ChatEmojiGlyphs& glyphs,
                 const IngameHudData& data, float width, float height, float scale, float min_top,
-                ChatRenderState& state)
+                ChatRenderState& state, double now)
 {
     const auto& view = data.chat_view;
     const auto& cfg = view.settings;
     const auto& input = view.input;
+    const auto tr = [&](std::string_view label) {
+        return view.locale ? view.locale->translate(label) : std::string(label);
+    };
     auto& layout = state.layout;
     layout = {};
     const float bottom = height * .935f;
@@ -342,16 +348,17 @@ float draw_chat(ImDrawList& dl, ImFont& font, ImFont& history_font, const ChatEm
         const auto name = rgb ? IM_COL32((rgb >> 16) & 255, (rgb >> 8) & 255, rgb & 255, a)
                               : ink(theme::muted, a);
         const auto text = std::string_view(row.text);
-        const auto segment = [&](std::size_t start, std::size_t end_at, ImU32 color) {
+        const auto segment = [&](std::size_t start, std::size_t end_at, ImU32 color,
+                                 const NameGradient& gradient = {}) {
             if (start == end_at) return;
             const float at = x + text_width(history_font, font_size, text.substr(0, start));
             const auto part = text.substr(start, end_at - start);
             const int shadow_alpha = a * 175 / 255;
             write(dl, history_font, font_size, {at + 1, y + 1}, IM_COL32(0, 0, 0, shadow_alpha), part);
-            write(dl, history_font, font_size, {at, y}, color, part);
+            draw_name(dl, &history_font, font_size, {at, y}, color, part, gradient, cfg.animate_names != 0, now);
         };
         segment(0, row.name_start, ink(theme::muted, a));
-        segment(row.name_start, row.name_end, name);
+        segment(row.name_start, row.name_end, name, cfg.name_colors ? line.name_gradient : NameGradient{});
         const auto link_start = row.link_end > row.link_start ? row.link_start : text.size();
         segment(row.name_end, link_start, row.key.row == -1 ? ink(theme::muted, a) : body);
         if (link_start < text.size()) {
@@ -378,6 +385,7 @@ float draw_chat(ImDrawList& dl, ImFont& font, ImFont& history_font, const ChatEm
     draw_controls(tabs, tab_rows, layout.box.top);
     const float total_rows = static_cast<float>(rows.size());
     if (total_rows > capacity) {
+        layout.scroll_history = {left, history_top, right, history_bottom};
         const ChatRect track{right - pad, history_top, right - 2 * scale, history_bottom};
         fill(dl, track, ink(theme::panel, 200), 2 * scale);
         const float track_height = track.bottom - track.top;
@@ -447,7 +455,106 @@ float draw_chat(ImDrawList& dl, ImFont& font, ImFont& history_font, const ChatEm
     if (data.chat_settings_open && pop_right > pop_left + 100 * scale) {
         const auto num_options = std::ranges::count(chat_options, view.group, &ChatOption::group);
         const bool look = view.group == ChatGroup::look;
-        const float top = bottom - (num_options + (look ? 4 : 1)) * (control + gap) - 2 * pad;
+        if (look && view.supporter && view.gradient_open) {
+            const float side = 122 * scale;
+            const int animation_rows = view.gradient_draft.animated ? 5 : 1;
+            const float top = bottom - side - (5 + animation_rows) * (control + gap) - 2 * pad;
+            panel(top);
+            float y = top + pad;
+            button({inner_left, y, inner_right, y + control}, tr("Back to chat settings"),
+                   {{}, ChatAction::gradient_panel});
+            y += control + gap;
+            dl.PushClipRect({inner_left, y}, {inner_right, y + control}, true);
+            draw_name(dl, &font, control_size * 1.2f, {inner_left, y + gap}, ink(theme::text),
+                      view.own_name, cfg.name_colors ? view.gradient_draft : NameGradient{}, cfg.animate_names != 0, now);
+            dl.PopClipRect();
+            y += control + gap;
+            const float cell = (inner_right - inner_left - 2 * gap) / 3;
+            constexpr std::array presets{"Sunrise", "Lagoon", "Citrus"};
+            constexpr std::array stops{"Left edge", "Left middle", "Right edge"};
+            for (int i = 0; i < 3; ++i) {
+                const float x = inner_left + i * (cell + gap);
+                button({x, y, x + cell, y + control}, tr(presets[i]), {{}, ChatAction::gradient_preset, i},
+                       view.gradient_draft.colors == name_gradient_presets[i].colors);
+                const float row = y + control + gap;
+                button({x, row, x + cell, row + control}, tr(stops[i]), {{}, ChatAction::gradient_point, i},
+                       view.gradient_point == i);
+                fill(dl, {x + gap, row + control - 3 * scale, x + cell - gap, row + control - scale},
+                     name_ink(view.gradient_draft[i]));
+            }
+            y += 2 * (control + gap);
+            const float wheel_left = (inner_left + inner_right - side) * .5f;
+            const ChatRect wheel{wheel_left, y, wheel_left + side, y + side};
+            const ImVec2 center{wheel_left + side * .5f, y + side * .5f};
+            const auto polar = [&](float hue, float saturation) -> ImVec2 {
+                const float angle = hue * 2 * std::numbers::pi_v<float>;
+                return {center.x + std::cos(angle) * side * .5f * saturation,
+                        center.y + std::sin(angle) * side * .5f * saturation};
+            };
+            const auto uv = ImGui::GetFontTexUvWhitePixel();
+            constexpr int slices = 64;
+            for (int i = 0; i < slices; ++i) {
+                const auto edge = [&](int index) {
+                    float r, g, b;
+                    ImGui::ColorConvertHSVtoRGB(float(index) / slices, 1.f, 1.f, r, g, b);
+                    return IM_COL32(int(144 + r * 111), int(144 + g * 111), int(144 + b * 111), 255);
+                };
+                dl.PrimReserve(3, 3);
+                dl.PrimVtx(center, uv, IM_COL32_WHITE);
+                dl.PrimVtx(polar(float(i) / slices, 1.f), uv, edge(i));
+                dl.PrimVtx(polar(float(i + 1) / slices, 1.f), uv, edge(i + 1));
+            }
+            const auto rgb = view.gradient_draft[view.gradient_point];
+            const auto channel = [rgb](int shift) { return float((rgb >> shift) & 255); };
+            float hue, saturation, value;
+            ImGui::ColorConvertRGBtoHSV((channel(16) - 144) / 111, (channel(8) - 144) / 111,
+                                       (channel(0) - 144) / 111, hue, saturation, value);
+            const auto marker = polar(hue, saturation);
+            dl.AddCircle(marker, 5 * scale, IM_COL32_BLACK, 16, 3 * scale);
+            dl.AddCircle(marker, 5 * scale, IM_COL32_WHITE, 16, scale);
+            layout.hits.push_back({wheel, ChatAction::gradient_wheel});
+            if (!view.gradient_error.empty())
+                write(dl, font, control_size, {inner_left, y + side - control_size}, ink(theme::amber),
+                      tr(view.gradient_error));
+            y += side + gap;
+            const float value_left = inner_right - 120 * scale;
+            const auto label = [&](std::string_view key) {
+                write(dl, font, control_size, {inner_left, y + (control - control_size) * .5f}, ink(theme::text), tr(key));
+            };
+            label("Animate gradient");
+            button({value_left, y, inner_right, y + control}, tr(view.gradient_draft.animated ? "On" : "Off"),
+                   {{}, ChatAction::gradient_animate}, view.gradient_draft.animated);
+            y += control + gap;
+            if (view.gradient_draft.animated) {
+                const auto step = [&](std::string_view key, ChatAction action, int value, int low, int high) {
+                    label(key);
+                    button({value_left, y, value_left + control, y + control}, "-",
+                           value == low ? ChatHit{} : ChatHit{{}, action, -25}, false, value == low);
+                    button({value_left + control + gap, y, inner_right - control - gap, y + control},
+                           std::format("{}%", value), {});
+                    button({inner_right - control, y, inner_right, y + control}, "+",
+                           value == high ? ChatHit{} : ChatHit{{}, action, 25}, false, value == high);
+                    y += control + gap;
+                };
+                const auto& motion = view.gradient_draft.motion;
+                step("Gradient speed", ChatAction::gradient_speed, motion.speed, NameMotion::min_speed, NameMotion::max_speed);
+                step("Gradient width", ChatAction::gradient_scale, motion.scale, NameMotion::min_scale, NameMotion::max_scale);
+                label("Direction");
+                button({value_left, y, inner_right, y + control}, tr(motion.right ? "Right" : "Left"),
+                       {{}, ChatAction::gradient_direction});
+                y += control + gap;
+                button({inner_left, y, inner_right, y + control}, tr("Reset animation"), {{}, ChatAction::gradient_reset});
+                y += control + gap;
+            }
+            const float middle = (inner_left + inner_right) * .5f;
+            button({inner_left, y, middle - gap * .5f, y + control},
+                   tr(view.gradient_saving ? "Saving" : "Save gradient"),
+                   view.gradient_saving ? ChatHit{} : ChatHit{{}, ChatAction::gradient_save});
+            button({middle + gap * .5f, y, inner_right, y + control}, tr("Remove gradient"),
+                   view.gradient_saving || !view.gradient[0] ? ChatHit{} : ChatHit{{}, ChatAction::gradient_clear});
+            return history_top;
+        }
+        const float top = bottom - (num_options + (look ? 5 : 1)) * (control + gap) - 2 * pad;
         panel(top);
         float y = top + pad;
         const float group_width = (inner_right - inner_left - 4 * gap) / 5;
@@ -462,8 +569,9 @@ float draw_chat(ImDrawList& dl, ImFont& font, ImFont& history_font, const ChatEm
             if (option.group != view.group) continue;
             const auto current = cfg.*option.value;
             const bool steps = !option.choices[0] && !option.toggle();
+            const bool motion_option = option.value == &ChatSettings::animate_names;
             write(dl, font, control_size, {inner_left, y + (control - control_size) * .5f},
-                  ink(theme::text), option.label);
+                  ink(theme::text), motion_option ? tr(option.label) : option.label);
             const float value_left = inner_right - 120 * scale;
             if (steps) {
                 button({value_left, y, value_left + control, y + control}, "-",
@@ -473,7 +581,7 @@ float draw_chat(ImDrawList& dl, ImFont& font, ImFont& history_font, const ChatEm
             }
             button({value_left + (steps ? control + gap : 0), y,
                     inner_right - (steps ? control + gap : 0), y + control},
-                   chat_option_text(option, current), steps ? ChatHit{} :
+                   motion_option ? tr(chat_option_text(option, current)) : chat_option_text(option, current), steps ? ChatHit{} :
                        ChatHit{{}, ChatAction::option, static_cast<int>(i + 1)}, option.toggle() && current);
             y += control + gap;
         }
@@ -498,6 +606,19 @@ float draw_chat(ImDrawList& dl, ImFont& font, ImFont& history_font, const ChatEm
             y += control + gap;
             button({inner_left, y, inner_right, y + control}, "Keep chat visible",
                    {{}, ChatAction::keep_visible}, data.keep_chat_visible);
+            y += control + gap;
+            const ChatRect gradient_row{inner_left, y, inner_right, y + control};
+            if (view.supporter) {
+                button(gradient_row, tr("Name gradient"), {{}, ChatAction::gradient_panel});
+            } else {
+                constexpr std::string_view link = "Unlock name gradients on Ko-fi";
+                const float line_y = y + (control - control_size) * .5f;
+                const auto color = ink(gradient_row.contains(mouse.x, mouse.y) ? theme::text : theme::muted);
+                write(dl, font, control_size, {inner_left, line_y}, color, link);
+                dl.AddLine({inner_left, line_y + control_size},
+                           {inner_left + text_width(font, control_size, link), line_y + control_size}, color);
+                layout.hits.push_back({gradient_row, ChatAction::supporter_link});
+            }
         }
     } else if (view.people_open) {
         constexpr int visible = 9;

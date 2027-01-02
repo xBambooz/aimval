@@ -609,6 +609,9 @@ bool sight_clear(const Frame& frame, Vec3 origin);
 std::vector<PropSmoke> make_prop_smokes(const SceneDoc& doc, const nlohmann::json& rules);
 double tag_scale(const Bot& bot, const Settings& settings);
 std::optional<double> ground(const Frame& frame, Vec3 position, double up, double down);
+void fill_waiting_range(const SceneActor& target, std::vector<Bot>& bots, std::uint32_t& lastId,
+                        Random& random, Vec3 origin, double yaw, Vec3 benchEye,
+                        const Capsule& capsule, const Frame& frame);
 
 struct SpawnGate {
     std::optional<CrosshairTrigger> crosshairTrigger;

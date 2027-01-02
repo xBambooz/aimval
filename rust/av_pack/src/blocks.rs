@@ -4,7 +4,7 @@ use std::thread;
 use xxhash_rust::xxh3::Xxh3;
 
 const BLOCK_SIZE: usize = 4 * 1024 * 1024;
-const COMPRESSION_LEVEL: i32 = 9;
+const COMPRESSION_LEVEL: i32 = 6;
 const MAX_WORKERS: usize = 8;
 const BLOCK_HEADER_SIZE: u64 = 4;
 

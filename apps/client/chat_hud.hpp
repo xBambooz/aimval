@@ -10,7 +10,9 @@ namespace aimval {
 
 enum class ChatAction {
     none, settings, group, option, swatch, default_color, keep_visible, tab, people, person,
-    message, reply, copy, quiet, block, report, join, server, retry, scroll, newest, find, expand
+    message, reply, copy, quiet, block, report, join, server, retry, scroll, newest, find, expand,
+    supporter_link, gradient_panel, gradient_preset, gradient_point, gradient_wheel, gradient_save, gradient_clear,
+    gradient_animate, gradient_speed, gradient_scale, gradient_direction, gradient_reset
 };
 
 struct ChatHit {
@@ -54,7 +56,10 @@ struct ChatInputState {
     float drag{};
 };
 
+class I18nCatalog;
+
 struct ChatHudView {
+    const I18nCatalog* locale{};
     ChatSettings settings;
     ChatFeatures features;
     std::vector<ChatPerson> people;
@@ -64,13 +69,17 @@ struct ChatHudView {
     std::array<int, 3> unread{};
     std::string own_name, find, confirm_join, current_server, failed, recipient;
     ChatGroup group{};
+    NameGradient gradient{}, gradient_draft{};
+    std::string gradient_error;
+    int gradient_point{};
+    bool supporter{}, gradient_open{}, gradient_saving{};
     int tab{-1}, limit{500}, people_scroll{}, generation{};
     float pointer_x{-1}, pointer_y{-1};
     bool people_open{}, round_live{}, report_confirm{}, blocked{}, quiet{}, online{}, select_all{};
 };
 
 struct ChatHudLayout {
-    ChatRect box, scroll_thumb;
+    ChatRect box, scroll_thumb, scroll_history;
     std::vector<ChatHit> hits;
     int page{};
 };
@@ -96,6 +105,6 @@ struct IngameHudData;
 
 float draw_chat(ImDrawList& dl, ImFont& font, ImFont& history_font, const ChatEmojiGlyphs& glyphs,
                 const IngameHudData& data, float width, float height, float scale, float min_top,
-                ChatRenderState& state);
+                ChatRenderState& state, double now = 0.);
 
 } // namespace aimval

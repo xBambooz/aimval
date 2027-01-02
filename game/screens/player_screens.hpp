@@ -58,13 +58,15 @@ inline std::optional<std::string> consume_workshop_ticket(nlohmann::json& respon
 }
 
 class CreatorDetailed;
+class CollectionPreviewLoader;
 struct CalibrationRuntime;
 void register_creator_detail_element();
 
-bool has_imgui_preference(const std::filesystem::path& settings);
 
 // Windows motion preference; AIMVAL_REDUCED_MOTION=1 forces motion off, 0 forces it on.
 [[nodiscard]] bool ui_reduced_motion();
+// Puts the icon for its action in front of each text button. Buttons keep one set by their own markup.
+void add_button_icons(Rml::Element& element);
 
 // S12 (Playlists) seam: disabled until S12 merges into sync/1.5.0.
 struct LobbyPlaylistsHook {
@@ -84,7 +86,11 @@ public:
                     bool reflex_available, float combat_report_opacity = 1);
     bool message(unsigned, std::uintptr_t, std::intptr_t);
     bool dismiss_menu_select();
+    void scroll_home_chat(std::uintptr_t wp, std::intptr_t lp);
     bool capture_open_control(std::string_view selector);
+    const I18nCatalog& locale_catalog() const { return i18n_; }
+    bool standings_avatars_pending() const { return standings_avatar_request_.valid(); }
+    void release_collection_preview();
     void draw_online_hud(const av::D3D11Renderer&, const std::string&);
     [[nodiscard]] std::string creator_place() const;
     [[nodiscard]] std::string equipped_buddy(std::string_view weapon) const;
@@ -92,7 +98,12 @@ public:
     [[nodiscard]] bool playlist_running() const { return playlist_running_ && !playlist_paused_; }
     [[nodiscard]] std::string likely_drill_map() const;
     void invalidate() { update_ = true; }
-    void invalidate_duel_panel() { update_duel_panel_ = true; }
+    void invalidate_duel_panel()
+    {
+        update_duel_panel_ = true;
+        if (screen_ == Screen::servers) update_ = true;
+    }
+    bool directory_visible() const;
     void reload_locale();
     void apply_theme();
     void install_menu_header();
@@ -127,6 +138,7 @@ private:
     std::vector<const av::sim::LobbyDrillEntry*> same_map_drills(const av::sim::LobbyDrillEntry& current);
     void update_more_drills();
     void check_home_empty_shelves();
+    void check_home_chromas();
     void check_results_pick();
     void update_home_rooms();
     void update_quick_status(const char* id, bool show = true);
@@ -177,10 +189,21 @@ private:
     void update_loading();
     void tick_loading_motion();
     void update_servers();
+    using MovingNames = std::vector<std::pair<Rml::Element*, NameGradient>>;
+    static void collect_moving_names(Rml::Element& list, MovingNames& names);
+    static void animate_names(Rml::Element& list, const MovingNames& names);
+    MovingNames standings_names_, home_chat_names_;
     void directory_action(const std::string& action, int index = -1);
     void update_settings();
     void layout_theme_cards();
+    const av::workshop::WorkshopSession& buddy_session() const;
     void update_collection();
+    void seed_collection_capture();
+    void back_from_collection();
+    bool collection_capture_settled() const;
+    void draw_collection_preview(const av::D3D11Renderer&);
+    bool handle_collection_preview_event(Rml::Event&);
+    void end_collection_drag();
     void update_calibration();
     void update_agent_picker();
     void update_creator();
@@ -198,6 +221,10 @@ private:
     void update_duel_summary();
     void update_buy_menu();
     void open_import_wizard();
+    void open_welcome(bool startup, bool new_player);
+    void capture_welcome(StartupImport);
+    void open_import_panel();
+    void update_welcome();
     void close_import_wizard();
     void update_import_wizard();
     void finish_import();
@@ -286,6 +313,11 @@ private:
     std::vector<Menus::HomeStanding> home_standings_;
     std::chrono::steady_clock::time_point home_standings_due_{};
     bool home_standings_loaded_{};
+    std::string standings_sort_{"place"};
+    bool standings_descending_{};
+    std::future<std::vector<Menus::HomeStanding>> standings_avatar_request_;
+    std::unordered_map<std::string, std::string> standings_avatars_;
+    void update_standings_avatars();
     struct WorkshopCard { std::string code, title, map; bool ranked{}; };
     std::vector<WorkshopCard> home_maps_;
     bool workshop_play_from_home_{};
@@ -428,16 +460,33 @@ private:
 
     // Crosshair editor state
     std::string xh_scope_{"primary"};
-    int xh_bg_{};
     bool xh_err_preview_{};
-    // Saved local VALORANT crosshairs (read only, loaded on demand)
-    std::vector<LocalValorantProfile> xh_local_profiles_;
     bool xh_local_loaded_{};
-    int xh_local_selected_{-1};
-    std::string xh_local_status_;
+    int xh_local_choice_{-1};
+    LocalCrosshairProfiles xh_local_profiles_;
+    CrosshairUndo xh_undo_;
+    bool xh_pro_open_{};
+    std::string xh_search_, xh_code_, xh_status_, xh_pro_status_;
+    struct CrosshairBackground {
+        std::string id, name, asset;
+        bool first_person{};
+    };
+    std::vector<CrosshairBackground> xh_backgrounds_;
+    void apply_crosshair(nlohmann::json);
+    bool close_crosshair_picker();
 
     // VALORANT import wizard (screen_import.cpp)
+    enum class WelcomeStep { news, online, tips, settings };
     struct ImportWizard {
+        std::vector<WelcomeStep> steps;
+        std::size_t step{};
+        std::string news_version;
+        std::vector<std::string> news;
+        std::vector<std::string> news_images;
+        // Side the next step enters from. Cleared once drawn, so a rebuild does not replay it.
+        std::string_view enter;
+        // Focus the way forward after the footer is rebuilt: 1 quietly, 2 with the keyboard ring.
+        int focus_next{1};
         Rml::ElementDocument* document{};
         std::vector<std::filesystem::path> files;
         std::vector<ValorantAccountFiles> accounts;
@@ -455,6 +504,7 @@ private:
 
     // Collection & Agent Picker state
     std::string collection_tab_{"vandal"};
+    std::shared_ptr<CollectionPreviewLoader> collection_preview_loader_;
     std::string collection_preview_id_;
     std::string collection_buddy_weapon_{"vandal"};
     int agent_focus_{};

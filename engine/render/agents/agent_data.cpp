@@ -752,16 +752,20 @@ std::vector<Mesh> Rig::weapon_from_viewmodel(const std::filesystem::path& file,
         }
     }
 
+    const auto packed_image = [&](const std::string& name) -> const assets::Texture* {
+        if (name.empty()) return nullptr;
+        const std::string prefixed = name.starts_with('/') ? name.substr(1) : "aim-viewmodel/" + name;
+        for (const auto& key : {prefixed, name}) {
+            const auto it = std::ranges::find(pack.images, key, &assets::PackedImage::name);
+            if (it != pack.images.end()) return &it->texture;
+        }
+        return nullptr;
+    };
     const auto find_image = [&](const std::string& tex_name,
                                 std::array<unsigned, 3> fallback, bool srgb) {
-        if (!tex_name.empty()) {
-            const std::string prefixed = "aim-viewmodel/" + tex_name;
-            for (const auto& candidate : {prefixed, tex_name}) {
-                const auto it = std::ranges::find(pack.images, candidate, &assets::PackedImage::name);
-                if (it != pack.images.end()) {
-                    return it->texture;
-                }
-            }
+        if (const auto* input = packed_image(tex_name)) {
+            auto result = *input;
+            return result;
         }
         return assets::Texture{assets::TextureFormat::rgba8, srgb, {{1, 1, {
             std::uint8_t(fallback[0]), std::uint8_t(fallback[1]), std::uint8_t(fallback[2]), 255}}}};
@@ -808,6 +812,7 @@ std::vector<Mesh> Rig::weapon_from_viewmodel(const std::filesystem::path& file,
         const json* mats = vm.contains(def.materials) && vm.at(def.materials).is_array()
             ? &vm.at(def.materials)
             : nullptr;
+
 
         auto read_pos = [&](unsigned i) {
             const auto x = read<float>(section, std::size_t(i) * 3);

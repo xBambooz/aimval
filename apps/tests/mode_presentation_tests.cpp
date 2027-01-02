@@ -1,3 +1,4 @@
+#include "../client/buy_menu_input.hpp"
 #include "../client/crosshair_profile.hpp"
 #include "../client/death_camera.hpp"
 #include "../client/drill_session.hpp"
@@ -12,7 +13,9 @@
 #include "../client/scroll_input.hpp"
 #include "../../game/screens/duel_preview.hpp"
 
+#include "av/assets/pack.hpp"
 #include "av/core/json.hpp"
+#include "av/render/static_map.hpp"
 #include "av/core/log.hpp"
 #include "av/core/sight.hpp"
 #include "av/net/map_assets.hpp"
@@ -272,7 +275,7 @@ struct SnapshotFeed {
     void send(av::net::Snapshot snapshot, std::vector<av::net::RoomEvent> events = {},
               DrillAudio* audio = nullptr, bool foley_metadata = false,
               std::uint64_t watching_target = 0, bool dm_presentation = false,
-              bool dm_names = false)
+              bool dm_names = false, bool defer = false)
     {
         using namespace av::net;
         if (watching_target) snapshot.arenaWaiting = true;
@@ -282,6 +285,7 @@ struct SnapshotFeed {
                                              dm_presentation, dm_names);
         const auto kind = watching_target ? Kind::arenaView : Kind::snapshot;
         REQUIRE(server.send(peer, seal(kind, {id, ++sequence, watching_target}, payload, key)));
+        if (defer) return;
         step(0, audio);
         REQUIRE(session->client().latest().tick == snapshot.tick);
     }
@@ -335,6 +339,57 @@ struct SnapshotFeed {
         return session->presentation(session->camera(settings.fov_16_9), session->remote_view());
     }
 };
+
+TEST_CASE("mode_presentation Duels equips a waiting purchase and submits it in the next fight")
+{
+    using namespace av::net;
+    SnapshotFeed feed("arena", "vandal", {}, arenaRoomId);
+    auto& session = *feed.session;
+    CHECK_FALSE(session.can_buy());
+    Tick tick = 0;
+    for (const std::string_view gun : {"sheriff", "phantom", "marshal"}) {
+        auto waiting = feed.pvp(++tick, 0, false);
+        waiting.players[1] = {};
+        waiting.arenaWaiting = true;
+        feed.send(waiting);
+        REQUIRE(session.can_buy());
+        session.buy_weapon(gun);
+        CHECK(session.weapon() == gun);
+        waiting.tick = ++tick;
+        feed.send(waiting);
+        CHECK(session.weapon() == gun);
+
+        ++tick;
+        auto freeze = feed.duel(tick, DuelPhase::freeze, false, 0, tick + 1);
+        freeze.duel->weapon = "vandal";
+        feed.send(freeze);
+        feed.step(tick_seconds);
+        bool sent = false;
+        for (int i = 0; i < 10 && !sent; ++i) {
+            const auto packet = feed.receive();
+            if (packet.empty()) break;
+            Header header{};
+            Reader body("");
+            if (!open(Kind::input, packet, feed.key, header, body)) continue;
+            const auto moves = decode_moves(body);
+            sent = moves && moves->control == DuelControl::buyWeapon && moves->weapon == gun;
+        }
+        CHECK(sent);
+        freeze.tick = ++tick;
+        freeze.duel->weapon = gun;
+        freeze.players[0].weapon.slot = gun == "sheriff" ? 2 : 1;
+        feed.send(freeze);
+        CHECK(session.weapon() == gun);
+    }
+
+    SnapshotFeed private_duel;
+    auto waiting = private_duel.duel(1, DuelPhase::waiting, false);
+    waiting.players[1] = {};
+    private_duel.send(waiting);
+    REQUIRE(private_duel.session->can_buy());
+    private_duel.session->buy_weapon("ghost");
+    CHECK(private_duel.session->weapon() == "ghost");
+}
 
 TEST_CASE("A borrowed online tick is repaid before another borrow")
 {
@@ -420,19 +475,34 @@ TEST_CASE("OnlineSession predicts one Classic shot per press through reconciliat
 TEST_CASE("An online queued click keeps its movement, stance, zoom, aim and rewind view")
 {
     using namespace av::net;
-    SnapshotFeed feed("duels", "vandal", {}, random_tag(), {}, shotAimCapability);
+    const char* mode = "duels";
+    unsigned walk = VK_LSHIFT, ads = VK_RBUTTON;
+    SUBCASE("default binds") {}
+    SUBCASE("Duels side buttons") {
+        walk = VK_XBUTTON1;
+        ads = VK_XBUTTON2;
+    }
+    SUBCASE("Deathmatch side buttons") {
+        mode = "deathmatch";
+        walk = VK_XBUTTON2;
+        ads = VK_XBUTTON1;
+    }
+    SnapshotFeed feed(mode, "vandal", {}, random_tag(), {}, shotAimCapability);
+    feed.player.binds.at("walk") = {walk};
+    feed.player.binds.at("ads") = {ads};
     feed.player.ads_toggle = false;
     feed.player.crouch_toggle = true;
     auto snapshot = feed.duel(3, DuelPhase::fight, false);
+    snapshot.deathmatchActive = std::string_view(mode) == "deathmatch";
     snapshot.players[0].weapon.magazine = 30;
     snapshot.players[0].weapon.fireAge = 65535;
     feed.send(snapshot);
 
     av::InputSample click;
     using KindOfInput = av::InputEvent::Kind;
-    click.events = {{KindOfInput::key, true, 87}, {KindOfInput::key, true, 160},
+    click.events = {{KindOfInput::key, true, 87}, {KindOfInput::key, true, walk},
         {KindOfInput::key, true, 162}, {KindOfInput::key, false, 162},
-        {KindOfInput::key, true, 2}, {KindOfInput::motion, false, 0, 100},
+        {KindOfInput::key, true, ads}, {KindOfInput::motion, false, 0, 100},
         {KindOfInput::key, true, 1}, {KindOfInput::key, false, 1}};
     const ShotView click_view{2, 16384, 2, 1};
     const auto first_tick = feed.session->client().next_move_tick();
@@ -441,7 +511,7 @@ TEST_CASE("An online queued click keeps its movement, stance, zoom, aim and rewi
 
     av::InputSample later;
     later.events = {{KindOfInput::key, false, 87}, {KindOfInput::key, true, 68},
-        {KindOfInput::key, false, 160}, {KindOfInput::key, false, 2},
+        {KindOfInput::key, false, walk}, {KindOfInput::key, false, ads},
         {KindOfInput::key, true, 162}, {KindOfInput::key, false, 162},
         {KindOfInput::motion, false, 0, 100}};
     feed.session->step(later, feed.player, feed.settings, 2 * tick_seconds, {}, true);
@@ -486,6 +556,330 @@ av::InputSample aim_at(const av::MapCamera& camera, Vec3 target, double degrees_
                           * degrees / degrees_per_count);
     input.dy = std::lround((camera.pitch - pitch) * degrees / degrees_per_count);
     return input;
+}
+
+TEST_CASE("mode_presentation Duels waiting range loads an original map and refills in the kill tick")
+{
+    namespace fs = std::filesystem;
+    using nlohmann::json;
+    const auto root = fs::path(AV_TEST_SCRATCH) / "waiting-range";
+    const auto content = root / "content";
+    const auto pack_path = content / "maps" / (std::string(waiting_range_map_id) + ".pack");
+    fs::create_directories(pack_path.parent_path());
+    fs::remove(pack_path);
+    const struct RestoreEnv {
+        const wchar_t* key;
+        std::wstring value;
+        explicit RestoreEnv(const wchar_t* name) : key(name)
+        {
+            if (const auto* previous = _wgetenv(name)) value = previous;
+        }
+        ~RestoreEnv() { _wputenv_s(key, value.c_str()); }
+    } restore_content{L"AIMVAL_CONTENT"}, restore_upstream{L"AIMVAL_UPSTREAM"},
+      restore_assets{L"AIMVAL_ASSETS"};
+    REQUIRE(_wputenv_s(L"AIMVAL_CONTENT", content.c_str()) == 0);
+    // Use the fixture's collision blob even when the developer has this map installed.
+    REQUIRE(_wputenv_s(L"AIMVAL_UPSTREAM", root.c_str()) == 0);
+    REQUIRE(_wputenv_s(L"AIMVAL_ASSETS", root.c_str()) == 0);
+
+    auto [unavailable, missing] = DrillSession::start_waiting_range(root, "vandal", "classic", "valorant", 7);
+    CHECK_FALSE(unavailable);
+    CHECK(missing.empty());
+
+    const auto source = fs::path(AV_TEST_SOURCE_ROOT) / "data";
+    fs::create_directories(root / "data");
+    fs::copy(source / "rulesets", root / "data/rulesets",
+             fs::copy_options::recursive | fs::copy_options::overwrite_existing);
+    fs::copy_file(source / "maps.json", root / "data/maps.json", fs::copy_options::overwrite_existing);
+    const std::array vertices{std::array{-166.f, 12.516855f, -78.f}, std::array{-166.f, 12.516855f, -18.f},
+                              std::array{-106.f, 12.516855f, -18.f}, std::array{-106.f, 12.516855f, -78.f}};
+    const std::vector<unsigned> indices{0, 1, 2, 0, 2, 3};
+    json positions = json::array();
+    for (const auto& vertex : vertices)
+        for (auto component : vertex) positions.push_back(component);
+    const auto identity = std::array{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0};
+    const json collision{{"map", waiting_range_map_id}, {"space", "studio-m"},
+        {"prims", json::array({{{"name", "Floor"}, {"pos", positions}, {"idx", indices}, {"tris", 2}}})},
+        {"sets", {{"pawn", {{"prim", {0}}, {"m", identity}, {"count", 1}, {"tris", 2}}}}}};
+    av::assets::Pack pack;
+    auto& material = pack.scene.materials.emplace_back();
+    material.base_color = {.52f, .48f, .38f, 1.f};
+    material.double_sided = true;
+    auto& mesh = pack.scene.meshes.emplace_back().primitives.emplace_back();
+    mesh.material = 0;
+    for (const auto& point : vertices) {
+        auto& vertex = mesh.vertices.emplace_back();
+        vertex.position = point;
+        vertex.normal = {0, 1, 0};
+        vertex.color = {1, 1, 1, 1};
+    }
+    mesh.indices.assign(indices.begin(), indices.end());
+    auto& node = pack.scene.nodes.emplace_back();
+    node.mesh = 0;
+    node.local = node.world = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
+    pack.scene.roots = {0};
+    const auto blob = [&](std::string name, std::string_view value) {
+        const auto bytes = std::as_bytes(std::span(value));
+        pack.blobs.push_back({"aim-maps/" + std::string(waiting_range_map_id) + "." + name, {bytes.begin(), bytes.end()}});
+    };
+    blob("pvs.json", R"({"cell":1,"layer":1,"batches":[],"cells":{}})");
+    blob("lightmaps.json", "null");
+    blob("lights.json", R"({"lights":[],"fogs":[]})");
+    blob("collision.json", collision.dump());
+    av::assets::write_pack(pack_path, pack);
+
+    auto [range, resolved_pack] = DrillSession::start_waiting_range(root, "vandal", "classic", "valorant", 7);
+    REQUIRE(range);
+    CHECK(resolved_pack == pack_path);
+    CHECK(range->drill_file().doc.environment.map == waiting_range_map_id);
+    CHECK(range->round().player().position.x == doctest::Approx(-132.61633));
+    CHECK_FALSE(av::net::is_duel_map(waiting_range_map_id));
+    Microsoft::WRL::ComPtr<ID3D11Device> device;
+    Microsoft::WRL::ComPtr<ID3D11DeviceContext> context;
+    REQUIRE(SUCCEEDED(D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_WARP, nullptr, 0,
+        nullptr, 0, D3D11_SDK_VERSION, &device, nullptr, &context)));
+    av::StaticMap map(device.Get(), resolved_pack);
+    const D3D11_TEXTURE2D_DESC desc{96, 64, 1, 1, DXGI_FORMAT_R8G8B8A8_UNORM, {1, 0},
+        D3D11_USAGE_DEFAULT, D3D11_BIND_RENDER_TARGET};
+    Microsoft::WRL::ComPtr<ID3D11Texture2D> texture;
+    Microsoft::WRL::ComPtr<ID3D11RenderTargetView> target;
+    REQUIRE(SUCCEEDED(device->CreateTexture2D(&desc, nullptr, &texture)));
+    REQUIRE(SUCCEEDED(device->CreateRenderTargetView(texture.Get(), nullptr, &target)));
+    CHECK(map.draw(context.Get(), target.Get(), 96, 64, range->camera(103), {}, {}, false).drawn >= 1);
+
+    const auto active_ids = [&] {
+        std::set<std::uint32_t> ids;
+        for (const auto& bot : range->bots()) {
+            if (!bot.alive) continue;
+            const auto d = bot.position - Vec3{-136, 13.40, -48.25};
+            CHECK(std::hypot(d.x, d.z) >= 7);
+            CHECK(std::hypot(d.x, d.z) <= 18);
+            CHECK(std::abs(std::atan2(-d.x, -d.z) - 1.5707963) <= std::numbers::pi / 6);
+            CHECK(bot.yaw == doctest::Approx(std::atan2(-d.x, -d.z)));
+            CHECK(bot.health == 100);
+            CHECK(bot.armor == 0);
+            CHECK(bot.crouch == 0);
+            for (const auto& other : range->bots()) {
+                if (!other.alive || other.id >= bot.id) continue;
+                CHECK(std::hypot(other.position.x - bot.position.x, other.position.z - bot.position.z) >= 2);
+            }
+            ids.insert(bot.id);
+        }
+        CHECK(ids.size() == 5);
+        return ids;
+    };
+    const auto step = [&] { range->advance(tick_seconds, nullptr); };
+    step();
+    const auto initial = active_ids();
+    REQUIRE(initial.size() == 5);
+    for (int i = 0; i < 20; ++i) step();
+    CHECK(active_ids() == initial);
+    const auto eye = range->round().pose().eye;
+    const auto nearest = std::ranges::min_element(range->bots(), {}, [&](const auto& bot) {
+        const auto offset = bot.position - eye;
+        return std::hypot(offset.x, offset.y, offset.z);
+    });
+    REQUIRE(nearest != range->bots().end());
+    const auto target_id = nearest->id;
+    av::sim::DrillBodies::Shapes storage;
+    const auto shapes = range->bodies().place(*nearest->body, range->bot_draw_pose(*nearest, 1), storage);
+    const auto torso = std::ranges::find(shapes, av::sim::HitZone::body, &av::sim::HitShape::zone);
+    REQUIRE(torso != shapes.end());
+    const auto aim = torso->center - eye;
+    constexpr auto degrees = 180 / std::numbers::pi;
+    const auto yaw = std::atan2(-aim.x, -aim.z) * degrees;
+    const auto pitch = std::atan2(aim.y, std::hypot(aim.x, aim.z)) * degrees;
+    PlayerSettings player;
+    player.binds = av::read_json(source / "input/default-binds.json");
+    Settings settings{};
+    settings.pitch_limit = 89;
+    av::InputSample press;
+    const auto fire = player.binds.at("fire").at(0).get<unsigned>();
+    press.edges.push_back({fire, true, 0});
+    press.edges.push_back({fire, false, 0});
+    range->set_view_angles(90, -80);
+    range->apply_input(press, player, settings);
+    step();
+    CHECK(range->result().shots == 1);
+    CHECK(range->weapon_view().kill_count == 0);
+    CHECK(range->waiting_range_score() == 0);
+    for (int recovery = 0; recovery < 40; ++recovery) step();
+    for (int attempt = 0; attempt < 8 && range->result().kills == 0; ++attempt) {
+        range->set_view_angles(yaw, pitch);
+        range->apply_input(press, player, settings);
+        step();
+        if (range->result().kills == 0)
+            for (int recovery = 0; recovery < 40; ++recovery) step();
+    }
+    REQUIRE(range->result().kills == 1);
+    CHECK(range->weapon_view().kill_count == 1);
+    CHECK(range->waiting_range_score() == 1);
+    const auto replaced = active_ids();
+    CHECK_FALSE(replaced.contains(target_id));
+    CHECK(std::ranges::count_if(replaced, [&](auto id) { return !initial.contains(id); }) == 1);
+    const auto kills_at = range->round().tick();
+    for (int i = 1; i < 60 * av::sim::tick_rate; ++i) step();
+    CHECK(range->round().tick() == kills_at + 60 * av::sim::tick_rate - 1);
+    CHECK(active_ids() == replaced);
+    CHECK(range->waiting_range_score() == 1);
+    CHECK(range->buy_weapon("phantom"));
+    CHECK(range->active_weapon() == "phantom");
+    step();
+    const auto reset = active_ids();
+    CHECK(std::ranges::none_of(reset, [&](auto id) { return replaced.contains(id); }));
+    CHECK(range->weapon_view().kill_count == 1);
+    CHECK(range->waiting_range_score() == 0);
+    CHECK_FALSE(range->result().complete);
+
+    // Re-entry uses the same prepared scene even if its source pack is unavailable.
+    REQUIRE(fs::remove(pack_path));
+    for (int visit = 0; visit < 20; ++visit) {
+        range->reset_waiting_range("vandal");
+        CHECK(range->active_weapon() == "vandal");
+        CHECK(range->round().weapon_state().magazine == range->round().weapon().magazineSize);
+        CHECK(range->result().shots == 0);
+        CHECK(range->result().kills == 0);
+        CHECK(range->weapon_view().kill_count == 0);
+        CHECK(range->waiting_range_score() == 0);
+        CHECK(range->result().time == 0);
+        CHECK(range->bots().empty());
+        step();
+        CHECK(active_ids().size() == 5);
+        range->apply_input(press, player, settings);
+        step();
+        CHECK(range->result().shots == 1);
+        CHECK(range->waiting_range_score() == static_cast<int>(range->result().kills));
+    }
+}
+
+TEST_CASE("mode_presentation Range ceiling scoreboard placement matches Tech_1_Scoreboard_2")
+{
+    using Spec = av::StaticMap::RangeScoreboardSpec;
+    const auto dot = [](std::array<float, 3> a, std::array<float, 3> b) {
+        return a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+    };
+    const auto sub = [](std::array<float, 3> a, std::array<float, 3> b) -> std::array<float, 3> {
+        return {a[0] - b[0], a[1] - b[1], a[2] - b[2]};
+    };
+    // Axis unit orthogonality and right-handed outward normal toward player (+X, tilted -15 deg Y).
+    CHECK(dot(Spec::screen_normal, Spec::screen_right) == doctest::Approx(0.0f).epsilon(1e-5f));
+    CHECK(dot(Spec::screen_normal, Spec::screen_up) == doctest::Approx(0.0f).epsilon(1e-5f));
+    CHECK(dot(Spec::screen_right, Spec::screen_up) == doctest::Approx(0.0f).epsilon(1e-5f));
+    CHECK(Spec::screen_normal[0] == doctest::Approx(std::cos(15.0 * std::numbers::pi / 180.0)).epsilon(1e-5));
+    CHECK(Spec::screen_normal[1] == doctest::Approx(-std::sin(15.0 * std::numbers::pi / 180.0)).epsilon(1e-5));
+
+    // All four hanging text centers sit 0.89 cm (0.0089 m) in front of the screen plane.
+    for (const auto& pos : {Spec::score_label, Spec::score_digits, Spec::remaining_label, Spec::remaining_digits}) {
+        const float dist = dot(sub(pos, Spec::screen_tl), Spec::screen_normal);
+        CHECK(dist == doctest::Approx(0.0089f).epsilon(0.001f));
+        // Inside horizontal screen width (Z_av in [-52.4283, -44.0846]) and vertical height.
+        CHECK(pos[2] < Spec::screen_tl[2]);
+        CHECK(pos[2] > Spec::screen_tr[2]);
+        CHECK(pos[1] < Spec::screen_tl[1]);
+        CHECK(pos[1] > Spec::screen_bl[1]);
+    }
+
+    // Score & Remaining rows share top header and bottom counter elevations.
+    CHECK(Spec::score_label[1] == doctest::Approx(Spec::remaining_label[1]).epsilon(1e-4f));
+    CHECK(Spec::score_digits[1] == doctest::Approx(Spec::remaining_digits[1]).epsilon(1e-4f));
+    CHECK(Spec::score_label[1] > Spec::score_digits[1]);
+    CHECK(Spec::score_label[2] > Spec::remaining_label[2]);
+    CHECK(Spec::digit_world_size_m == doctest::Approx(1.20f));
+    CHECK(Spec::label_em_height_m == doctest::Approx(20.0f * (96.0f / 72.0f) * 0.01f).epsilon(1e-5f));
+}
+
+TEST_CASE("mode_presentation Duels range gating follows arena controls and the pairing snapshot")
+{
+    using namespace av::net;
+    SnapshotFeed feed("arena", "vandal", {}, arenaRoomId, {}, observedViewCapability);
+    const auto send_roster = [&](bool spectator) {
+        Writer page;
+        page.put(std::uint8_t{0});
+        page.put(std::uint8_t{2});
+        for (const auto id : {feed.id, feed.id + 1}) {
+            page.put(id);
+            page.put(std::uint64_t{0});
+            page.put(std::uint64_t{0});
+            for (int i = 0; i < 8; ++i) page.put(std::uint32_t{0});
+            page.put(std::uint16_t{0});
+            page.put(std::uint8_t{0});
+        }
+        REQUIRE(feed.server.send(feed.peer,
+            seal(Kind::arenaRoster, {feed.id, ++feed.sequence, 0}, page.data, feed.key)));
+        Writer state;
+        state.put(arenaStatePageMarker);
+        state.put(std::uint8_t{0});
+        state.put(std::uint8_t{2});
+        state.put(feed.id);
+        state.put(std::uint64_t{0});
+        state.put(std::uint64_t{0});
+        state.put(std::uint8_t(spectator));
+        state.put(feed.id + 1);
+        state.put(feed.id);
+        state.put(std::uint64_t{0});
+        state.put(std::uint8_t{0});
+        REQUIRE(feed.server.send(feed.peer,
+            seal(Kind::arenaRoster, {feed.id, ++feed.sequence, 0}, state.data, feed.key)));
+        feed.step();
+    };
+    auto waiting = feed.pvp(1, 0, false);
+    waiting.players[1] = {};
+    waiting.arenaWaiting = true;
+    using RangeView = OnlineSession::WaitingRangeView;
+    feed.send(waiting);
+    CHECK(feed.session->waiting_range_view(true) == RangeView::loading);
+    send_roster(false);
+    CHECK(feed.session->waiting_range_view(false) == RangeView::loading);
+    CHECK(feed.session->waiting_range_view(true) == RangeView::range);
+    REQUIRE(feed.session->can_run_waiting_range());
+    CHECK(feed.session->match_chat_available());
+    CHECK(feed.session->match_agent_picker_mask() != 0);
+    CHECK(agent_picker_down(feed.player.binds, [](unsigned key) { return key == VK_F2; }, true));
+    const auto mode = scoreboard_mode_for(false, true, feed.session->client().in_arena(), false, false);
+    CHECK(mode == ScoreboardMode::arena);
+    CHECK(scoreboard_visible(mode, true, true, false, false, false));
+    for (const auto choice : {ArenaChoice::rtv, ArenaChoice::challenge, ArenaChoice::accept,
+                              ArenaChoice::spectate, ArenaChoice::watch}) {
+        const auto target = choice == ArenaChoice::rtv || choice == ArenaChoice::spectate ? 0 : feed.id + 1;
+        feed.session->arena_choice(choice, target);
+        Header header{};
+        Reader body("");
+        REQUIRE(open(Kind::arenaChoice, feed.receive(), feed.key, header, body));
+        std::uint8_t action{};
+        REQUIRE(body.get(action));
+        CHECK(action == static_cast<std::uint8_t>(choice));
+        CHECK(feed.session->can_run_waiting_range());
+    }
+    send_roster(true);
+    CHECK(feed.session->waiting_range_view(false) == RangeView::match);
+    CHECK_FALSE(feed.session->can_run_waiting_range());
+    send_roster(false);
+    REQUIRE(feed.session->can_run_waiting_range());
+    auto spectating = feed.duel(2, DuelPhase::fight, false);
+    std::swap(spectating.players[0], spectating.players[1]);
+    feed.send(spectating, {}, nullptr, false, feed.id + 1);
+    CHECK_FALSE(feed.session->can_run_waiting_range());
+    waiting.tick = 3;
+    feed.send(waiting);
+    REQUIRE(feed.session->can_run_waiting_range());
+
+    auto duel = feed.duel(4, DuelPhase::freeze, false, 0, 2);
+    duel.players[0].weapon.magazine = 19;
+    feed.send(duel, {}, nullptr, false, 0, false, false, true);
+    const auto begin = std::chrono::steady_clock::now();
+    feed.step();
+    CHECK_FALSE(feed.session->can_run_waiting_range());
+    const auto live = feed.frame();
+    const auto elapsed = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - begin);
+    MESSAGE("Pairing snapshot to clean online presentation: ", elapsed.count(), " ms");
+    CHECK(feed.session->client().id() == feed.id);
+    REQUIRE(feed.session->client().latest().duel.has_value());
+    CHECK(feed.session->client().latest().duel->phase == DuelPhase::freeze);
+    CHECK(feed.session->client().latest().players[0].weapon.magazine == 19);
+    CHECK(live.kills.empty());
+    REQUIRE(live.effects);
+    CHECK(live.effects->tracers().empty());
+    CHECK(live.effects->decals().empty());
 }
 
 av::net::Snapshot announcer_snapshot(av::net::Tick tick, av::net::DuelPhase phase,
@@ -1094,8 +1488,11 @@ TEST_CASE("Duel and Arena scoreboard and combat report resolve every opponent po
             } else {
                 const auto scoreboard = feed.session->scoreboard_hud();
                 REQUIRE(scoreboard.teams.size() == 2);
-                CHECK(scoreboard.teams[0].rows.front().agent == "waylay");
-                const auto& remote = scoreboard.teams[1].rows.front();
+                const auto& own = scoreboard.teams[0].rows.front().self ? scoreboard.teams[0].rows.front()
+                                                                       : scoreboard.teams[1].rows.front();
+                const auto& remote = scoreboard.teams[0].rows.front().self ? scoreboard.teams[1].rows.front()
+                                                                          : scoreboard.teams[0].rows.front();
+                CHECK(own.agent == "waylay");
                 CHECK(agent_portrait_texture(remote.agent, remote.agent_color) == expected);
             }
             const auto frame = feed.frame();
@@ -1741,6 +2138,20 @@ TEST_CASE("Duel announcer plays the first scene line when a short freeze ends ea
     CHECK(announcer.requested(Event::first_scene) == 1);
     announcer.update(announcer_snapshot(21, DuelPhase::fight, 1, 50, {0, 0}), audio);
     CHECK(announcer.requested(Event::first_scene) == 1);
+}
+
+TEST_CASE("Duel announcer stays quiet when the barrier cue marks the start")
+{
+    using av::net::DuelPhase;
+    using Event = aimval::DuelAnnouncer::Event;
+    aimval::DrillAudio audio(AV_TEST_SOURCE_ROOT, false);
+    aimval::DuelAnnouncer announcer;
+    announcer.skip_start();
+    announcer.update(announcer_snapshot(10, DuelPhase::freeze, 1, 50, {0, 0}), audio);
+    announcer.update(announcer_snapshot(20, DuelPhase::fight, 1, 50, {0, 0}), audio);
+    CHECK(announcer.requested(Event::first_scene) == 0);
+    announcer.update(announcer_snapshot(30, DuelPhase::complete, 1, 50, {1, 0}), audio);
+    CHECK(announcer.requested(Event::victory) == 1);
 }
 
 TEST_CASE("Streak announcements require three confirmed kills in Duels or Deathmatch")
@@ -3712,6 +4123,87 @@ TEST_CASE("mode_presentation: Deathmatch cards fit the top bar at narrow and wid
     }
 }
 
+static ScoreboardHud deathmatch_scoreboard_fixture(bool check_stale = false)
+{
+    using namespace av::net;
+    SnapshotFeed feed("deathmatch", "vandal", {}, random_tag(), {}, dmPresentationCapability);
+    feed.session->set_own_name("Local Player");
+    auto snapshot = feed.duel(20, DuelPhase::fight, false);
+    snapshot.deathmatchActive = true;
+    snapshot.duel->score = {24, 11};
+    const auto add = [&](std::uint64_t id, std::uint8_t slot, bool bot, std::uint16_t kills) -> auto& {
+        auto player = snapshot.players[1];
+        player.id = id;
+        player.weapon.slot = slot;
+        return snapshot.deathmatch.emplace_back(player, 1, bot, false, kills, 0);
+    };
+    add(20, 1, false, 31).presentation = DeathmatchPresentation{"phantom", {}, "jett", "PlayerOne"};
+    add(UINT64_MAX, 1, true, 20);
+    add(UINT64_MAX - 1, 2, true, 19);
+    add(23, 2, false, 18);
+    add(24, 2, false, 17).presentation = DeathmatchPresentation{"sheriff", {}, "reyna", "PlayerTwo"};
+    add(25, 3, false, 16);
+    add(26, 1, false, 10).player.weapon.health = 0;
+    add(27, 2, false, 9);
+
+    const std::array<std::uint64_t, 4> sessions{UINT64_MAX, UINT64_MAX - 1, 23, 25};
+    Writer page;
+    page.put(arenaLookPageMarker);
+    page.put<std::uint8_t>(0);
+    page.put<std::uint8_t>(arenaFullNamePageFlag | sessions.size());
+    page.put<std::uint8_t>(sessions.size());
+    for (auto id : sessions) {
+        page.put(id);
+        page.put<std::uint8_t>(0);
+    }
+    for (std::string_view value : {"vandal", "classic", "classic", "melee",
+                                   "", "", "Spare Mag", "Close Range"}) {
+        page.put<std::uint8_t>(value.size());
+        page.data.append(value);
+    }
+    REQUIRE(feed.server.send(feed.peer, seal(Kind::arenaRoster,
+        {feed.id, feed.sequence + 1, 0}, page.data, feed.key)));
+    feed.send(snapshot, {}, nullptr, false, 0, true);
+    auto board = feed.session->scoreboard_hud();
+    if (check_stale) {
+        ++snapshot.tick;
+        snapshot.deathmatch[0].presentation.reset();
+        feed.send(snapshot, {}, nullptr, false, 0, true);
+        const auto& client = feed.session->client();
+        REQUIRE(client.latest().deathmatch[0].presentation); // The renderer still has its cached look.
+        CHECK(client.deathmatch_held_weapon(20).empty());
+        CHECK(client.deathmatch_held_weapon(23).empty());
+        CHECK(client.deathmatch_held_weapon(24) == "sheriff");
+    }
+    return board;
+}
+
+TEST_CASE("mode_presentation: Scoreboard Deathmatch lists held weapons from complete and sparse snapshots")
+{
+    const auto board = deathmatch_scoreboard_fixture(true);
+    REQUIRE(board.teams.size() == 1);
+    const auto& rows = board.teams[0].rows;
+    REQUIRE(rows.size() == 9);
+    constexpr std::array<std::string_view, 9> expected{
+        "Phantom", "Vandal", "Vandal", "Classic", "Classic", "Sheriff", "Melee", "", ""};
+    for (std::size_t i = 0; i < rows.size(); ++i) {
+        CAPTURE(i);
+        CHECK(rows[i].loadout == expected[i]);
+        CHECK(rows[i].tone == (i == 1 ? ScoreboardTeamTone::ally : ScoreboardTeamTone::enemy));
+    }
+    CHECK(rows[1].self);
+    CHECK_FALSE(rows[7].alive);
+}
+
+TEST_CASE("mode_presentation: Scoreboard Duels uses player tints and labels all three ability weapons")
+{
+    CHECK(free_for_all_scoreboard_tone(true) == ScoreboardTeamTone::ally);
+    CHECK(free_for_all_scoreboard_tone(false) == ScoreboardTeamTone::enemy);
+    CHECK(scoreboard_weapon_name("headhunter") == "Headhunter");
+    CHECK(scoreboard_weapon_name("tourdeforce") == "Tour De Force");
+    CHECK(scoreboard_weapon_name("bladestorm") == "Bladestorm");
+}
+
 TEST_CASE("Deathmatch HUD top bar and scoreboard render")
 {
     using namespace aimval;
@@ -3802,6 +4294,9 @@ TEST_CASE("Deathmatch HUD top bar and scoreboard render")
     auto crowded = data;
     crowded.killfeed.clear();
     crowded.self_agent = "jett";
+    crowded.map_id = "ascent";
+    crowded.player_x = -33.3f;
+    crowded.player_z = -44.7f;
     crowded.deathmatch_cards[1].self = false;
     for (int place = 7; place <= 24; ++place) {
         const auto& agent = av::net::duel_agents[static_cast<std::size_t>(place)];
@@ -3835,6 +4330,262 @@ TEST_CASE("Deathmatch HUD top bar and scoreboard render")
     save_hud("dm-hud-scoreboard.png", data);
     save_hud("dm-hud-scoreboard-720p.png", data, 1280, 720);
     save_hud("dm-hud-scoreboard-1440p.png", data, 2560, 1440);
+    if (const char* output = std::getenv("AIMVAL_TEST_SCOREBOARD_DEATHMATCH_SHOT")) {
+        auto deathmatch = data;
+        deathmatch.scoreboard = deathmatch_scoreboard_fixture();
+        save_hud(output, deathmatch);
+    }
+    if (const char* output = std::getenv("AIMVAL_TEST_PLAYER_NAME_SHOT")) {
+        auto unicode = data;
+        auto& rows = unicode.scoreboard.teams.front().rows;
+        rows[0].name = "José! #[DJ]";
+        rows[1].name = "Саша";
+        rows[2].name = "さくら日本";
+        rows[3].name = "한글 😀";
+        auto& kill = unicode.killfeed.front();
+        kill.killer_name = rows[3].name;
+        kill.victim_name = rows[2].name;
+        unicode.killfeed.push_back(kill);
+        unicode.killfeed.back().killer_name = rows[0].name;
+        unicode.killfeed.back().victim_name = rows[1].name;
+        save_hud(output, unicode);
+    }
+
+    data.deathmatch_mode = false;
+    data.killfeed.clear();
+    auto& duels = data.scoreboard;
+    duels.mode = ScoreboardMode::arena;
+    duels.stat_label = "Wins";
+    duels.footer = "Middle click for cursor    Right click a player to duel    Enter  Watch";
+    auto& group = duels.teams.front();
+    group.name = "Duels";
+    group.tone = ScoreboardTeamTone::neutral;
+    const auto duel_ranks = read_player_ranks(nlohmann::json{
+        {"playerRanks", {{"44", 10}, {"45", 15}, {"46", 20}}}});
+    group.rows.push_back(make_scoreboard_row(44, "Spectating Player", "neon", -1, 21., duel_ranks));
+    group.rows.push_back(make_scoreboard_row(45, "Waiting Player", "", -1, 40., duel_ranks));
+    group.rows.push_back(make_scoreboard_row(46, "Duelist", "clove", -1, 18., duel_ranks));
+    group.rows.erase(group.rows.begin() + 2, group.rows.begin() + 4);
+    group.rows[0].status = "Playing";
+    group.rows[1].status = "Playing";
+    group.rows[2].status = "Spectating";
+    group.rows[3].status = "Waiting";
+    group.rows[4].status = "Playing";
+    group.rows[2].selected = true;
+    for (auto& row : group.rows) {
+        row.kills = std::max(0, row.kills);
+        row.deaths = std::max(0, row.deaths);
+        row.assists = 0;
+        row.stat = std::to_string(row.kills / 3);
+    }
+    std::ranges::sort(group.rows, scoreboard_row_precedes);
+    save_hud("duels-scoreboard.png", data);
+    if (const char* output = std::getenv("AIMVAL_TEST_SCOREBOARD_COLORS_SHOT")) {
+        constexpr std::string_view ranked_name = "Lili in the Little Hills";
+        static_assert(ranked_name.size() == 24);
+        group.rows[0].name = ranked_name;
+        REQUIRE(player_rank_icon(group.rows[0].rank));
+        group.rows[0].loadout = scoreboard_weapon_name("vandal");
+        group.rows[1].loadout = scoreboard_weapon_name("sheriff");
+        group.rows[2].loadout = scoreboard_weapon_name("melee");
+        group.rows[3].loadout = scoreboard_weapon_name("headhunter");
+        group.rows[4].loadout = scoreboard_weapon_name("tourdeforce");
+        group.rows[4].alive = false;
+        auto& jett = group.rows.emplace_back(make_scoreboard_row(47, "Tailwind", "jett", -1, 28., duel_ranks));
+        jett.loadout = scoreboard_weapon_name("bladestorm");
+        jett.status = "Playing";
+        jett.kills = 6;
+        jett.deaths = 3;
+        jett.assists = 2;
+        jett.stat = "1";
+        for (auto& row : group.rows) row.tone = free_for_all_scoreboard_tone(row.self);
+        std::ranges::sort(group.rows, scoreboard_row_precedes);
+        save_hud(output, data);
+    }
+}
+
+TEST_CASE("Scoreboard selection follows its session as kills reorder the board")
+{
+    std::vector<av::net::ArenaRow> roster(3);
+    roster[0].session = 41;
+    roster[1].session = 42;
+    roster[2].session = 43;
+    auto index = scoreboard_selection_index(roster, 42, 0);
+    CHECK(index == 1);
+    std::rotate(roster.begin(), roster.begin() + 2, roster.end());
+    index = scoreboard_selection_index(roster, 42, index);
+    REQUIRE(index == 2);
+    CHECK(roster[index].session == 42);
+
+    DuelScoreboardInput in;
+    in.names = {"Player", "Rival"};
+    in.stats[0].kills = 3;
+    in.stats[1].kills = 4;
+    CHECK(make_duel_scoreboard(in).teams.front().rows.front().name == "Rival");
+}
+
+TEST_CASE("mode_presentation server AFK state drives the title and idle disconnect")
+{
+    using namespace av::net;
+    SnapshotFeed feed("duels", "vandal", {}, arenaRoomId);
+    auto waiting = feed.pvp(1, 0, false);
+    waiting.players[1] = {};
+    waiting.arenaWaiting = true;
+    feed.send(waiting);
+    const auto presence = [&](std::uint8_t count) {
+        Writer status;
+        status.put(arenaAfkPageMarker);
+        status.put(count);
+        if (count == 1) status.put(feed.id);
+        REQUIRE(feed.server.send(feed.peer,
+            seal(Kind::arenaRoster, {feed.id, ++feed.sequence, 0}, status.data, feed.key)));
+        feed.step();
+    };
+    presence(1);
+    CHECK(feed.session->match_title().title == "AFK Detected");
+    presence(0);
+    CHECK(feed.session->match_title().title == "Waiting for opponent");
+    presence(arenaAfkKick);
+    CHECK(feed.session->match_title().title == "Disconnected for inactivity");
+}
+
+TEST_CASE("mode_presentation Duels uses the same opponent portrait on the top bar, scoreboard and killfeed")
+{
+    using namespace av::net;
+    SnapshotFeed feed("duels", "vandal", {}, arenaRoomId);
+    feed.session->set_duel_colors(3, 6, std::nullopt);
+    feed.session->set_duel_agents("vulcan", "vulcan");
+    constexpr std::uint64_t rival = 2;
+
+    Writer roster;
+    roster.put(std::uint8_t{0});
+    roster.put(std::uint8_t{1});
+    roster.put(rival);
+    roster.put(feed.id);
+    roster.put(std::uint64_t{0});
+    for (int stat = 0; stat < 8; ++stat) roster.put(std::uint32_t{0});
+    roster.put(std::uint16_t{0});
+    roster.put(std::uint8_t{0});
+    REQUIRE(feed.server.send(feed.peer,
+        seal(Kind::arenaRoster, {feed.id, ++feed.sequence, 0}, roster.data, feed.key)));
+
+    const auto selected = duel_look("vulcan", 3);
+    Writer appearance;
+    appearance.put(arenaLookPageMarker);
+    appearance.put(std::uint8_t{0});
+    appearance.put(std::uint8_t{1});
+    appearance.put(rival);
+    appearance.put(static_cast<std::uint8_t>(selected.size()));
+    appearance.data += selected;
+    REQUIRE(feed.server.send(feed.peer,
+        seal(Kind::arenaRoster, {feed.id, ++feed.sequence, 0}, appearance.data, feed.key)));
+
+    SlotSkins skins;
+    skins[playerModelSlot] = selected;
+    feed.send(feed.duel(1, DuelPhase::fight, false), {feed.event(SkinsEvent{1, skins}, 1, 1)});
+    REQUIRE(feed.session->client().roster().size() == 1);
+    REQUIRE(feed.session->client().roster().front().look == selected);
+    feed.send(feed.duel(2, DuelPhase::fight, false),
+        {feed.event(KillEvent{0, 1, 10000, 0, false, "vandal", {}}, 2, 1)});
+
+    const auto hud = feed.frame().hud;
+    REQUIRE(hud.killfeed.size() == 1);
+    CHECK(hud.enemy_agent == "vulcan");
+    CHECK(hud.enemy_color == 4);
+    const auto row = feed.session->scoreboard_look(rival);
+    CHECK(row.agent == hud.enemy_agent);
+    CHECK(row.color == hud.enemy_color);
+    CHECK(hud.killfeed.front().victim_agent == hud.enemy_agent);
+    CHECK(hud.killfeed.front().victim_color == hud.enemy_color);
+}
+
+TEST_CASE("Duels killfeed keeps the original actors when a kill and a re-pair arrive together")
+{
+    using namespace av::net;
+    for (const bool own_kill : {false, true}) {
+        CAPTURE(own_kill);
+        SnapshotFeed feed("duels", "vandal", {}, arenaRoomId);
+        feed.session->set_duel_colors(3, 6, std::nullopt);
+        feed.session->set_duel_agents("vulcan", "vulcan");
+        auto scene = feed.duel(1, DuelPhase::fight, false);
+        SlotSkins first;
+        first[playerModelSlot] = duel_look("vulcan", 6);
+        feed.send(scene, {feed.event(SkinsEvent{1, first}, 1, 1)});
+
+        scene.tick = 2;
+        const std::uint8_t killer = own_kill ? 0 : 1;
+        const std::uint8_t victim = 1 - killer;
+        feed.send(scene, {feed.event(KillEvent{killer, victim, 10000, 0, false, "vandal", {}}, 2, 1)},
+                  nullptr, false, 0, false, false, true);
+        auto next = feed.duel(3, DuelPhase::fight, false, 0, 2);
+        next.players[1].id = 19;
+        std::swap(next.players[0], next.players[1]);
+        next.duel->slot = 1;
+        SlotSkins second;
+        second[playerModelSlot] = duel_look("reyna", 4);
+        feed.send(next, {feed.event(SkinsEvent{0, second}, 3, 2)});
+        const auto frame = feed.frame();
+        REQUIRE(frame.hud.killfeed.size() == 1);
+        const auto row = frame.hud.killfeed.front();
+        CHECK(row.killer_agent == "vulcan");
+        CHECK(row.victim_agent == "vulcan");
+        CHECK(row.killer_color == (own_kill ? 3 : 6));
+        CHECK(row.victim_color == (own_kill ? 6 : 3));
+        CHECK(frame.kills.size() == (own_kill ? 1 : 0));
+        if (own_kill) CHECK(frame.kills.front().victim == "vulcan");
+        CHECK(feed.session->scoreboard_look(19).agent == "reyna");
+
+        next.tick = 4;
+        feed.send(next);
+        const auto after = feed.frame();
+        REQUIRE(after.hud.killfeed.size() == 1);
+        CHECK(after.hud.killfeed.front().victim_agent == row.victim_agent);
+        CHECK(after.hud.killfeed.front().victim_color == row.victim_color);
+        CHECK(after.hud.killfeed.front().killer_name == row.killer_name);
+    }
+}
+
+TEST_CASE("Spectated killfeed keeps both observed portraits after switching")
+{
+    using namespace av::net;
+    SnapshotFeed feed("duels", "vandal", {}, arenaRoomId, {}, observedViewCapability);
+    auto watched = feed.duel(1, DuelPhase::fight, false);
+    watched.players[0].id = 12;
+    watched.players[1].id = 13;
+    auto& skins = watched.observedSkins.emplace();
+    skins[0][playerModelSlot] = duel_look("reyna", 1);
+    skins[1][playerModelSlot] = duel_look("vulcan", 4);
+    feed.send(watched, {}, nullptr, false, 12);
+    watched.tick = 2;
+    feed.send(watched, {feed.event(KillEvent{1, 0, 10000, 0, false, "vandal", {}}, 2, 1)},
+              nullptr, false, 12, false, false, true);
+
+    watched.tick = 21;
+    watched.generation = 2;
+    watched.players[0].id = 24;
+    watched.players[1].id = 25;
+    skins[0][playerModelSlot] = duel_look("jett", 2);
+    skins[1][playerModelSlot] = duel_look("clove", 3);
+    feed.send(watched, {}, nullptr, false, 24);
+    const auto frame = feed.frame();
+    REQUIRE(frame.hud.killfeed.size() == 1);
+    CHECK(frame.hud.killfeed.front().killer_agent == "vulcan");
+    CHECK(frame.hud.killfeed.front().killer_color == 4);
+    CHECK(frame.hud.killfeed.front().victim_agent == "reyna");
+    CHECK(frame.kills.empty());
+}
+
+TEST_CASE("Finding an opponent cues once, only after a real wait")
+{
+    aimval::OpponentFound found;
+    CHECK_FALSE(found.update(false, true, 0)); // Joined straight into a Duel.
+    CHECK_FALSE(found.update(true, false, 1));
+    CHECK_FALSE(found.update(false, false, 20)); // No confirmed pair.
+    CHECK_FALSE(found.update(true, false, 21));
+    CHECK(found.update(false, true, 30));
+    CHECK_FALSE(found.update(false, true, 31));
+    CHECK_FALSE(found.update(true, false, 60)); // The gap before the next opponent.
+    CHECK_FALSE(found.update(false, true, 60.5));
 }
 
 TEST_CASE("mode_presentation: drills can hide enemy minimap markers")
@@ -3844,4 +4595,53 @@ TEST_CASE("mode_presentation: drills can hide enemy minimap markers")
     hide_enemy_markers(markers);
     REQUIRE(markers.size() == 1);
     CHECK_FALSE(markers.front().enemy);
+}
+
+TEST_CASE("Waiting map collision and spawn clearance with staged assets")
+{
+    namespace fs = std::filesystem;
+    using namespace av::sim;
+    const char* assets = std::getenv("AIMVAL_ASSETS");
+    const auto path = fs::path(assets ? assets : "") / "aim-maps/range.collision.json";
+    if (!fs::is_regular_file(path)) {
+        MESSAGE("Skipping waiting map collision audit without staged Range assets.");
+        return;
+    }
+    const auto root = fs::path(AV_TEST_SOURCE_ROOT);
+    const auto movement = MovementRules::load_ruleset(root / "data/rulesets", "valorant");
+    const auto capsule = movement.capsule();
+    const auto world = load_drill_map_worlds(path, {}, {}, capsule.walkableNormal);
+    for (const auto offset : {-3.0, 0.0, 3.0}) {
+        auto center = Vec3{-137., 13.4 + capsule.halfHeight, -48.25 + offset};
+        unsigned stalled{};
+        for (unsigned i = 0; i < 155; ++i) {
+            const auto next = world.collision.move(center, {-0.1, -.05, 0}, capsule, true);
+            stalled += next.center.x > center.x - .075;
+            center = next.center;
+        }
+        MESSAGE("Walk offset ", offset, " ended at ", center.x, ", ", center.y, " after ", stalled, " stalled steps");
+        CHECK(stalled == 0);
+    }
+    unsigned spawns{}, overlapped{}, blocked{}, offFloor{};
+    for (std::uint32_t seed = 1; seed <= 100; ++seed) {
+        auto [range, pack] = DrillSession::start_waiting_range(root, "vandal", "classic", "valorant", seed);
+        REQUIRE(range);
+        range->advance(tick_seconds, nullptr);
+        const auto eye = range->round().pose().eye;
+        for (const auto& bot : range->bots()) {
+            if (!bot.alive) continue;
+            ++spawns;
+            const auto foot = bot.position;
+            const auto center = foot + Vec3{0, capsule.halfHeight + .03, 0};
+            overlapped += world.collision.overlaps_capsule(center, capsule.radius, capsule.halfHeight - capsule.radius);
+            blocked += !world.projectiles.sight_clear(eye, foot + Vec3{0, 1.45, 0});
+            const auto floor = world.ground.raycast_solid(foot + Vec3{0,.1,0}, {0,-1,0}, .2);
+            offFloor += !floor || std::abs(floor->distance - .1) > .025;
+        }
+    }
+    MESSAGE("Sampled ", spawns, " spawns, ", overlapped, " overlap, ", blocked, " obscured, ", offFloor, " off floor");
+    CHECK(spawns == 500);
+    CHECK(overlapped == 0);
+    CHECK(blocked == 0);
+    CHECK(offFloor == 0);
 }

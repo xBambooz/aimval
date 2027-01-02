@@ -8,7 +8,9 @@
 #include "terrain_load.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
+#include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <limits>
@@ -731,4 +733,70 @@ TEST_CASE("Haven Rocks_2_GroundAlphaB instances use the mesh's IgnoreOnlyPawn pr
         maxY = std::max(maxY, player.position.y);
     }
     CHECK(maxY <= 2.02);
+}
+
+TEST_CASE("Map collision sidecar honors per-node noCollision and ignorePawn lists")
+{
+    const auto dir = std::filesystem::temp_directory_path() / "aimval-test-ignore-pawn";
+    std::filesystem::remove_all(dir);
+    std::filesystem::create_directories(dir);
+    const std::array<float, 9> verts{0.f, 0.f, 0.f, 1.f, 0.f, 0.f, 0.f, 1.f, 0.f};
+    const std::array<std::uint16_t, 3> idx{0, 1, 2};
+    std::vector<std::uint8_t> bin(verts.size() * sizeof(float) + idx.size() * sizeof(std::uint16_t));
+    std::memcpy(bin.data(), verts.data(), verts.size() * sizeof(float));
+    std::memcpy(bin.data() + verts.size() * sizeof(float), idx.data(), idx.size() * sizeof(std::uint16_t));
+    while (bin.size() % 4 != 0) bin.push_back(0);
+    const nlohmann::json gltf = {
+        {"asset", {{"version", "2.0"}}},
+        {"scene", 0},
+        {"scenes", {{{"nodes", {0, 1, 2}}}}},
+        {"nodes", {
+            {{"name", "MeshNoColl__c0#0"}, {"mesh", 0}},
+            {{"name", "MeshIgnPawn__c1#1"}, {"mesh", 0}, {"translation", {2, 0, 0}}},
+            {{"name", "MeshSolid__c2#2"}, {"mesh", 0}, {"translation", {4, 0, 0}}},
+        }},
+        {"meshes", {{{"name", "tri"}, {"primitives", {{{"attributes", {{"POSITION", 0}}}, {"indices", 1}, {"mode", 4}}}}}}},
+        {"accessors", {
+            {{"bufferView", 0}, {"componentType", 5126}, {"count", 3}, {"type", "VEC3"}, {"min", {0, 0, 0}}, {"max", {1, 1, 0}}},
+            {{"bufferView", 1}, {"componentType", 5123}, {"count", 3}, {"type", "SCALAR"}},
+        }},
+        {"bufferViews", {
+            {{"buffer", 0}, {"byteOffset", 0}, {"byteLength", 36}},
+            {{"buffer", 0}, {"byteOffset", 36}, {"byteLength", 6}},
+        }},
+        {"buffers", {{{"byteLength", bin.size()}}}},
+    };
+    auto jsonBytes = gltf.dump();
+    while (jsonBytes.size() % 4 != 0) jsonBytes.push_back(' ');
+    const std::uint32_t jLen = static_cast<std::uint32_t>(jsonBytes.size());
+    const std::uint32_t bLen = static_cast<std::uint32_t>(bin.size());
+    const std::uint32_t total = 12 + 8 + jLen + 8 + bLen;
+    {
+        std::ofstream out(dir / "testmap.glb", std::ios::binary);
+        const auto u32 = [&](std::uint32_t v) { out.write(reinterpret_cast<const char*>(&v), 4); };
+        out.write("glTF", 4); u32(2); u32(total);
+        u32(jLen); u32(0x4E4F534A); out.write(jsonBytes.data(), jsonBytes.size());
+        u32(bLen); u32(0x004E4942); out.write(reinterpret_cast<const char*>(bin.data()), bin.size());
+    }
+    const nlohmann::json colDoc = {
+        {"map", "testmap"}, {"space", "studio-m"},
+        {"prims", nlohmann::json::array()},
+        {"sets", {{"pawn", {{"prim", nlohmann::json::array()}, {"m", nlohmann::json::array()}, {"count", 0}, {"tris", 0}}},
+                  {"projectile", {{"prim", nlohmann::json::array()}, {"m", nlohmann::json::array()}, {"count", 0}, {"tris", 0}}}}},
+        {"noCollision", {"MeshNoColl__c0"}},
+        {"ignorePawn", {"MeshIgnPawn__c1"}},
+    };
+    std::ofstream(dir / "testmap.collision.json") << colDoc.dump();
+    const auto art = load_terrain_art(dir / "testmap.collision.json", colDoc, false);
+    REQUIRE(art.triangles.size() == 2);
+    REQUIRE(art.ignorePawn.size() == 2);
+    CHECK(art.ignorePawn[0] == 1);
+    CHECK(art.ignorePawn[1] == 0);
+    const auto pawn = filter_terrain_art({}, art.triangles, art.surfaces, 2.0, 0.3, art.ignorePawn);
+    CHECK(pawn.size() == 1);
+    const auto bullets = ProjectileWorld::load_map(dir / "testmap.collision.json");
+    CHECK_FALSE(bullets.raycast_solid({.2, .2, 1}, {0, 0, -1}, 2));
+    CHECK(bullets.raycast_solid({2.2, .2, 1}, {0, 0, -1}, 2));
+    CHECK(bullets.raycast_solid({4.2, .2, 1}, {0, 0, -1}, 2));
+    std::filesystem::remove_all(dir);
 }

@@ -1,4 +1,9 @@
 #include "viewmodel.hpp"
+#include "accessory_tail.hpp"
+#include "accessory_body.hpp"
+#include "vfx/descriptor.hpp"
+#include "av/core/buddies.hpp"
+#include "pendulum.hpp"
 #include "viewmodel_palette_state.hpp"
 #include "legacy_player_arms.hpp"
 #include "ability_montage.hpp"
@@ -95,6 +100,7 @@ struct Material {
     glm::vec4 tint{1};
     glm::vec4 values{1, 1, .85f, 0};
     glm::vec4 emissive{0};
+    glm::vec2 emission_pulse{1, 0}; // strongest gain and cycles per second
     // x = emissive mask source: 0 glow.rgb, 1 AEM green, 2 albedo alpha (Kuronami decals).
     glm::vec4 glow_mask{0};
     // x = Kuronami material mode: 1 standard steel, 2 black steel, 3 standard water, 4 black water.
@@ -112,6 +118,7 @@ struct Material {
     glm::vec4 skin_color2{0};
     MaterialTrack midas_scroll_curve, midas_opacity_curve;
     bool transparent{};
+    bool cull_back_faces{};
     // Upstream's Edge energy overlays draw additively (three.js AdditiveBlending, SrcAlpha/One).
     bool additive{};
 };
@@ -128,6 +135,7 @@ struct Mesh {
     std::vector<Group> groups;
     bool arms{};
     int component_bone{-1};
+    bool packed_spare_magazine{};
 };
 
 struct LocalLightConstants {
@@ -754,6 +762,7 @@ struct SightData {
     std::optional<Pose> open_pose;
     glm::vec3 tritium{1.f};
     bool tritium_mark{};
+    bool generic_reticle{};
     glm::vec3 reticle_color{1.f};
     std::vector<ViewTexture> views;
     Mesh body;
@@ -1114,12 +1123,11 @@ std::optional<SightData> load_sight(ID3D11Device* gpu, const assets::Pack& pack,
         sight.tritium = {b[0], b[1], b[2]};
     }
     const auto variant = data.value("variants", json::object());
-    if (variant.contains(sight.route.variant)) {
-        const auto& entry = variant.at(sight.route.variant);
-        if (entry.contains("reticleColor")) {
-            const auto c = entry.at("reticleColor").get<std::array<float, 3>>();
-            sight.reticle_color = {c[0], c[1], c[2]};
-        }
+    const auto variant_material = variant.value(std::string{sight.route.variant}, json::object());
+    const bool has_reticle_color = variant_material.contains("reticleColor");
+    if (has_reticle_color) {
+        const auto c = variant_material.at("reticleColor").get<std::array<float, 3>>();
+        sight.reticle_color = {c[0], c[1], c[2]};
     }
     // Materials. The shared red dot embeds its body map in the device binary; skin rigs carry
     // per variant maps beside the manifest.
@@ -1214,6 +1222,10 @@ std::optional<SightData> load_sight(ID3D11Device* gpu, const assets::Pack& pack,
     glass.transparent = true;
     glass.tint = {0.f, 0.f, 0.f, .35f};
     glass.values = {1.f, 1.f, .08f, .1f};
+    if (variant_material.contains("lensColor")) {
+        const auto c = variant_material.at("lensColor").get<std::array<float, 3>>();
+        glass.tint = {c[0], c[1], c[2], glass.tint.w};
+    }
     Material glow;
     glow.surface = {1.f, .45f, 0.f, 0.f};
     glow.emissive = {sight.tritium.x, sight.tritium.y, sight.tritium.z, 0.f};
@@ -1229,17 +1241,8 @@ std::optional<SightData> load_sight(ID3D11Device* gpu, const assets::Pack& pack,
             glow_groups.push_back({entry.first, entry.count, material});
         } else if (role == "thorns") {
             body_groups.push_back({entry.first, entry.count, thorns});
-        } else if (role == "glass") {
+        } else if (role == "glass" || role == "lens") {
             body_groups.push_back({entry.first, entry.count, glass});
-        } else if (role == "lens") {
-            auto lens = glass;
-            if (variant.contains(sight.route.variant) &&
-                variant.at(sight.route.variant).contains("lensColor")) {
-                const auto c = variant.at(sight.route.variant)
-                    .at("lensColor").get<std::array<float, 3>>();
-                lens.tint = {c[0], c[1], c[2], .35f};
-            }
-            body_groups.push_back({entry.first, entry.count, lens});
         } else {
             body_groups.push_back({entry.first, entry.count, body});
         }
@@ -1343,7 +1346,8 @@ std::optional<SightData> load_sight(ID3D11Device* gpu, const assets::Pack& pack,
         sight.effects.empty() && lens >= 0) {
         sight.views.push_back(upload(gpu, red_dot_reticle_mask(), false, false));
         Material material = glow;
-        material.emissive = {1.f, .13f, .08f, 0.f};
+        const auto color = has_reticle_color ? sight.reticle_color : glm::vec3{1.f, .13f, .08f};
+        material.emissive = {color.x, color.y, color.z, 0.f};
         const std::array<const ViewTexture*, 6> bound{
             &sight.views.back(), &white, &white, &sight.views.back(), &white, &white};
         for (std::size_t slot = 0; slot < bound.size(); ++slot) {
@@ -1352,6 +1356,7 @@ std::optional<SightData> load_sight(ID3D11Device* gpu, const assets::Pack& pack,
         }
         constexpr float diameter = 4.f;
         sight.reticle = sight_reticle(gpu, diameter, diameter, 0.f, lens, material);
+        sight.generic_reticle = true;
     }
     if (const auto lens = sight.rig.index("Lens"); !sight.route.ring_texture.empty() && lens >= 0) {
         // port: app/site/aim-ads/reflex/oni-runtime.mjs addRing @e2f5531
@@ -1458,6 +1463,160 @@ const char* sight_device_name(av::sight::Device device)
 #define AV_COMPETITIVE_LOW_LEGACY_LIGHTING 0
 #endif
 
+namespace {
+struct ArmAccessoryPlane {
+    std::size_t bone;
+    glm::vec3 point, normal;
+};
+
+struct ArmAccessoryBody {
+    AccessoryBody spec;
+    glm::mat4 joint{1};
+    std::optional<std::size_t> driver;
+};
+
+struct ArmAccessory {
+    std::size_t bone;
+    AccessoryTailSpec physics;
+    std::optional<ArmAccessoryBody> body;
+    glm::vec3 forward{0}, planar{0};
+    glm::vec2 world_damping;
+    std::vector<ArmAccessoryPlane> contacts;
+    std::vector<std::size_t> children;
+};
+
+ArmAccessoryBody read_arm_accessory_body(const json& data, const Rig& rig)
+{
+    const auto vec = [](const json& j) {
+        const auto v = j.get<std::array<float, 3>>();
+        return glm::vec3{v[0], v[1], v[2]};
+    };
+    const glm::vec3 mirror{1, -1, 1};
+    ArmAccessoryBody body;
+    auto& spec = body.spec;
+    const auto xyz_min = vec(data.at("linearMin")) * mirror;
+    const auto xyz_max = vec(data.at("linearMax")) * mirror;
+    spec.linear_min = glm::min(xyz_min, xyz_max);
+    spec.linear_max = glm::max(xyz_min, xyz_max);
+    const auto angles_min = glm::radians(vec(data.at("angularMin"))) * -mirror;
+    const auto angles_max = glm::radians(vec(data.at("angularMax"))) * -mirror;
+    spec.angular_min = glm::min(angles_min, angles_max);
+    spec.angular_max = glm::max(angles_min, angles_max);
+    spec.angular_damping = data.value("angularDamping", accessory_buddy_damping);
+    spec.linear_damping = data.value("linearDamping", accessory_buddy_damping);
+    spec.linear_spring = data.value("linearSpring", 0.f);
+    spec.angular_spring = data.value("angularSpring", 0.f);
+    spec.gravity_scale = data.value("gravityScale", 1.f);
+    spec.cone = data.value("cone", false);
+    if (const auto target = data.find("angularTarget"); target != data.end()) {
+        const auto direction = vec(*target) * mirror;
+        if (glm::dot(direction, direction) > 0) {
+            const glm::vec3 axis{-1, 0, 0};
+            spec.angular_target = accessory_angular_displacement(
+                accessory_rotation(axis, glm::normalize(direction)));
+        }
+    }
+    glm::mat3 inertia{0};
+    if (const auto capsule = data.find("capsule"); capsule != data.end()) {
+        const auto radius = capsule->at("radius").get<float>();
+        const auto length = capsule->at("length").get<float>();
+        if (!(radius > 0) || !(length >= 0)) throw std::runtime_error("Invalid accessory capsule");
+        const float radius2 = radius * radius;
+        const float spheres = (4.f * radius / 3.f) / (length + 4.f * radius / 3.f);
+        const float axial = glm::mix(radius2 / 2.f, 2.f * radius2 / 5.f, spheres);
+        const float across = glm::mix(radius2 / 4.f + length * length / 12.f,
+            2.f * radius2 / 5.f + length * length / 4.f + 3.f * length * radius / 8.f, spheres);
+        const auto rotator = vec(capsule->at("rotation"));
+        const auto axis = mirror * (vfx::unreal_rotator(rotator.x, rotator.y, rotator.z) * glm::vec3{0, 0, 1});
+        inertia = glm::mat3{across} + (axial - across) * glm::outerProduct(axis, axis);
+        spec.center = vec(capsule->at("center")) * mirror;
+        const auto& joint = data.at("parentJoint");
+        const int parent = rig.index(joint.at("bone").get<std::string>());
+        if (parent < 0) throw std::runtime_error("Missing accessory constraint parent");
+        body.driver = static_cast<std::size_t>(parent);
+        const auto x = glm::normalize(vec(joint.at("primary")) * mirror);
+        const auto z = glm::normalize(glm::cross(x, vec(joint.at("secondary")) * mirror));
+        body.joint = glm::mat4{glm::mat3{x, glm::cross(z, x), z}};
+        body.joint[3] = glm::vec4(vec(joint.at("point")) * mirror, 1);
+    } else {
+        const auto extents = vec(data.at("extents"));
+        if (glm::any(glm::lessThanEqual(extents, glm::vec3{0})))
+            throw std::runtime_error("Invalid accessory box");
+        // A uniform box's principal moments per unit mass use the two transverse dimensions.
+        for (int axis = 0; axis < 3; ++axis) {
+            const auto a = extents[(axis + 1) % 3];
+            const auto b = extents[(axis + 2) % 3];
+            inertia[axis][axis] = (a * a + b * b) / 12.f;
+        }
+        const auto pivot = vec(data.at("jointOffset")) * mirror;
+        body.joint[3] = glm::vec4(pivot, 1);
+        spec.center = -pivot;
+    }
+    const auto center = spec.center;
+    spec.inverse_inertia = glm::inverse(inertia +
+        glm::mat3{glm::dot(center, center)} - glm::outerProduct(center, center));
+    return body;
+}
+
+std::vector<ArmAccessory> load_arm_accessories(const std::filesystem::path& root,
+    std::string_view pack, const Rig& rig)
+{
+    const auto path = root / "data/render/arm-accessories.json";
+    if (!std::filesystem::is_regular_file(path)) return {};
+    const auto data = read_json(path);
+    const auto config = data.find(pack);
+    if (config == data.end()) return {};
+
+    const auto vec3 = [](const json& value) {
+        const auto xyz = value.get<std::array<float, 3>>();
+        return glm::vec3{xyz[0], xyz[1], xyz[2]};
+    };
+    const auto bone_index = [&](const json& value) {
+        const auto index = rig.index(value.get<std::string>());
+        if (index < 0) throw std::runtime_error("Accessory references a missing arm bone");
+        return static_cast<std::size_t>(index);
+    };
+    std::vector<ArmAccessory> accessories;
+    for (const auto& item : *config) {
+        auto& accessory = accessories.emplace_back();
+        accessory.bone = bone_index(item.at("bone"));
+        if (item.contains("body")) {
+            accessory.body = read_arm_accessory_body(item.at("body"), rig);
+        } else {
+            const auto damping = item.at("worldDamping").get<std::array<float, 2>>();
+            accessory.physics = {item.at("length").get<float>(), item.at("damping").get<float>(),
+                item.at("stiffness").get<float>(), glm::radians(item.at("angle").get<float>()),
+                item.at("radius").get<float>(), 1. / item.at("hz").get<double>(),
+                vec3(item.at("gravity")) * glm::vec3{1, -1, 1}};
+            accessory.forward = vec3(item.at("forward"));
+            if (item.contains("planarAxis")) accessory.planar = vec3(item.at("planarAxis"));
+            accessory.world_damping = {damping[0], damping[1]};
+            if (!(accessory.physics.length > 0) || !(accessory.physics.step > 0) ||
+                accessory.physics.step < .001 || accessory.physics.step > 1 ||
+                glm::dot(accessory.forward, accessory.forward) < 1e-6f) {
+                throw std::runtime_error("Invalid first-person accessory settings");
+            }
+            for (const auto& contact : item.value("planes", json::array())) {
+                const auto roll_pitch_yaw = vec3(contact.at("rotation"));
+                const auto rotation = vfx::unreal_rotator(roll_pitch_yaw.x, roll_pitch_yaw.y, roll_pitch_yaw.z);
+                const glm::vec3 mirror{1, -1, 1};
+                accessory.contacts.push_back({bone_index(contact.at("bone")),
+                    mirror * vec3(contact.at("position")),
+                    mirror * (rotation * glm::vec3{0, 0, 1})});
+            }
+        }
+        for (std::size_t id = accessory.bone + 1; id < rig.parents.size(); ++id) {
+            for (int parent = rig.parents[id]; parent >= 0; parent = rig.parents[static_cast<std::size_t>(parent)]) {
+                if (static_cast<std::size_t>(parent) != accessory.bone) continue;
+                accessory.children.push_back(id);
+                break;
+            }
+        }
+    }
+    return accessories;
+}
+} // namespace
+
 struct Viewmodel::Impl {
     bool preserve_legacy_ambient{};
     struct EvaluatedPose {
@@ -1467,6 +1626,7 @@ struct Viewmodel::Impl {
         std::vector<glm::mat4> sw;
         glm::mat4 mount{1};
         glm::mat4 gun_mount{1};
+        glm::quat buddy_rotation{1, 0, 0, 0};
         float ads{};
         float inspect_progress{-1};
         float inspect_seconds{-1};
@@ -1491,6 +1651,7 @@ struct Viewmodel::Impl {
         Rig rig;
         // Loops on bones only this agent has, such as Hush's dice. The weapon pose keeps the hands.
         std::optional<Clip> accessory_idle;
+        std::vector<ArmAccessory> accessories;
         Mesh mesh;
         ViewTextures textures;
     };
@@ -1586,7 +1747,7 @@ struct Viewmodel::Impl {
     ComPtr<ID3D11SamplerState> clamped;
     ComPtr<ID3D11SamplerState> valorant_sampler;
     ComPtr<ID3D11SamplerState> valorant_clamped;
-    ComPtr<ID3D11RasterizerState> raster;
+    ComPtr<ID3D11RasterizerState> raster, raster_cull_back, raster_cull_back_mirrored;
     ComPtr<ID3D11BlendState> blend;
     ComPtr<ID3D11BlendState> premultiplied_blend;
     ComPtr<ID3D11BlendState> additive_blend;
@@ -1628,13 +1789,19 @@ struct Viewmodel::Impl {
         Rig rig;
         Mesh mesh;
         ViewTextures textures;
-        glm::mat4 offset{1};
     };
-    int buddy_socket{-1};
+    int buddy_parent{-1};
     glm::mat4 buddy_socket_local{1};
-    std::string buddy_weapon;
-    std::vector<glm::vec3> buddy_gun_positions;
-    std::vector<std::filesystem::path> buddy_pack_dirs;
+    std::filesystem::path buddy_directory;
+    std::string buddy_skin;
+    std::optional<GunBuddy> buddy_mount;
+    int buddy_ring{-1};
+    glm::mat4 buddy_ring_bind{1};
+    vm::PendulumBody buddy_body;
+    vm::PendulumState buddy_motion;
+    glm::dvec3 buddy_eye{};
+    float buddy_equip{-1.f}, buddy_round{-1.f};
+    bool buddy_spawn{}, buddy_left{};
     std::string buddy_id;
     std::shared_ptr<const GunBuddy> buddy;
     // Only the two supported buddy IDs can populate this per-model cache.
@@ -1698,6 +1865,13 @@ struct Viewmodel::Impl {
     std::string loaded_arms_pack;
     std::shared_ptr<const KayoArms> kayo_arms;
     std::vector<int> kayo_bone_map;
+    std::vector<AccessoryTailState> arm_accessories;
+    std::vector<AccessoryBodyState> arm_bodies;
+    AccessoryLifecycle accessory_lifecycle;
+    glm::mat3 accessory_camera{1};
+    std::vector<AccessoryPlane> accessory_contacts;
+    void animate_arm_accessories(const ViewmodelInput& input, const glm::mat4& mount,
+                                 std::vector<glm::mat4>& world);
     // Kept for the viewmodel's life: notifies hand out views into the tables.
     std::map<std::string, std::unique_ptr<AbilitySet>, std::less<>> ability_sets;
 };
@@ -1721,11 +1895,80 @@ std::string Viewmodel::Impl::resolve_arms_pack(const ViewmodelInput& input) cons
 
 #include <engine/render/viewmodel/viewmodel_ability.inc>
 
+void Viewmodel::Impl::animate_arm_accessories(const ViewmodelInput& input, const glm::mat4& mount,
+                                               std::vector<glm::mat4>& world)
+{
+    const auto look = map_forward(input.world_camera.yaw, input.world_camera.pitch);
+    const glm::vec3 forward{look[0], look[1], look[2]};
+    const glm::vec3 right{std::cos(input.world_camera.yaw), 0, -std::sin(input.world_camera.yaw)};
+    const auto up = glm::cross(right, forward);
+    const auto view_axes = glm::mat3{right, up, -forward} *
+        glm::mat3_cast(glm::angleAxis(-input.world_camera.roll, glm::vec3{0, 0, 1}));
+    const auto view_to_world = view_axes * glm::mat3(camera) * 100.f;
+    const glm::vec3 eye{input.world_camera.eye[0], input.world_camera.eye[1], input.world_camera.eye[2]};
+    const auto delta_translation = glm::transpose(view_to_world) * (accessory_lifecycle.eye - eye) * 100.f;
+    const auto delta_rotation = glm::normalize(glm::quat_cast(glm::transpose(view_to_world) * accessory_camera));
+    const bool reset = accessory_lifecycle.begin(eye, input.equip_seconds, input.round_start_seconds,
+                                                 input.spawn_protected, input.left_handed);
+    accessory_camera = view_to_world;
+
+    for (std::size_t i = 0; i < arm_accessories.size(); ++i) {
+        const auto& settings = kayo_arms->accessories[i];
+        auto& bone = world[settings.bone];
+        if (const auto& body = settings.body) {
+            const auto joint = (body->driver ? world[*body->driver] : bone) * body->joint;
+            const auto view_joint = mount * joint;
+            const auto x = glm::normalize(view_axes * glm::vec3(view_joint[0])) *
+                (input.left_handed ? -1.f : 1.f);
+            const auto z = glm::normalize(view_axes * glm::vec3(view_joint[2]));
+            const auto y = glm::normalize(glm::cross(z, x));
+            const auto rotation = glm::normalize(glm::quat_cast(glm::mat3{glm::cross(y, z), y, z}));
+            const auto point = (eye + view_axes * glm::vec3(view_joint[3])) * 100.f;
+            auto result = step_accessory_body(arm_bodies[i], body->spec, point, rotation, input.seconds, reset);
+            if (input.left_handed) {
+                result.translation.x = -result.translation.x;
+                result.angles.y = -result.angles.y;
+                result.angles.z = -result.angles.z;
+            }
+            auto local = glm::mat4_cast(glm::quat(result.angles));
+            local[3] = glm::vec4(result.translation, 1);
+            const auto movement = joint * local * glm::inverse(joint);
+            bone = movement * bone;
+            for (const auto child : settings.children) world[child] = movement * world[child];
+            continue;
+        }
+        if (reset) arm_accessories[i] = {};
+        const auto axis = glm::normalize(glm::mat3(bone) * settings.forward);
+        const glm::vec3 pivot{bone[3]};
+        glm::vec3 normal{0};
+        if (glm::dot(settings.planar, settings.planar) > 0)
+            normal = glm::normalize(glm::mat3(bone) * settings.planar);
+        accessory_contacts.clear();
+        for (const auto& plane : settings.contacts) {
+            const auto& driver = world[plane.bone];
+            accessory_contacts.push_back({glm::vec3(driver * glm::vec4(plane.point, 1)),
+                glm::normalize(glm::mat3(driver) * plane.normal)});
+        }
+        const auto rotation = glm::slerp(glm::quat{1, 0, 0, 0}, delta_rotation,
+                                        1 - settings.world_damping.y);
+        const auto tail = step_accessory_tail(arm_accessories[i], settings.physics, pivot, axis,
+            input.seconds, delta_translation * (1 - settings.world_damping.x), rotation, normal,
+            accessory_contacts);
+        auto movement = glm::mat4_cast(accessory_rotation(axis, tail));
+        movement[3] = glm::vec4(pivot - glm::mat3(movement) * pivot, 1);
+        bone = movement * bone;
+        for (const auto child : settings.children) world[child] = movement * world[child];
+    }
+}
+
 void Viewmodel::Impl::load_kayo_arms(std::string_view pack_name)
 {
     loaded_arms_pack = std::string(pack_name);
     kayo_arms.reset();
     kayo_bone_map.clear();
+    arm_accessories.clear();
+    arm_bodies.clear();
+    accessory_lifecycle.active = false;
     if (pack_name.empty()) {
         return;
     }
@@ -1768,8 +2011,13 @@ void Viewmodel::Impl::load_kayo_arms(std::string_view pack_name)
                 }
                 loaded->rig = read_rig(spec.at("skeleton"));
                 loaded->accessory_idle = read_accessory_idle(manifest, payload, loaded->rig);
-                const auto materials = materials_from(device.Get(), loaded->textures, pack, spec,
-                                                      json::array({json::object()}), true);
+                loaded->accessories = load_arm_accessories(arms_asset_root, pack_name, loaded->rig);
+                const auto slots = spec.value("materials", json::array({json::object()}));
+                if (!slots.is_array() || slots.empty() ||
+                    !std::ranges::all_of(slots, [](const auto& slot) { return slot.is_object(); })) {
+                    throw std::runtime_error("Invalid first-person arm material slots");
+                }
+                const auto materials = materials_from(device.Get(), loaded->textures, pack, spec, slots, true);
                 loaded->mesh = mesh(device.Get(), manifest, payload,
                                     "arms", loaded->rig, true, materials);
                 // Unrelated arm packs must not wait for file I/O or D3D texture creation.
@@ -1783,6 +2031,8 @@ void Viewmodel::Impl::load_kayo_arms(std::string_view pack_name)
                 }
             }
             kayo_bone_map = map_arm_bones(kayo_arms->rig, arms);
+            arm_accessories.resize(kayo_arms->accessories.size());
+            arm_bodies.resize(kayo_arms->accessories.size());
             return;
         } catch (const std::exception& exception) {
             kayo_arms.reset();
@@ -1836,46 +2086,13 @@ Viewmodel::Impl::Impl(ID3D11Device* gpu, const std::filesystem::path& file,
     const auto& gun_spec = manifest.at("gun");
     arms = read_rig(manifest.at("arms").at("skeleton"));
     gun = read_rig(gun_spec.at("skeleton"));
-    if (const int socket = gun.index("Gun_Buddy"); socket >= 0) {
-        buddy_socket = socket;
-        const auto& b = gun.bind[static_cast<std::size_t>(socket)];
-        buddy_socket_local = glm::translate(glm::mat4{1}, b.position) * glm::mat4_cast(b.rotation) *
-            glm::scale(glm::mat4{1}, b.scale);
-        // gun-buddy.mjs weaponOf: family from the gun texture or the skin id.
-        auto lower = [](std::string text) {
-            std::ranges::transform(text, text.begin(),
-                [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
-            return text;
-        };
-        const auto texture_name = lower(gun_spec.value("texture", std::string{}));
-        const auto skin_name = lower(manifest.contains("skin") && manifest.at("skin").is_object()
-            ? manifest.at("skin").value("id", std::string{}) : std::string{});
-        for (const auto* family : {"classic", "ghost", "bandit", "warden", "stinger", "spectre",
-                 "bucky", "judge", "bulldog", "guardian", "phantom", "marshal", "outlaw", "ares",
-                 "odin", "vandal", "sheriff", "operator", "shorty"}) {
-            if (texture_name.find(family) != std::string::npos ||
-                skin_name.find(family) != std::string::npos) {
-                buddy_weapon = family;
-                break;
-            }
-        }
-        buddy_pack_dirs = {file.parent_path().parent_path() / "buddies",
-            pack_root(root) / "buddies", root / "content" / "buddies",
-            root / "content-src" / "packs" / "buddies"};
-        const bool has_buddy_pack = std::ranges::any_of(buddy_pack_dirs, [](const auto& dir) {
-            std::error_code error;
-            return std::filesystem::is_regular_file(dir / "immortal.pack", error) ||
-                std::filesystem::is_regular_file(dir / "radiant.pack", error);
-        });
-        try {
-            if (has_buddy_pack) {
-                const auto& offsets = manifest.at("offsets");
-                auto gun_data = section(manifest, payload,
-                    offsets.contains("gun.mesh") ? "gun.mesh" : "gun");
-                buddy_gun_positions = take<glm::vec3>(gun_data, gun_spec.at("verts").get<std::size_t>());
-            }
-        } catch (const std::exception&) {
-            buddy_gun_positions.clear();
+    if (gun.index("Gun_Buddy") >= 0) {
+        buddy_skin = id;
+        const auto relative = std::filesystem::path("buddies/mounts.json");
+        if (const auto table = FileLayers::from_content(root).resolve(relative)) {
+            buddy_directory = table->parent_path();
+        } else {
+            buddy_directory = pack_root(root) / relative.parent_path();
         }
     }
     ik = find_arm_ik_rig(arms);
@@ -2451,6 +2668,7 @@ Viewmodel::Impl::Impl(ID3D11Device* gpu, const std::filesystem::path& file,
                             : default_material));
             }
             meshes.push_back(mesh(gpu, manifest, payload, part, gun, false, parts));
+            meshes.back().packed_spare_magazine = part == "magazineSpare";
             if (spec.contains("componentBone")) {
                 meshes.back().component_bone = gun.index(spec.at("componentBone").get<std::string>());
                 if (meshes.back().component_bone < 0) throw std::runtime_error("Unknown material component bone");
@@ -2602,6 +2820,13 @@ Viewmodel::Impl::Impl(ID3D11Device* gpu, const std::filesystem::path& file,
     rasterizer.DepthClipEnable = true;
     rasterizer.MultisampleEnable = true;
     require(gpu->CreateRasterizerState(&rasterizer, &raster), "Create viewmodel rasterizer");
+    rasterizer.CullMode = D3D11_CULL_BACK;
+    rasterizer.FrontCounterClockwise = true;
+    require(gpu->CreateRasterizerState(&rasterizer, &raster_cull_back),
+            "Create one-sided viewmodel rasterizer");
+    rasterizer.FrontCounterClockwise = false;
+    require(gpu->CreateRasterizerState(&rasterizer, &raster_cull_back_mirrored),
+            "Create mirrored one-sided viewmodel rasterizer");
     D3D11_BLEND_DESC blending{};
     auto& target = blending.RenderTarget[0];
     target.BlendEnable = true;
@@ -2668,123 +2893,107 @@ void Viewmodel::Impl::load_buddy(const std::string& id)
 {
     buddy_id = id;
     buddy.reset();
-    if ((id != "immortal" && id != "radiant") || buddy_socket < 0) {
-        return;
-    }
+    buddy_motion = {};
+    const auto* definition = find_buddy(id);
+    if (!definition || !definition->has_model() || buddy_skin.empty()) return;
     if (const auto it = warmed_buddies.find(id); it != warmed_buddies.end()) {
         buddy = it->second;
         return;
     }
     try {
-        std::optional<assets::Pack> pack;
-        std::error_code error;
-        for (const auto& dir : buddy_pack_dirs) {
-            const auto candidate = dir / (id + ".pack");
-            if (std::filesystem::is_regular_file(candidate, error)) {
-                pack = assets::read_pack(candidate);
-                break;
-            }
-        }
-        if (!pack) {
-            av::log(LogLevel::warning, "Gun buddy pack missing: " + id);
-            return;
-        }
-        const auto stem = "aim-viewmodel/gun-buddy-" + id;
-        auto data = parse(blob(*pack, stem + ".json"));
-        const auto& bin = blob(*pack, stem + ".bin").bytes;
-        // The buddy export lists only the mesh start ("mesh": [0]); section() needs [start, size].
-        if (auto& range = data.at("offsets").at("mesh"); range.size() == 1) {
-            const auto start = range.at(0).get<std::size_t>();
-            if (start > bin.size()) throw std::runtime_error("Gun buddy mesh offset outside payload");
-            range.push_back(bin.size() - start);
-        }
-        data.at("offsets")["mesh.mesh"] = data.at("offsets").at("mesh");
-        // Material slots: pbr body, additive glow ring, masked coin decal (gun-buddy.mjs build).
-        json overrides = json::array();
-        for (const auto& slot : data.at("materials")) {
-            const auto type = slot.value("type", std::string{"pbr"});
-            const auto tint = slot.contains("tint") ? slot.at("tint") : json::array({1, 1, 1});
-            const json color = json::array({tint.at(0), tint.at(1), tint.at(2), 1});
-            if (type == "glow") {
-                overrides.push_back({{"name", "buddy:glow"}, {"unlitColor", tint}, {"additive", true}});
-            } else if (type == "decal") {
-                const auto map = slot.value("color", std::string{});
-                overrides.push_back({{"name", "buddy:decal"}, {"colorMap", map},
-                    {"materialMaps", {{"alphaMap", map}}}, {"alphaCutoff", .4f},
-                    {"baseColorFactor", color}, {"roughness", .4f}, {"metalness", .6f}});
-            } else {
-                // The MRS texture packs metal/rough/spec, so web binds it only as rough/metal maps.
-                overrides.push_back({{"name", "buddy:body"}, {"colorMap", slot.value("color", std::string{})},
-                    {"normalMap", slot.value("normal", std::string{})},
-                    {"ormMap", slot.value("orm", std::string{})}, {"baseColorFactor", color},
-                    {"roughness", .3f}, {"metalness", .3f}, {"envMapIntensity", 1.5f}});
-            }
-        }
-        auto loaded = std::make_shared<GunBuddy>();
-        auto& b = *loaded;
-        b.rig = read_rig(data.at("skeleton"));
-        const auto mats = materials_from(device.Get(), b.textures, *pack, json::object(), overrides);
-        b.mesh = mesh(device.Get(), data, bin, "mesh", b.rig, false, mats);
-
-        // ATTACH: 90 degree twist around the socket's vertical axis so the coin faces the camera.
-        const glm::quat attach_q = quaternion({0.f, 0.f, -0.70710678f, 0.70710678f});
-        static const std::unordered_map<std::string_view, glm::vec3> weapon_offsets{
-            {"classic", {1, 0, 0}}, {"bandit", {1, 0, 0}}, {"ghost", {0, 1, 0}},
-            {"stinger", {0, .5f, 0}}, {"spectre", {0, .5f, 0}}, {"bucky", {0, 1, 0}},
-            {"judge", {0, 1.5f, 0}}, {"bulldog", {0, 1, 0}}, {"guardian", {0, 1.5f, 0}},
-            {"phantom", {0, .5f, 0}}, {"marshal", {0, 1, 0}}, {"outlaw", {0, 1.5f, 0}},
-            {"ares", {0, .5f, 0}}, {"odin", {0, 1.5f, 0}}};
-        const auto woff_it = weapon_offsets.find(buddy_weapon);
-        const glm::vec3 woff = woff_it == weapon_offsets.end() ? glm::vec3{0} : woff_it->second;
-
-        // clearanceOffset: push the charm out of skins whose body is wider than the base gun.
-        glm::vec3 extra{0};
-        auto buddy_data = section(data, bin, "mesh");
-        const auto buddy_positions =
-            take<glm::vec3>(buddy_data, data.at("mesh").at("verts").get<std::size_t>());
-        if (!buddy_gun_positions.empty()) {
-            const auto socket_world = gun.world(gun.bind)[static_cast<std::size_t>(buddy_socket)];
-            const glm::vec3 sp{socket_world[3]};
-            const glm::quat sq = glm::normalize(glm::quat_cast(glm::mat3(socket_world)));
-            const glm::vec3 off_pos = sp + sq * woff;
-            const glm::quat off_q = sq * attach_q;
-            glm::vec3 bmn{std::numeric_limits<float>::max()}, bmx{-std::numeric_limits<float>::max()};
-            for (const auto& v : buddy_positions) {
-                const auto w = off_pos + off_q * v;
-                bmn = glm::min(bmn, w);
-                bmx = glm::max(bmx, w);
-            }
-            float lmin = std::numeric_limits<float>::max(), lmax = -lmin;
-            for (const auto& g : buddy_gun_positions) {
-                const float dx = g.x - sp.x, dz = g.z - sp.z;
-                if (dx * dx + dz * dz > 36.f) continue;
-                lmin = std::min(lmin, g.y);
-                lmax = std::max(lmax, g.y);
-            }
-            const float sign = lmin <= lmax ? (sp.y >= (lmin + lmax) * .5f ? 1.f : -1.f) : 1.f;
-            const float pad = .5f;
-            float surf = sign > 0 ? -std::numeric_limits<float>::max() : std::numeric_limits<float>::max();
-            bool found = false;
-            for (const auto& g : buddy_gun_positions) {
-                if (g.x < bmn.x - pad || g.x > bmx.x + pad || g.z < bmn.z - pad || g.z > bmx.z + pad) continue;
-                if (sign > 0 ? g.y > surf : g.y < surf) surf = g.y;
-                found = true;
-            }
-            if (found) {
-                const float margin = .6f;
-                const float inner = sign > 0 ? bmn.y : bmx.y;
-                const float push = sign > 0 ? surf + margin - inner : inner - (surf - margin);
-                if (push > .0001f) {
-                    extra = glm::inverse(sq) * glm::vec3{0, sign, 0} * push;
+        const auto table = read_json(buddy_directory / "mounts.json");
+        const auto load = [&](const json& entry) {
+            const auto safe_path = [&](const std::string& filename) {
+                if (filename.empty() || filename.find_first_not_of(
+                        "abcdefghijklmnopqrstuvwxyz0123456789-_.") != std::string::npos ||
+                    filename == "." || filename == "..") {
+                    throw std::runtime_error("Invalid gun buddy asset filename");
+                }
+                return buddy_directory / filename;
+            };
+            GunBuddy model;
+            const auto mesh_id = entry.at("mesh").get<std::string>();
+            const auto data = read_json(safe_path(mesh_id + ".json"));
+            const auto bin = assets::read_asset_bytes(safe_path(mesh_id + ".bin"));
+            model.rig = read_rig(data.at("skeleton"));
+            const auto& overrides = entry.at("materials");
+            assets::Pack images;
+            for (const auto& slot : overrides) {
+                for (const auto& [key, usage] : {
+                        std::pair{"colorMap", assets::ImageUsage::color},
+                        std::pair{"normalMap", assets::ImageUsage::normal},
+                        std::pair{"ormMap", assets::ImageUsage::linear},
+                        std::pair{"emissiveMap", assets::ImageUsage::color}}) {
+                    auto filename = slot.value(key, std::string{});
+                    if (filename.empty() && slot.contains("materialMaps"))
+                        filename = slot.at("materialMaps").value(key, std::string{});
+                    const auto name = "aim-viewmodel/" + filename;
+                    if (filename.empty() ||
+                        std::ranges::find(images.images, name, &assets::PackedImage::name) !=
+                            images.images.end()) continue;
+                    auto image = assets::decode_image(assets::read_asset_bytes(safe_path(filename)),
+                        filename, filename.ends_with("-aem.png") ? assets::ImageUsage::linear : usage);
+                    assets::complete_rgba8_mips(image);
+                    images.images.push_back({name, std::move(image)});
                 }
             }
+            const auto mats = materials_from(device.Get(), model.textures, images, json::object(), overrides);
+            model.mesh = mesh(device.Get(), data, bin, "mesh", model.rig, false, mats);
+            return model;
+        };
+        if (!buddy_mount) {
+            const auto& row = table.at("skins").at(buddy_skin);
+            const int parent = gun.index(row.at("parent").get<std::string>());
+            if (parent < 0) throw std::runtime_error("Gun buddy socket parent is missing");
+            const auto position = row.at("position").get<std::array<float, 3>>();
+            const auto rotation = row.at("rotation").get<std::array<float, 4>>();
+            const auto scale = row.at("scale").get<std::array<float, 3>>();
+            auto mount = load(row);
+            const int ring = mount.rig.index("Ring");
+            if (ring < 0) throw std::runtime_error("Gun buddy mount Ring is missing");
+            const auto& limits = table.at("limits");
+            buddy_body.limits = glm::radians(glm::vec2{
+                limits.at("swingDegrees").get<float>(), limits.at("twistDegrees").get<float>()});
+            buddy_body.damping = limits.at("angularDamping").get<float>();
+            if (!std::isfinite(buddy_body.limits.x) || buddy_body.limits.x < 0 ||
+                !std::isfinite(buddy_body.limits.y) || buddy_body.limits.y < 0 ||
+                !std::isfinite(buddy_body.damping) || buddy_body.damping < 0) {
+                throw std::runtime_error("Invalid gun buddy swing limits");
+            }
+            if (limits.contains("centerMetres") || limits.contains("inertiaPerMass")) {
+                buddy_body.center = limits.at("centerMetres").get<float>();
+                const auto tensor = limits.at("inertiaPerMass").get<std::array<std::array<float, 3>, 3>>();
+                for (int column = 0; column < 3; ++column) {
+                    for (int row = 0; row < 3; ++row) {
+                        if (!std::isfinite(tensor[column][row]) || tensor[column][row] != tensor[row][column]) {
+                            throw std::runtime_error("Invalid gun buddy inertia tensor");
+                        }
+                        buddy_body.inertia[column][row] = tensor[column][row];
+                    }
+                }
+                const auto& inertia = buddy_body.inertia;
+                if (!std::isfinite(buddy_body.center) || buddy_body.center <= 0 || inertia[0][0] <= 0 ||
+                    inertia[0][0] * inertia[1][1] <= inertia[0][1] * inertia[1][0] ||
+                    glm::determinant(inertia) <= 0) {
+                    throw std::runtime_error("Invalid gun buddy mass properties");
+                }
+            } else {
+                av::log(LogLevel::warning, "Gun buddy mount needs an updated physics export for " + buddy_skin);
+            }
+            buddy_parent = parent;
+            buddy_ring = ring;
+            buddy_ring_bind = mount.rig.world(mount.rig.bind)[static_cast<std::size_t>(ring)];
+            buddy_socket_local = glm::translate(glm::mat4{1}, {position[0], position[1], position[2]}) *
+                glm::mat4_cast(quaternion({rotation[0], rotation[1], rotation[2], rotation[3]})) *
+                glm::scale(glm::mat4{1}, {scale[0], scale[1], scale[2]});
+            buddy_mount = std::move(mount);
         }
-        b.offset = glm::translate(glm::mat4{1}, woff + extra) * glm::mat4_cast(attach_q);
+        auto loaded = std::make_shared<GunBuddy>(load(table.at("charms").at(id)));
         buddy = std::move(loaded);
         warmed_buddies.emplace(id, buddy);
     } catch (const std::exception& exception) {
         buddy.reset();
-        av::log(LogLevel::warning, "Gun buddy " + id + " unavailable: " + exception.what());
+        av::log(LogLevel::warning, "Gun buddy " + id + " on " + buddy_skin + " unavailable: " + exception.what());
     }
 }
 
@@ -3349,6 +3558,9 @@ void Viewmodel::Impl::prepare(const ViewmodelInput& input)
         g[static_cast<std::size_t>(naru->katana_bone)].scale =
             glm::vec3{visual_kunai ? 1e-4f : 1.f};
     }
+    if (input.preview) {
+        if (const int spare = gun.index("Magazine_Extra"); spare >= 0) g[spare].scale = glm::vec3{0};
+    }
     pose.gw = gun.world(g);
     const auto offset = glm::translate(glm::mat4{1},
         {ads_x * slot_ads, glm::mix(hip_y, ads_y, slot_ads), 0});
@@ -3384,7 +3596,7 @@ void Viewmodel::Impl::prepare(const ViewmodelInput& input)
     } else if (native_frame && !attach_under_wgo) {
         parent = idle_handoff.blend_socket(pose.aw[static_cast<std::size_t>(ik.wgo)], socket);
     }
-    pose.gun_mount = pose.mount * parent * attachment;
+    pose.gun_mount = input.preview ? input.preview->model_to_view : pose.mount * parent * attachment;
     if (skin_fx && !ads_pose.empty() && !pose.gw.empty()) {
         const auto rest = glm::scale(glm::mat4{1}, glm::vec3{input.left_handed ? -1.f : 1.f, 1, 1}) *
             glm::translate(glm::mat4{1}, {ads_x, ads_y, 0}) * camera *
@@ -3433,6 +3645,8 @@ void Viewmodel::Impl::prepare(const ViewmodelInput& input)
             pose.sight_target = std::array{target.x, target.y, target.z};
         }
     }
+    if (!pose.kaw.empty() && !arm_accessories.empty()) animate_arm_accessories(input, pose.mount, pose.kaw);
+    else accessory_lifecycle.active = false;
     pose.visual_kunai = visual_kunai;
     {
         const bool agent = !pose.kaw.empty();
@@ -3458,6 +3672,42 @@ void Viewmodel::Impl::prepare(const ViewmodelInput& input)
         pose.sight_open = false;
         muzzle_view_pos_.reset();
         gun_bone_view_positions_.clear();
+    }
+    if (!pose.ability && buddy && buddy_mount && !input.is_melee && buddy_parent >= 0 &&
+        static_cast<std::size_t>(buddy_parent) < pose.gw.size()) {
+        const auto ring = pose.gun_mount * pose.gw[static_cast<std::size_t>(buddy_parent)] *
+                          buddy_socket_local * buddy_ring_bind;
+        const auto& cam = input.world_camera;
+        const glm::vec3 right{std::cos(cam.yaw), 0, -std::sin(cam.yaw)};
+        const auto f = map_forward(cam.yaw, cam.pitch);
+        const glm::vec3 forward{f[0], f[1], f[2]};
+        const glm::mat3 camera_basis{right, glm::cross(right, forward), -forward};
+        const auto camera_to_world = camera_basis *
+            glm::mat3_cast(glm::angleAxis(-cam.roll, glm::vec3{0, 0, 1}));
+        const glm::dvec3 eye{cam.eye[0], cam.eye[1], cam.eye[2]};
+        const auto x = camera_to_world * glm::vec3(ring[0]) * (input.left_handed ? -1.f : 1.f);
+        const auto z = glm::normalize(camera_to_world * glm::vec3(ring[2]));
+        const auto y = glm::normalize(glm::cross(z, x));
+        const auto rotation = glm::normalize(glm::quat_cast(glm::mat3{glm::cross(y, z), y, z}));
+        const vm::PendulumMount mount{eye + glm::dvec3(camera_to_world * glm::vec3(ring[3])), rotation};
+        // Match the drill camera's cutoff for a discontinuous player position.
+        constexpr double camera_cut_metres = 1.5;
+        const bool reset = input.equip_seconds < buddy_equip || input.round_start_seconds < buddy_round ||
+                           (input.spawn_protected && !buddy_spawn) || input.left_handed != buddy_left ||
+                           glm::distance(eye, buddy_eye) > camera_cut_metres;
+        constexpr glm::vec3 gravity{0, -9.80665f, 0};
+        auto angles = buddy_body.center > 0
+            ? vm::step_pendulum(buddy_motion, buddy_body, mount, input.buddy_seconds, gravity, reset)
+            : vm::pendulum_rest(buddy_body, rotation, gravity);
+        if (input.left_handed) angles.y = -angles.y;
+        pose.buddy_rotation = vm::pendulum_rotation(angles);
+        buddy_eye = eye;
+        buddy_equip = input.equip_seconds;
+        buddy_round = input.round_start_seconds;
+        buddy_spawn = input.spawn_protected;
+        buddy_left = input.left_handed;
+    } else {
+        buddy_motion = {};
     }
     prepared_ = std::move(pose);
 }
@@ -3486,6 +3736,9 @@ void Viewmodel::Impl::draw(ID3D11DeviceContext* context, ID3D11RenderTargetView*
     }
     const auto group_emission = [&](const Mesh& m, const Group& group) {
         glm::vec4 emission = group.material.emissive;
+        const auto& pulse = group.material.emission_pulse;
+        const float beat = std::clamp(std::sin(input.seconds * glm::two_pi<float>() * pulse.y) + 1.f, 0.f, 1.f);
+        emission = {glm::vec3(emission) * std::lerp(1.f, pulse.x, beat), emission.w};
         if (effects && !m.arms) {
             const auto strength = effects->material_strength(group.material.name);
             emission = {glm::vec3(emission) * strength, emission.w};
@@ -3497,14 +3750,14 @@ void Viewmodel::Impl::draw(ID3D11DeviceContext* context, ID3D11RenderTargetView*
     constexpr float reference_aspect = 16.f / 9;
     const auto aspect = static_cast<float>(w) / static_cast<float>(h);
     const auto fov = glm::radians(std::clamp(input.fov_horizontal, 10.f, 170.f));
-    const float fov_aspect = std::min(aspect, reference_aspect);
+    const float fov_aspect = input.preview ? aspect : std::min(aspect, reference_aspect);
     const auto vertical = 2 * std::atan(std::tan(fov * .5f) / fov_aspect);
     Palette palette{};
     const auto upload_pose = [&] {
         context->UpdateSubresource(pose_buffer.Get(), 0, nullptr, palette.data(), 0, 0);
     };
     Constants cb{};
-    cb.projection = glm::perspectiveRH_ZO(vertical, aspect, .01f, 20.f);
+    cb.projection = glm::perspectiveRH_ZO(vertical, aspect, .01f, input.preview ? 15.f : 20.f);
 
     context->OMSetRenderTargets(1, &target, depth.Get());
     context->OMSetDepthStencilState(nullptr, 0);
@@ -3541,8 +3794,17 @@ void Viewmodel::Impl::draw(ID3D11DeviceContext* context, ID3D11RenderTargetView*
 
     const bool custom_arms_active = kayo_arms && !kaw.empty() && !resolve_arms_pack(input).empty();
     const bool hide_equippable = pose.ability != nullptr;
+    const auto one_sided = input.left_handed ? raster_cull_back_mirrored.Get() : raster_cull_back.Get();
+    auto* active_raster = raster.Get();
+    const auto set_viewmodel_raster = [&](ID3D11RasterizerState* state) {
+        if (state != active_raster) {
+            context->RSSetState(state);
+            active_raster = state;
+        }
+    };
     vm::MeshPaletteState mesh_palette;
     const auto draw_mesh = [&](const Mesh& m) {
+        if (input.preview && (m.arms || m.packed_spare_magazine)) return;
         if (hide_equippable && !m.arms) return;
         const bool use_kayo = m.arms && custom_arms_active;
         const auto& active_mesh = use_kayo ? kayo_arms->mesh : m;
@@ -3562,6 +3824,9 @@ void Viewmodel::Impl::draw(ID3D11DeviceContext* context, ID3D11RenderTargetView*
         context->IASetVertexBuffers(0, 1, active_mesh.vertices.GetAddressOf(), &stride, &offset);
         context->IASetIndexBuffer(active_mesh.indices.Get(), DXGI_FORMAT_R16_UINT, 0);
         for (const auto& group : active_mesh.groups) {
+            if (input.preview && input.preview->only_section &&
+                group.first != *input.preview->only_section) continue;
+            set_viewmodel_raster(group.material.cull_back_faces ? one_sided : raster.Get());
             const auto transparent = group.material.transparent;
             context->OMSetBlendState(transparent
                     ? (group.material.additive ? alpha_additive_blend.Get() : blend.Get())
@@ -3581,6 +3846,7 @@ void Viewmodel::Impl::draw(ID3D11DeviceContext* context, ID3D11RenderTargetView*
             context->PSSetShaderResources(8, 2, bound_skin.data());
             context->DrawIndexed(group.count, group.first, 0);
         }
+        set_viewmodel_raster(raster.Get());
     };
     for (const auto& m : meshes) draw_mesh(m);
     if (const auto* set = static_cast<const AbilitySet*>(pose.ability);
@@ -3612,22 +3878,17 @@ void Viewmodel::Impl::draw(ID3D11DeviceContext* context, ID3D11RenderTargetView*
     if (!hide_equippable && active_grip < grip_variants.size() && grip_variants[active_grip].attachment) {
         draw_mesh(*grip_variants[active_grip].attachment);
     }
-    if (!hide_equippable && buddy && !input.is_melee && buddy_socket >= 0 &&
-        static_cast<std::size_t>(buddy_socket) < gun.parents.size() &&
-        static_cast<std::size_t>(buddy_socket) < gw.size() &&
-        std::ranges::any_of(meshes, [](const Mesh& mesh) { return !mesh.arms; })) {
-        const auto& bd = *buddy;
-        const auto count = bd.rig.bind.size();
-        const int parent = gun.parents[static_cast<std::size_t>(buddy_socket)];
-        if (count > 0 && count <= palette.size() && bd.rig.inverse.size() == count &&
-            bd.rig.parents.size() == count && (parent < 0 || static_cast<std::size_t>(parent) < gw.size())) {
-            const auto parent_world = parent >= 0 ? gw[static_cast<std::size_t>(parent)] : glm::mat4{1};
-            const auto origin = gun_mount * parent_world * buddy_socket_local * bd.offset;
-            auto bpose = bd.rig.bind;
-            bpose[0].rotation *= glm::angleAxis(std::sin(input.seconds * 1.6f) * .06f, glm::vec3{1, 0, 0});
-            if (count > 2) bpose[2].rotation *= glm::angleAxis(input.seconds, glm::vec3{0, 0, 1});
-            const auto world = bd.rig.world(bpose);
-            for (std::size_t i = 0; i < count; ++i) palette[i] = origin * world[i] * bd.rig.inverse[i];
+    if (!hide_equippable && buddy && buddy_mount && !input.is_melee && buddy_parent >= 0 &&
+        static_cast<std::size_t>(buddy_parent) < gw.size()) {
+        const auto origin = gun_mount * gw[static_cast<std::size_t>(buddy_parent)] * buddy_socket_local;
+        const auto& mount = *buddy_mount;
+        auto mount_pose = mount.rig.bind;
+        auto mount_world = mount.rig.world(mount_pose);
+        mount_pose[static_cast<std::size_t>(buddy_ring)].rotation *= pose.buddy_rotation;
+        mount_world = mount.rig.world(mount_pose);
+        const auto draw_buddy = [&](const GunBuddy& bd, const glm::mat4& parent,
+                                    const std::vector<glm::mat4>& world) {
+            for (std::size_t i = 0; i < world.size(); ++i) palette[i] = parent * world[i] * bd.rig.inverse[i];
             upload_pose();
             const UINT stride = sizeof(Vertex), offset = 0;
             context->IASetVertexBuffers(0, 1, bd.mesh.vertices.GetAddressOf(), &stride, &offset);
@@ -3640,7 +3901,7 @@ void Viewmodel::Impl::draw(ID3D11DeviceContext* context, ID3D11RenderTargetView*
                 cb.tint = group.material.tint;
                 cb.material = group.material.values;
                 cb.emissive = group.material.emissive;
-                cb.glow_mask = {0.f, 0.f, 0.f, 0.f};
+                cb.glow_mask = group.material.glow_mask;
                 cb.kuronami = {0.f, 0.f, 0.f, 0.f};
                 cb.view_time = {input.seconds, 0.f, 0.f, 0.f};
                 cb.surface = group.material.surface;
@@ -3654,7 +3915,7 @@ void Viewmodel::Impl::draw(ID3D11DeviceContext* context, ID3D11RenderTargetView*
                 cb.skin_params2 = group.material.skin_params2;
                 cb.skin_color = group.material.skin_color;
                 cb.skin_color2 = group.material.skin_color2;
-                bind_material_effects(group.material, buddy_socket);
+                bind_material_effects(group.material, buddy_parent);
                 context->UpdateSubresource(constants.Get(), 0, nullptr, &cb, 0, 0);
                 const auto& textures = input.valorant_lighting ? group.material.valorant_textures : group.material.textures;
                 context->PSSetShaderResources(0, 6, textures.data());
@@ -3662,7 +3923,10 @@ void Viewmodel::Impl::draw(ID3D11DeviceContext* context, ID3D11RenderTargetView*
                 context->PSSetShaderResources(8, 2, no_skin);
                 context->DrawIndexed(group.count, group.first, 0);
             }
-        }
+        };
+        draw_buddy(mount, origin, mount_world);
+        draw_buddy(*buddy, origin * mount_world[static_cast<std::size_t>(buddy_ring)],
+                   buddy->rig.world(buddy->rig.bind));
     }
     // Collection sights: the device hangs off the gun's Reflex socket and folds with ADS.
     // port: app/site/next/js/DXHU7cEs.js:35,182 and device-runtime.mjs:4 @91eb5be
@@ -3984,6 +4248,7 @@ std::optional<Viewmodel::SightInfo> Viewmodel::sight_info() const
     info.reticle = impl_->authored_ads_reticle || (impl_->sight->route.reticle &&
         (!impl_->sight->reticle.groups.empty() || !impl_->sight->ring.groups.empty() ||
          !impl_->sight->effects.empty()));
+    info.generic_reticle = info.reticle && impl_->sight->generic_reticle && !impl_->authored_ads_reticle;
     if (const auto& pose = impl_->prepared_) {
         info.open = pose->sight_open;
         info.target_view = pose->sight_target;

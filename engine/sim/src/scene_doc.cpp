@@ -1477,7 +1477,8 @@ std::vector<std::string_view> upstream_map_ids()
 
 bool is_upstream_map(std::string_view map_id)
 {
-    return std::find(kMapIds.begin(), kMapIds.end(), map_id) != kMapIds.end();
+    return map_id == waiting_range_map_id
+        || std::find(kMapIds.begin(), kMapIds.end(), map_id) != kMapIds.end();
 }
 
 SceneDocError::SceneDocError(std::string drill, std::string field, std::string message)

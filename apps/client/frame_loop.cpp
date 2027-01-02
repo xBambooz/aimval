@@ -1,4 +1,6 @@
 #include "client.hpp"
+
+#include <charconv>
 #include "frame_report.hpp"
 #include "screen_layout.hpp"
 #include "av/render/upload_context.hpp"
@@ -39,6 +41,7 @@
 #include "observed_presentation.hpp"
 #include "discord_presence.hpp"
 
+#include "av/core/buddies.hpp"
 #include "av/core/file_layers.hpp"
 #include "av/core/clock.hpp"
 #include "av/core/json.hpp"
@@ -175,8 +178,13 @@ struct Frame {
     std::string room_status;  // spectator line
     MatchTitle match_title;
     Menus::PlayerMenu player_menu;
+    std::shared_ptr<av::StaticMap> waiting_range_map;
+    av::MapEnvironment waiting_range_environment;
+    int waiting_range_score{};
+    std::uint64_t waiting_range_paired_at{};
     bool online_frame{};
     bool room_ready{};
+    bool waiting_for_range{};
     std::optional<av::net::Tick> duel_smoke_tick;
     OverlayNetworkStats network_stats;
     std::optional<av::net::ShotView> remote_view;
@@ -344,7 +352,7 @@ nlohmann::json run(Options options, const Settings& settings,
         std::string skin_key, model, selected;
         // Frozen speculative appearance hints. They do not change asset identity
         // or grant entitlement; the live input still selects the authorized look.
-        std::array<bool, 2> warm_buddies{};
+        std::array<bool, av::buddies.size()> warm_buddies{};
         std::string warm_arms_agent;
         bool observed{};
         bool operator==(const WeaponLoad& other) const {
@@ -366,6 +374,18 @@ nlohmann::json run(Options options, const Settings& settings,
     std::shared_ptr<const av::sim::FlashRules> flash_rules;
     // Keep the session's prediction histories off the frame loop's stack.
     std::unique_ptr<OnlineSession> online;
+    struct WaitingRange {
+        std::unique_ptr<DrillSession> session;
+        std::shared_ptr<av::StaticMap> map;
+        av::MapEnvironment environment;
+        std::unique_ptr<DrillAudio> audio;
+        std::array<WeaponPresentation, 3> slots;
+        std::string start_weapon;
+        bool active{};
+    };
+    WaitingRange waiting_range;
+    constexpr std::string_view waiting_range_agent = "vulcan";
+    std::uint64_t waiting_range_paired_at{};
     // Discord Rich Presence: the Application ID comes from AIMVAL_DISCORD_APP_ID or the built in default.
     std::optional<discord::Presence> discord_link;
     std::string discord_key;
@@ -397,6 +417,8 @@ nlohmann::json run(Options options, const Settings& settings,
     } match_chat_channel, global_chat_channel;
     std::pair<av::net::Tag, std::uint64_t> match_chat_session{}, match_chat_request_session{};
     PlayerRankPoll player_ranks;
+    NameGradients room_name_styles;
+    NameGradient quick_opponent_style{};
     bool rank_poll_pending = false;
     bool ranks_available = false;
     std::string match_chat_error;
@@ -527,6 +549,14 @@ nlohmann::json run(Options options, const Settings& settings,
     unsigned banner_test_signaled = 0;
     unsigned peak_visible_bots = 0;
     std::optional<double> capture_started;
+    const std::string_view match_collection_capture = [&]() -> std::string_view {
+        const auto* value = std::getenv("AIMVAL_TEST_MATCH_COLLECTION");
+        return solo && options.output && value ? value : "";
+    }();
+    unsigned match_capture_frames = 0;
+    std::uint64_t match_capture_previous = 0, match_capture_snapshots = 0;
+    std::vector<double> match_capture_ms;
+    match_capture_ms.reserve(match_collection_capture.empty() ? 0 : 360);
     std::atomic_bool captured = false;
     int buy_menu_frames = 0;
     std::atomic_bool death_captured = false;
@@ -540,7 +570,7 @@ nlohmann::json run(Options options, const Settings& settings,
     if (const char* folder = std::getenv("AIMVAL_TEST_ARENA_SHOT"); folder && *folder)
         arena_shot_dir = std::filesystem::path(folder);
     std::atomic_bool arena_waiting_shot{}, arena_paired_shot{};
-    std::atomic_bool arena_roster_shot{}, arena_observer_shot{};
+    std::atomic_bool arena_roster_shot{}, arena_observer_shot{}, arena_afk_shot{};
     const bool capture_watch = arena_shot_dir && std::getenv("AIMVAL_TEST_ARENA_WATCH");
     unsigned arena_shot_frames = 0;
     RenderStageTracker stage_tracker;
@@ -613,16 +643,30 @@ nlohmann::json run(Options options, const Settings& settings,
     FrameWarp frame_warp;
     auto& late_input = input.late_sample();
 #endif
-    const auto draw = [&](Frame& frame) {
+    const bool test_waiting_range = options.smoke && std::getenv("AIMVAL_TEST_WAITING_RANGE");
+    bool drawing_waiting_range{};
+    bool test_shown_range{};
+    const auto draw = [&](Frame& frame, av::StaticMap* warm_map = nullptr) {
+        auto* const draw_map = warm_map ? warm_map
+            : frame.waiting_range_map ? frame.waiting_range_map.get() : map.get();
         ensure_render_mt_pools();
         if (baseline_enabled && frame.baseline_enqueued_ns)
             frame.baseline.queue_wait_ns = av::monotonic_ns() - frame.baseline_enqueued_ns;
-        if (options.threaded) {
+        if (options.threaded && !warm_map) {
             BaselineScope sample(baseline_enabled ? &frame.baseline.dxgi_wait_ns : nullptr);
             stage_tracker.set(RenderStage::wait_latency, frame.id);
             AV_TRACY_ZONE("Render::wait_for_frame");
             (void)renderer.wait_for_frame();
         }
+        const std::scoped_lock context_lock(av::upload_context_mutex);
+        const auto range_render_started = test_waiting_range ? av::monotonic_ns() : 0;
+        const bool range_frame = bool(frame.waiting_range_map);
+        if (test_waiting_range && frame.waiting_for_range && !range_frame && frame.room_ready)
+            av::log(av::LogLevel::warning, "Range real map while waiting");
+        const bool range_draw_changed = !warm_map &&
+            std::exchange(drawing_waiting_range, range_frame) != range_frame;
+        if (range_draw_changed && drill_draw)
+            drill_draw->show_waiting_range(range_frame);
         const bool match_overlay_visible = menus && menus->match_overlay_visible();
         const bool buy_menu_visible = menus && menus->buy_menu_visible();
         // openVaim BiMsX6Xn.js r_ = zb(window aspect, resolution aspect, aspectMethod,
@@ -658,11 +702,13 @@ nlohmann::json run(Options options, const Settings& settings,
             return;
         }
         stage_tracker.set(RenderStage::render, frame.id);
-        marker(frame, FrameStep::render_submit_start, LatencyMarker::render_submit_start);
-        frame.trace.record(FrameStep::render);
+        if (!warm_map) {
+            marker(frame, FrameStep::render_submit_start, LatencyMarker::render_submit_start);
+            frame.trace.record(FrameStep::render);
+        }
         {
             AV_TRACY_ZONE("Render::frame");
-        const bool profile_gpu = map &&
+        const bool profile_gpu = draw_map &&
             (options.profile_passes || (menus && menus->settings().profile_passes));
         if (profile_gpu && !pass_profiler) {
             pass_profiler = std::make_unique<av::MapGpuProfiler>(renderer.device(), 8, pass_window);
@@ -716,7 +762,8 @@ nlohmann::json run(Options options, const Settings& settings,
                     std::clamp(menus->settings().agent_shadows, 0, 1));
             }
         }
-        auto frame_environment = map_environment;
+        auto frame_environment = warm_map || frame.waiting_range_map
+            ? frame.waiting_range_environment : map_environment;
         auto layout = render_scale_layout(renderer.width(), renderer.height(),
             menus ? menus->settings().render_scale : render_scale_default);
         // The game frame in the back buffer (the rest is black bars) and the 3D size: the frame
@@ -757,6 +804,7 @@ nlohmann::json run(Options options, const Settings& settings,
             }
             std::optional<std::array<float, 3>> muzzle_view;
             if (frame.viewmodel && frame.hud.scope == 0) {
+                frame.weapon.world_camera = frame.map_camera;
                 frame.viewmodel->prepare(frame.weapon);
                 muzzle_view = frame.viewmodel->muzzle_view_position();
             }
@@ -886,7 +934,7 @@ nlohmann::json run(Options options, const Settings& settings,
                              frame.drill_seconds, frame.agents, frame.tracers, frame.decals,
                              frame.flash_throws,
                              frame.flash_rules ? *frame.flash_rules : empty_flash, frame.blind,
-                             frame.bursts, video.anisotropy, video.ssao, map != nullptr,
+                             frame.bursts, video.anisotropy, video.ssao, draw_map != nullptr,
                              frame.blood_impacts, frame.effects_epoch,
                              {}, 0, frame.clouds,
                              agent_world_fx || iso_world_fx
@@ -1045,18 +1093,21 @@ nlohmann::json run(Options options, const Settings& settings,
         {
             BaselineScope baseline_scope(baseline_enabled ? &frame.baseline.scene_ns : nullptr);
             AV_TRACY_ZONE("Render::scene");
-            if (map) {
+            if (draw_map) {
                 const bool use_pvs = (menus && !legacy_video_controls_enabled)
                     ? true : (options.pvs && video.map_culling);
                 // Training arenas have no lightmap. Their fixed shadow maps are cached after the first draw.
-                if (menus && !legacy_video_controls_enabled && !map->has_lightmaps()) {
+                if (menus && !legacy_video_controls_enabled && !draw_map->has_lightmaps()) {
                     video.shadows = options.map_video.shadows;
                 }
-                map->set_doors(frame.map_geometry
+                draw_map->set_doors(frame.map_geometry
                     ? std::span<const av::MapDoorTransform>(frame.map_geometry->doors)
                     : std::span<const av::MapDoorTransform>{});
-                map->set_render_jobs(options.threaded ? visibility_jobs.get() : nullptr);
-                map_stats = map->draw(renderer.context(), scene.target(), layout.scene_width,
+                draw_map->set_render_jobs(options.threaded ? visibility_jobs.get() : nullptr);
+                if (frame.waiting_range_map) {
+                    draw_map->set_range_scoreboard(frame.waiting_range_score, 0);
+                }
+                map_stats = draw_map->draw(renderer.context(), scene.target(), layout.scene_width,
                                        layout.scene_height, frame.map_camera, frame_environment,
                                        video, use_pvs, -1,
                                        drill_draw ? av::MapOpaquePass(draw_shapes) : av::MapOpaquePass{},
@@ -1087,12 +1138,12 @@ nlohmann::json run(Options options, const Settings& settings,
             target.yaw += 0.035f;
             frame.benchmark_sample_ns = av::monotonic_ns();
             if (!frame_warp.ready(renderer.device()) ||
-                !frame_warp.apply(renderer.context(), scene.target(), map->world_depth(),
+                !frame_warp.apply(renderer.context(), scene.target(), draw_map->world_depth(),
                                   frame.map_camera, target)) {
                 throw std::runtime_error("Frame Warp benchmark: " + frame_warp.error());
             }
             ++benchmark_warped;
-        } else if (map && scene.samples() == 1 && frame.frame_warp_sensitivity != 0 && !menu_over &&
+        } else if (draw_map && scene.samples() == 1 && frame.frame_warp_sensitivity != 0 && !menu_over &&
             !frame.observing && !frame.death_age && frame.fade == 0 && window.focused() &&
             frame_warp.ready(renderer.device())) {
             const auto* late = input.drain_late();
@@ -1128,7 +1179,7 @@ nlohmann::json run(Options options, const Settings& settings,
                 auto target = frame.map_camera;
                 target.yaw = static_cast<float>(late_view.yaw * radians);
                 target.pitch = static_cast<float>(late_view.pitch * radians);
-                frame_warp.apply(renderer.context(), scene.target(), map->world_depth(),
+                frame_warp.apply(renderer.context(), scene.target(), draw_map->world_depth(),
                                  frame.map_camera, target);
             }
         }
@@ -1141,12 +1192,24 @@ nlohmann::json run(Options options, const Settings& settings,
             weapon.world_camera = frame.map_camera;
             weapon.anisotropy = video.anisotropy;
             weapon.valorant_lighting = video.valorant_lighting;
-            if (map && video.valorant_lighting) {
-                weapon.map_lighting = map->viewmodel_lighting(frame.map_camera, frame_environment, video);
+            if (draw_map && video.valorant_lighting) {
+                weapon.map_lighting = draw_map->viewmodel_lighting(frame.map_camera, frame_environment, video);
             }
             frame.viewmodel->draw(renderer.context(), scene.target(), layout.scene_width,
                                   layout.scene_height, weapon);
             gpu_pass_end();
+        }
+        if (warm_map) {
+            if (ingame_hud && frame.ingame_hud.active) {
+                frame.ingame_hud.minimap = &draw_map->minimap();
+                if (online)
+                    ingame_hud->set_map(frame.ingame_hud.map_id, frame.ingame_hud.minimap);
+                else
+                    ingame_hud->draw(renderer.context(), scene.target(), layout.scene_width, layout.scene_height,
+                                     frame.ingame_hud, {}, false, 0);
+            }
+            if (profiling) pass_profiler->end_frame(renderer.context());
+            return;
         }
         // Black bars: the world and the HUD draw into the game frame only, which is then
         // placed between the bars; the window keeps the menus and the performance counter.
@@ -1210,7 +1273,7 @@ nlohmann::json run(Options options, const Settings& settings,
         }
         if (ingame_hud && frame.ingame_hud.active && frame.fade < 1) {
             frame.ingame_hud.kill_banner = frame.kill_banner;
-            frame.ingame_hud.minimap = map && !(hidden & 1) ? &map->minimap() : nullptr;
+            frame.ingame_hud.minimap = draw_map && !(hidden & 1) ? &draw_map->minimap() : nullptr;
             if (frame.practice_preview) {
                 const auto& camera = frame.map_camera;
                 const av::sim::Vec3 eye{camera.eye[0], camera.eye[1], camera.eye[2]};
@@ -1316,7 +1379,7 @@ nlohmann::json run(Options options, const Settings& settings,
             std::fputs(frame.smoke_text.c_str(), smoke_log.get());
             std::fflush(smoke_log.get());
         }
-        if (solo && options.output && !captured && frame.room_ready && (frame.network_stats.rtt_ms
+        if (match_collection_capture.empty() && solo && options.output && !captured && frame.room_ready && (frame.network_stats.rtt_ms
             )
             && (!options.buy_menu || (buy_menu_visible && ++buy_menu_frames > 4))) {
             const bool knife_kill = melee_test && std::ranges::any_of(frame.ingame_hud.killfeed,
@@ -1408,11 +1471,12 @@ nlohmann::json run(Options options, const Settings& settings,
             const bool waiting = frame.arenaWaiting && !frame.observing;
             const bool roster = !frame.ingame_hud.scoreboard.empty();
             const bool fighting = !waiting && frame.arenaFighting;
-            auto& taken = roster ? arena_roster_shot : frame.observing ? arena_observer_shot :
-                waiting ? arena_waiting_shot : arena_paired_shot;
+            const bool afk = frame.match_title.kind == MatchTitleKind::afk && frame.waiting_range_map;
+            auto& taken = afk ? arena_afk_shot : roster ? arena_roster_shot : frame.observing ?
+                arena_observer_shot : waiting ? arena_waiting_shot : arena_paired_shot;
             if ((waiting || fighting || frame.observing || roster) && !taken && ++arena_shot_frames > 90) {
-                const auto output = *arena_shot_dir / (roster ? "roster.png" : frame.observing ?
-                    "observer.png" : waiting ? "waiting.png" : "paired.png");
+                const auto output = *arena_shot_dir / (afk ? "afk.png" : roster ? "roster.png" :
+                    frame.observing ? "observer.png" : waiting ? "waiting.png" : "paired.png");
                 auto temporary = output;
                 temporary += ".tmp";
                 save_render_target_png(temporary, renderer.device(), renderer.context(),
@@ -1445,14 +1509,55 @@ nlohmann::json run(Options options, const Settings& settings,
             }
         }
 #endif
+        if (test_waiting_range && frame.online_frame &&
+            std::exchange(test_shown_range, range_frame) != range_frame) {
+            av::log(av::LogLevel::info, std::format("{}: {:.2f} ms render",
+                range_frame ? "Range shown" : "Duel shown",
+                (av::monotonic_ns() - range_render_started) / 1e6));
+        }
         bool visible = false;
         {
             AV_TRACY_ZONE("Render::present");
             visible = renderer.present(options.vsync);
         }
+        if (!match_collection_capture.empty() && !captured && (frame.room_ready || match_capture_frames)) {
+            const auto now = av::monotonic_ns();
+            ++match_capture_frames;
+            if (match_capture_frames == 60 && match_collection_capture != "closed") {
+                menus->set_match_controls({.map = loaded_map});
+                menus->open_match_overlay();
+            }
+            if (match_capture_frames == 70) {
+                match_capture_snapshots = online->client().snapshot_count();
+                if (match_collection_capture == "open")
+                    menus->capture_open_control("#btn-overlay-collection");
+            }
+            if (match_capture_frames > 70)
+                match_capture_ms.push_back(double(now - match_capture_previous) / 1e6);
+            match_capture_previous = now;
+            if (match_capture_ms.size() == 360) {
+                if (match_collection_capture == "open" && (!menus->match_collection() ||
+                    !menus->capture_open_control("collection-preview-ready")))
+                    throw std::runtime_error("Collection did not open or its preview did not settle");
+                if (!online || online->client().snapshot_count() <= match_capture_snapshots)
+                    throw std::runtime_error("Duel stopped receiving snapshots during the Collection check");
+                auto output = *options.output;
+                save_render_target_png(output, renderer.device(), renderer.context(), renderer.target());
+                output.replace_extension(".csv");
+                std::ofstream timings(output);
+                timings << "frame_ms\n";
+                for (double ms : match_capture_ms) timings << ms << '\n';
+                if (!timings) throw std::runtime_error("Could not write Collection frame timings");
+                captured = true;
+            }
+        }
         stage_tracker.set(RenderStage::post_present, frame.id);
         marker(frame, FrameStep::present_end, LatencyMarker::present_end);
         const auto baseline_post_start = baseline_enabled ? av::monotonic_ns() : 0;
+        if (visible && frame.waiting_range_paired_at) {
+            av::log(av::LogLevel::info, std::format("Duels range to first Duel frame: {:.2f} ms",
+                static_cast<double>(av::monotonic_ns() - frame.waiting_range_paired_at) / 1e6));
+        }
         if (visible && frame.online_frame) {
             std::scoped_lock lock(displayed_mutex);
             displayed = frame.remote_view;
@@ -1470,7 +1575,7 @@ nlohmann::json run(Options options, const Settings& settings,
             results.add(frame.id, frame.trace, options.threaded,
                         options.smoke || options.latency_report || options.play_test,
                         pass_profiler != nullptr);
-            if (drill_idle_test && !signaled_play && map && !loaded_map.empty() &&
+            if (drill_idle_test && !signaled_play && draw_map && !loaded_map.empty() &&
                 loaded_map == expected_drill_map && map_stats.drawn > 0 &&
                 results.frames > 0) {
                 signaled_play = true;
@@ -1539,7 +1644,7 @@ nlohmann::json run(Options options, const Settings& settings,
         }
         if (baseline_enabled) {
             frame.baseline.post_present_ns = av::monotonic_ns() - baseline_post_start;
-            if (map) {
+            if (draw_map) {
                 frame.baseline.post_depth_copy_count = map_stats.post_depth_copy_count;
                 frame.baseline.post_depth_copy_bytes = map_stats.post_depth_copy_bytes;
                 frame.baseline.post_depth_direct_count = map_stats.post_depth_direct_count;
@@ -1547,7 +1652,7 @@ nlohmann::json run(Options options, const Settings& settings,
                 frame.baseline.post_depth_borrowed_count = map_stats.post_depth_borrowed_count;
                 frame.baseline.post_direct_resolve_count = map_stats.post_direct_resolve_count;
             }
-            if (map && map_stats.map_shader_diagnostics) {
+            if (draw_map && map_stats.map_shader_diagnostics) {
                 frame.baseline.map_shader_local_lights = map_stats.map_shader_local_lights;
                 frame.baseline.map_shader_unlayered_eligible = map_stats.map_shader_unlayered_eligible;
                 frame.baseline.map_shader_unlayered_draws = map_stats.map_shader_unlayered_draws;
@@ -1555,7 +1660,7 @@ nlohmann::json run(Options options, const Settings& settings,
                 frame.baseline.map_shader_arena_draws = map_stats.map_shader_arena_draws;
                 frame.baseline.map_shader_general_draws = map_stats.map_shader_general_draws;
             }
-            if (map) frame.baseline.visible_batches = map_stats.drawn;
+            if (draw_map) frame.baseline.visible_batches = map_stats.drawn;
             results.capture_baseline(frame.id, frame.trace, frame.baseline, options.threaded, visible);
         }
         if (options.threaded) {
@@ -1564,6 +1669,7 @@ nlohmann::json run(Options options, const Settings& settings,
     };
 
     std::optional<RenderThread<Frame>> render_thread;
+    bool collection_render_suspended = false;
     const auto start_render_thread = [&](std::uint64_t previous) {
         render_thread.emplace(settings.lag, draw, previous, &window, &stage_tracker);
     };
@@ -1602,7 +1708,7 @@ nlohmann::json run(Options options, const Settings& settings,
         if (audio) {
             audio->set_volume(player_settings().volume, menus ? menus->ui_prefs().sfx_volume : 1.0f);
             audio->set_announcer_volume(player_settings().announcer_volume);
-            audio->set_ambience_volume(player_settings().ambience_volume);
+            audio->set_ambience_volume(waiting_range.active ? 0.f : player_settings().ambience_volume);
         }
     };
     audio.emplace(root, playback);
@@ -1640,8 +1746,8 @@ nlohmann::json run(Options options, const Settings& settings,
                 const auto found = account.find(request.skin_key);
                 if (found == account.end() || !found->is_string()) continue;
                 const auto& id = found->get_ref<const std::string&>();
-                request.warm_buddies[0] |= id == "immortal";
-                request.warm_buddies[1] |= id == "radiant";
+                if (const auto* buddy = av::find_buddy(id); buddy && buddy->has_model())
+                    request.warm_buddies[buddy - av::buddies.data()] = true;
             }
         }
         if (!preferences.agent.empty() && preferences.agent != "none")
@@ -1653,10 +1759,9 @@ nlohmann::json run(Options options, const Settings& settings,
         appearance.arms_agent = request.warm_arms_agent;
         // Warm on the unpublished model's loading thread, not on draw.
         model.warm_appearance(appearance);
-        constexpr std::array<const char*, 2> ids{"immortal", "radiant"};
-        for (std::size_t i = 0; i < ids.size(); ++i) {
+        for (std::size_t i = 0; i < av::buddies.size(); ++i) {
             if (!request.warm_buddies[i]) continue;
-            appearance.gun_buddy = ids[i];
+            appearance.gun_buddy = av::buddies[i].id;
             model.warm_appearance(appearance);
         }
     };
@@ -1751,10 +1856,10 @@ nlohmann::json run(Options options, const Settings& settings,
     const auto load_weapon = [&](std::string_view weapon, std::string_view skin_key,
                                  std::string_view model, const UiPreferences& preferences,
                                  bool required) -> const WeaponPresentation& {
-        if (const auto found = weapon_presentations.find(weapon);
-            found != weapon_presentations.end()) return found->second;
-        return weapon_presentations.emplace(weapon, make_weapon(
-            weapon_load(skin_key, model, preferences), required)).first->second;
+        const auto request = weapon_load(skin_key, model, preferences);
+        if (const auto* loaded = cached_weapon(weapon, request, required)) return *loaded;
+        return weapon_presentations.insert_or_assign(std::string(weapon),
+            make_weapon(request, required)).first->second;
     };
     // Which loaded slot viewmodels carry an inspect clip; every session needs this after it is
     // created or its slots change, or its inspect press is dropped.
@@ -1848,9 +1953,12 @@ nlohmann::json run(Options options, const Settings& settings,
     };
     const auto duel_buy_state = [&] {
         BuyState state;
-        state.gun = std::string(online->start_weapon());
+        state.gun = waiting_range.active ? waiting_range.session->active_weapon()
+            : std::string(online->waiting_to_buy() ? std::string_view(online->weapon()) : online->start_weapon());
         state.deathmatch = online->client().latest().deathmatchActive;
-        if (!state.deathmatch) {
+        state.deathmatch_phase = online->deathmatch_phase_state().phase;
+        state.guns_only = online->waiting_to_buy();
+        if (!state.deathmatch && !state.guns_only) {
             state.armor = !online->bought_armor().empty() ? online->bought_armor()
                 : armor_points > 25 ? "heavy" : armor_points > 0 ? "light" : "";
         }
@@ -1869,24 +1977,110 @@ nlohmann::json run(Options options, const Settings& settings,
         sync_drill_slots(active_ui_prefs());
         if (audio) warm_weapon_audio();
     };
+    const auto apply_waiting_range_skins = [&] {
+        auto& session = *waiting_range.session;
+        const auto& slots = waiting_range.slots;
+        session.set_tracer_skins({slots[0].skin.id, slots[1].skin.id, slots[2].skin.id});
+        session.set_inspect_clips({slots[0].model && slots[0].model->has_inspect(),
+            slots[1].model && slots[1].model->has_inspect(), slots[2].model && slots[2].model->has_inspect()});
+    };
+    const auto sync_waiting_range_weapons = [&](const UiPreferences& preferences) {
+        auto& session = *waiting_range.session;
+        for (int slot = 0; slot < 3; ++slot) {
+            const auto& weapon = session.slot_weapon(slot);
+            auto& asset = waiting_range.slots[slot];
+            asset = weapon.empty() ? WeaponPresentation{} :
+                load_weapon(weapon, session.skin_key(slot), session.viewmodel_weapon(slot), preferences, true);
+            if (!weapon.empty()) waiting_range.audio->preload(weapon, asset.skin.id);
+        }
+        apply_waiting_range_skins();
+    };
+    // Draw into the scene target before accepting gameplay frames. The cold map and
+    // viewmodel paths can allocate render resources, and this path never presents them.
+    const auto warm_online_scene = [&](av::StaticMap& scene_map, std::string_view map_id,
+                                       const av::MapCamera& camera, const av::MapEnvironment& environment,
+                                       const std::shared_ptr<av::Viewmodel>& model, bool is_range) {
+        Frame warm{};
+        warm.room_ready = true;
+        warm.map_camera = camera;
+        warm.waiting_range_environment = environment;
+        warm.viewmodel = model;
+        if (waiting_range.session) warm.ingame_hud = waiting_range.session->presentation().hud;
+        warm.ingame_hud.active = true;
+        warm.ingame_hud.map_id = map_id;
+        if (!is_range) warm.weapon.arms_agent = normalize_duel_agent(menus->settings().duel_agent);
+        draw(warm, &scene_map);
+    };
+    const auto prepare_waiting_range = [&](const std::string& weapon, std::string secondary,
+                                           const std::string& ruleset, const UiPreferences& preferences) {
+        const auto started = test_waiting_range ? av::monotonic_ns() : 0;
+        try {
+            auto [session, pack] = DrillSession::start_waiting_range(
+                root, weapon, std::move(secondary), ruleset, std::random_device{}());
+            if (!session) {
+                av::log(av::LogLevel::warning, "Duels range map is unavailable");
+                return;
+            }
+            const std::wstring map_id(waiting_range_map_id.begin(), waiting_range_map_id.end());
+            const auto poses = av::read_json(root / "data/render/poses.json");
+            if (poses.at("maps").contains(waiting_range_map_id))
+                waiting_range.environment = map_poses(root / "data", map_id, settings.fov_16_9).front().environment;
+            waiting_range.map = std::make_shared<av::StaticMap>(renderer.device(), pack, map_sky(root, map_id));
+            waiting_range.session = std::move(session);
+            waiting_range.start_weapon = weapon;
+            waiting_range.audio = std::make_unique<DrillAudio>(root, playback);
+            sync_waiting_range_weapons(preferences);
+            drill_draw->prepare_waiting_range(waiting_range_map_id, waiting_range_agent, weapon);
+            warm_online_scene(*waiting_range.map, waiting_range_map_id,
+                              waiting_range.session->camera(settings.fov_16_9),
+                              waiting_range.environment,
+                              waiting_range.slots[waiting_range.session->active_slot()].model, true);
+            if (test_waiting_range) {
+                av::log(av::LogLevel::info, std::format("Range prepared: {:.2f} ms",
+                    (av::monotonic_ns() - started) / 1e6));
+            }
+        } catch (const std::exception& error) {
+            waiting_range = {};
+            av::log(av::LogLevel::warning, std::string("Duels range: ") + error.what());
+        }
+    };
     bool carried_loadout = false;
     struct PracticeSkinRequest {
         std::string weapon;
         WeaponLoad load;
         std::string failure;
+        int defer_slot{-1};
         bool operator==(const PracticeSkinRequest&) const = default;
     };
     std::optional<PracticeSkinRequest> selected_practice_skin;
     PracticeSkinRequest loading_practice_skin;
+    const auto local_collection_slot = [&] {
+        return online ? online->active_slot() : drill ? drill->active_slot() : -1;
+    };
+    const auto collection_weapon_busy = [&] {
+        if (!drill && !online) return false;
+        const auto view = online ? online->weapon_view() : drill->weapon_view();
+        const float fire_cycle = view.is_melee ? (view.melee_heavy ? 1.f : .5f)
+            : std::max(view.fire_cycle_seconds, view.fire_interval_seconds);
+        return view.reload_seconds >= 0 || (view.fire_seconds >= 0 && view.fire_seconds < fire_cycle);
+    };
+    std::optional<std::pair<std::string, int>> collection_agent;
+    std::string local_collection_arms;
+    std::string buddy_weapon, applied_buddy;
+    bool buddy_change_waits_for_equip = false;
+    if (menus) menus->match_collection_agent = [&](const std::string& agent) {
+        collection_agent.emplace(agent, collection_weapon_busy() ? local_collection_slot() : -1);
+    };
     const auto practice_skin_request = [&](const std::string& key, const std::string& id) {
         PracticeSkinRequest request{key, weapon_load(key, key, active_ui_prefs()), {}};
         request.load.selected = id;
         for (int slot = 0; slot < 3; ++slot) {
-            if (drill->skin_key(slot) == key) {
-                request.weapon = drill->slot_weapon(slot);
-                request.load.model = drill->viewmodel_weapon(slot);
-                break;
-            }
+            const auto slot_key = online ? online->skin_key(slot) : std::string(drill->skin_key(slot));
+            if (slot_key != key) continue;
+            request.weapon = online ? online->slot_weapon(slot) : drill->slot_weapon(slot);
+            request.load.model = online ? online->viewmodel_weapon(slot) : drill->viewmodel_weapon(slot);
+            if (slot == local_collection_slot() && collection_weapon_busy()) request.defer_slot = slot;
+            break;
         }
         return request;
     };
@@ -1914,10 +2108,29 @@ nlohmann::json run(Options options, const Settings& settings,
         if (audio) audio->preload(request.weapon, candidate.skin.id);
         const auto& loaded = weapon_presentations.insert_or_assign(request.weapon, std::move(candidate)).first->second;
         for (int slot = 0; slot < 3; ++slot) {
-            if (drill->skin_key(slot) == request.load.skin_key) set_slot_viewmodel(slot, request.weapon, loaded);
+            const auto current_weapon = online ? online->slot_weapon(slot) : drill->slot_weapon(slot);
+            const auto key = online ? online->skin_key(slot) : std::string(drill->skin_key(slot));
+            if (key == request.load.skin_key && current_weapon == request.weapon &&
+                !(online && online->client().watching()))
+                set_slot_viewmodel(slot, request.weapon, loaded);
         }
-        drill->set_tracer_skins({slot_skins[0].id, slot_skins[1].id, slot_skins[2].id});
-        drill->set_inspect_clips(inspect_clip_flags());
+        if (waiting_range.session) {
+            auto& range = *waiting_range.session;
+            for (int slot = 0; slot < 3; ++slot) {
+                if (range.skin_key(slot) != request.load.skin_key || range.slot_weapon(slot) != request.weapon)
+                    continue;
+                waiting_range.slots[slot] = loaded;
+                waiting_range.audio->preload(request.weapon, loaded.skin.id);
+            }
+            apply_waiting_range_skins();
+        }
+        if (online && !online->client().watching()) {
+            online->set_skins({slot_skins[0].id, slot_skins[1].id, slot_skins[2].id});
+            online->set_inspect_clips(inspect_clip_flags());
+        } else if (drill && !online) {
+            drill->set_tracer_skins({slot_skins[0].id, slot_skins[1].id, slot_skins[2].id});
+            drill->set_inspect_clips(inspect_clip_flags());
+        }
         return true;
     };
     std::shared_ptr<const av::sim::ThrowPath> practice_preview;
@@ -2001,13 +2214,23 @@ nlohmann::json run(Options options, const Settings& settings,
     };
     if (menus) menus->try_practice_skin = [&](const std::string& key, const std::string& id,
                                              std::string failure) -> bool {
-        if (!drill || online) return false;
+        if (!drill && !online) return false;
         selected_practice_skin = practice_skin_request(key, id);
         selected_practice_skin->failure = std::move(failure);
         return true;
     };
     const auto advance_practice_skin = [&](std::uint64_t previous_frame) {
-        if (ready(practice_skin_job)) {
+        if (ready(practice_skin_job) && (selected_practice_skin != loading_practice_skin ||
+            loading_practice_skin.defer_slot != local_collection_slot())) {
+            if (selected_practice_skin == loading_practice_skin && collection_weapon_busy() &&
+                local_collection_slot() >= 0) {
+                const auto slot = local_collection_slot();
+                const auto key = online ? online->skin_key(slot) : std::string(drill->skin_key(slot));
+                if (key == loading_practice_skin.load.skin_key) {
+                    selected_practice_skin->defer_slot = loading_practice_skin.defer_slot = slot;
+                    return;
+                }
+            }
             auto loaded = practice_skin_job.get();
             if (selected_practice_skin == loading_practice_skin) {
                 const bool was_threaded = bool(render_thread);
@@ -2409,6 +2632,13 @@ nlohmann::json run(Options options, const Settings& settings,
                     if (!global && std::exchange(rank_poll_pending, false) && current && ranks_available)
                         player_ranks = read_player_ranks(response);
                     if (current) {
+                        if (!global && (!channel.sending || channel.sending->operation != "reportChat")) {
+                            room_name_styles = read_name_gradients(response, "roomNameStyles", "roomNameMotion");
+                            const auto opponent = response.find("opponentNameStyle");
+                            quick_opponent_style = opponent != response.end() ? read_name_gradient(*opponent) : NameGradient{};
+                            if (const auto motion = response.find("opponentNameMotion"); motion != response.end())
+                                read_name_motion(quick_opponent_style, *motion);
+                        }
                         menus->absorb_chat_servers(response);
                         if (global && (!channel.sending || channel.sending->operation != "reportChat")) {
                             const auto private_added = menus->absorb_chat_presence(response);
@@ -2427,7 +2657,11 @@ nlohmann::json run(Options options, const Settings& settings,
                         }
                     }
                 } catch (const std::exception& error) {
-                    if (!global && std::exchange(rank_poll_pending, false)) player_ranks.clear();
+                    if (!global) {
+                        room_name_styles.clear();
+                        quick_opponent_style = {};
+                        if (std::exchange(rank_poll_pending, false)) player_ranks.clear();
+                    }
                     if (current) {
                         if (channel.sending) {
                             show_error(channel.sending->scope, error.what());
@@ -2459,6 +2693,8 @@ nlohmann::json run(Options options, const Settings& settings,
                 if (!nonce.empty()) command["roomNonce"] = std::move(nonce);
             } else {
                 match_chat_request_session = chat_session;
+                command["nameStyles"] = true;
+                command["nameMotion"] = true;
                 command["op"] = channel.sending ? "matchChat" : "matchPoll";
                 command["nonce"] = std::move(nonce);
                 command["session"] = std::to_string(chat_session.second);
@@ -2487,6 +2723,7 @@ nlohmann::json run(Options options, const Settings& settings,
                     command.erase("replyTo");
                 } else {
                     command["text"] = message.text;
+                    if (online && !message.text.empty()) online->note_arena_activity();
                 }
             }
             menus->request_chat_servers(command, global ? global_chat_channel.history : match_chat_channel.history);
@@ -2552,6 +2789,7 @@ nlohmann::json run(Options options, const Settings& settings,
                 if (scope == MatchChatScope::private_chat && line.you && !line.to.empty())
                     hud_line.name = "To " + line.to;
                 hud_line.sender = line.sender;
+                if (scope != MatchChatScope::private_chat || !line.you) hud_line.name_gradient = chat.gradient(line.sender);
                 if (scope == MatchChatScope::global) hud_line.source = line.source;
                 hud_line.notice = line.notice;
                 hud_line.warning = line.warning;
@@ -2654,6 +2892,16 @@ nlohmann::json run(Options options, const Settings& settings,
         controls.available_maps = local_available_maps(drill.has_value(), controls.map, all_maps);
         return controls;
     };
+    const auto leave_waiting_range = [&](std::uint64_t frame_started = 0) {
+        if (!waiting_range.active || (online && online->can_run_waiting_range())) return;
+        if (online && !online->client().latest().arenaWaiting && !online->client().watching())
+            waiting_range_paired_at = frame_started;
+        waiting_range.active = false;
+        // Keep the decoded ambience voices around for the next visit.
+        waiting_range.audio->set_ambience_volume(0.f);
+        waiting_range.audio->restart({}, true);
+        if (audio && online) audio->set_ambience_volume(player_settings().ambience_volume);
+    };
     const auto buy_sound = [&](const char* name) { if (audio) (void)audio->ui_sound(name); };
     const auto open_buy_menu = [&] { menus->open_buy_menu(); buy_sound("shop_open"); };
     std::string pending_drill_buy;
@@ -2668,6 +2916,11 @@ nlohmann::json run(Options options, const Settings& settings,
         else awaiting_buy_release = key;
     };
     for (std::uint64_t id = 1; !options.frames || id <= options.frames;) {
+        if (!online && !connecting.valid()) {
+            if (waiting_range.active && audio) audio->stop_ambience();
+            if (waiting_range.session) waiting_range = {};
+            waiting_range_paired_at = 0;
+        }
         if (menus) {
             if (online_in_summary && menus->screen() != Screen::duel_summary) {
                 online.reset();
@@ -2677,8 +2930,19 @@ nlohmann::json run(Options options, const Settings& settings,
             }
             if (handle_chat_join()) continue;
             if (audio && !drill && !online) audio->map_doors({});
-            if (!drill || online || menus->screen() == Screen::drills || menus->screen() == Screen::results)
+            if ((!drill && !online) || (menus->screen() != Screen::playing &&
+                menus->screen() != Screen::pause && menus->screen() != Screen::collection))
+            {
                 selected_practice_skin.reset();
+                collection_agent.reset();
+                local_collection_arms.clear();
+                buddy_weapon.clear();
+            }
+            if (collection_agent && collection_agent->second != local_collection_slot()) {
+                if (online) online->select_match_agent(collection_agent->first);
+                else local_collection_arms = std::move(collection_agent->first);
+                collection_agent.reset();
+            }
             advance_practice_skin(id - 1);
             if (const auto close = menus->poll_buy_close(); close && menus->buy_menu_open()) {
                 dismiss_buy_menu(*close);
@@ -2712,12 +2976,26 @@ nlohmann::json run(Options options, const Settings& settings,
                         buy_sound("shop_error");
                         menus->close_buy_menu();
                     } else if (armor) {
-                        if (item != duel_buy_state().armor) buy_sound("shop_buy");
-                        online->buy_armor(item);
-                        menus->set_buy_state(duel_buy_state());
+                        if (!online->waiting_to_buy()) {
+                            if (item != duel_buy_state().armor) {
+                                buy_sound("shop_buy");
+                                online->note_arena_activity();
+                            }
+                            online->buy_armor(item);
+                            menus->set_buy_state(duel_buy_state());
+                        }
+                    } else if (online->client().latest().deathmatchActive &&
+                               !av::net::deathmatch_can_equip(online->deathmatch_phase_state().phase, item)) {
+                        buy_sound("shop_error");
                     } else {
-                        const bool bought = item != online->start_weapon();
-                        if (bought) {
+                        const bool bought = item != duel_buy_state().gun;
+                        if (bought && waiting_range.active) {
+                            if (waiting_range.session->buy_weapon(item)) {
+                                online->buy_weapon(item);
+                                waiting_range.start_weapon = item;
+                                sync_waiting_range_weapons(active_ui_prefs());
+                            }
+                        } else if (bought) {
                             if (audio) {
                                 const auto request = weapon_load(item, item, active_ui_prefs());
                                 const auto skin = select_drill_skin(root, {item.begin(), item.end()},
@@ -2769,7 +3047,7 @@ nlohmann::json run(Options options, const Settings& settings,
                 weapon_demand = {};
             if (id > 1 && !map_preload.valid() && !drill_preload.valid() &&
                 !terrain_load.valid() && !connecting.valid()) {
-                const bool can_warm = !menus->open() &&
+                const bool can_warm = !menus->open() && !menus->match_collection() &&
                     (online ? online->can_buy() && !online->client().watching() && observedSkins == av::net::SlotSkins{}
                             : drill && drill->buy_allowed() && !drill->watching());
                 advance_weapon_preload(can_warm && !practice_skin_job.valid());
@@ -2777,7 +3055,17 @@ nlohmann::json run(Options options, const Settings& settings,
             const auto request = menus->poll_match_overlay();
             const auto overlay_action = request.action;
             if (overlay_action == MatchOverlayAction::change_map) workshop_score_eligible = false;
-            if (overlay_action == MatchOverlayAction::settings) {
+            if (overlay_action == MatchOverlayAction::collection && menus->match_overlay_open()) {
+                // Collection edits player preferences, which are owned by the game thread.
+                const bool threaded = bool(render_thread);
+                stop_render_thread();
+                collection_render_suspended = menus->open_match_collection() && threaded;
+                if (!menus->match_collection() && threaded) start_render_thread(id - 1);
+            } else if (overlay_action == MatchOverlayAction::collection_back && menus->match_collection()) {
+                menus->return_from_collection();
+                awaiting_escape_release = true;
+                input.drain(false);
+            } else if (overlay_action == MatchOverlayAction::settings) {
                 stop_render_thread();
                 menus->open_match_settings();
             } else if (overlay_action == MatchOverlayAction::leave && online) {
@@ -2984,6 +3272,10 @@ nlohmann::json run(Options options, const Settings& settings,
             std::scoped_lock lock(av::upload_context_mutex);
             renderer.set_fullscreen(fullscreen, exclusive_requested);
         }
+        if (collection_render_suspended && !menus->match_collection()) {
+            collection_render_suspended = false;
+            if (!render_thread && menus->screen() == Screen::playing) start_render_thread(id - 1);
+        }
         const bool menu_open = menus && menus->open();
         if (!online && !drill) minimap_cache.reset();
         const bool match_overlay = menus && menus->match_overlay_open();
@@ -3078,6 +3370,7 @@ nlohmann::json run(Options options, const Settings& settings,
                     online->step({}, menus->settings(), settings,
                         static_cast<double>(now - previous_frame_time) / 1e9, {}, false,
                         audio ? &*audio : nullptr);
+                    leave_waiting_range(now);
                     previous_frame_time = now;
                     if (show_duel_summary()) continue;
                     if (menus->match_agent_picker_open() && !online->match_agent_picker_mask()) {
@@ -3117,6 +3410,100 @@ nlohmann::json run(Options options, const Settings& settings,
                 }
                 renderer.set_width_scale(1); // The menus use the whole window.
                 action = menus->draw(renderer, settings.fov_16_9, latency.available());
+                if (options.menu_capture && options.output) {
+                    const auto fixture = Menus::lobby_capture_view();
+                    if (fixture.starts_with("supporter-")) {
+                        const float background[] = {.045f, .055f, .075f, 1.f};
+                        renderer.clear(background);
+                        IngameHudData hud;
+                        auto style = name_gradient_presets[0];
+                        style.animated = true;
+                        const bool benchmark = fixture == "supporter-scoreboard" &&
+                            std::getenv("AIMVAL_TEST_NAME_GRADIENT_BENCH");
+                        if (fixture == "supporter-scoreboard") {
+                            hud.active = true;
+                            hud.hide_round_timer = true;
+                            hud.hide_ammo = true;
+                            hud.scoreboard.mode = ScoreboardMode::duel;
+                            ScoreboardTeam team;
+                            team.rows.push_back(make_scoreboard_row(1, "Skylark", "vulcan", 0, 18., {}));
+                            team.rows.push_back(make_scoreboard_row(2, "Marlow", "vulcan", 1, 24., {}));
+                            team.rows[0].name_gradient = style;
+                            team.rows[0].self = true;
+                            if (benchmark) {
+                                for (int i = 2; i < 10; ++i)
+                                    team.rows.push_back(make_scoreboard_row(i + 1, "Supporter " + std::to_string(i + 1),
+                                        "vulcan", i % 2, 18., {}));
+                                for (auto& row : team.rows) row.name_gradient = style;
+                            }
+                            hud.scoreboard.teams.push_back(std::move(team));
+                        } else {
+                            hud.chat_open = true;
+                            hud.chat_view.settings.name_colors = 1;
+                            hud.chat_view.own_name = "Skylark";
+                            hud.chat_view.supporter = fixture != "supporter-locked";
+                            hud.chat_view.gradient_open = fixture == "supporter-picker";
+                            hud.chat_view.gradient_draft = style;
+                            hud.chat_view.group = ChatGroup::look;
+                            hud.chat_settings_open = fixture != "supporter-chat";
+                            hud.chat.push_back({"Skylark", "Ready when you are.", 0xff999c, 1.f, true,
+                                                MatchChatScope::global, {1, true, {}}});
+                            hud.chat.back().name_gradient = style;
+                            hud.chat.push_back({"Marlow", "Joining now.", 0x90dff7, .5f, false,
+                                                MatchChatScope::match, {2, false, {}}});
+                        }
+                        if (!ingame_hud) ingame_hud.emplace(renderer.device(), root);
+                        const auto draw = [&](double seconds) {
+                            ingame_hud->draw(renderer.context(), renderer.target(), renderer.width(), renderer.height(),
+                                             hud, {}, false, seconds);
+                        };
+                        if (benchmark) {
+                            hud.chat_open = true;
+                            for (int i = 0; i < 14; ++i) {
+                                hud.chat.push_back({"Supporter " + std::to_string(i + 1), "Ready when you are.",
+                                    0, 0.5f, false, MatchChatScope::global, {i + 1, false, {}}});
+                                hud.chat.back().name_gradient = style;
+                            }
+                            std::array<double, 12> differences{};
+                            double still_total = 0., moving_total = 0.;
+                            for (int batch = 0; batch < int(differences.size()); ++batch) {
+                                const auto sample = [&](bool moving) {
+                                    hud.chat_view.settings.animate_names = moving;
+                                    for (int i = 0; i < 16; ++i) draw(i / 60.);
+                                    const auto start = std::chrono::steady_clock::now();
+                                    for (int i = 16; i < 116; ++i) draw(i / 60.);
+                                    return std::chrono::duration<double, std::milli>(
+                                        std::chrono::steady_clock::now() - start).count() / 100.;
+                                };
+                                double still, moving;
+                                if (batch % 2 == 0) { still = sample(false); moving = sample(true); }
+                                else { moving = sample(true); still = sample(false); }
+                                differences[batch] = moving - still;
+                                still_total += still;
+                                moving_total += moving;
+                            }
+                            std::ranges::sort(differences);
+                            std::ofstream(options.output->parent_path() / "frame-cost.txt") <<
+                                std::format("10 scoreboard names and 14 chat names, CPU draw/submit ms per frame\n"
+                                    "Still mean {:.5f} ms; animated mean {:.5f} ms; paired median delta {:+.5f} ms\n",
+                                    still_total / differences.size(), moving_total / differences.size(),
+                                    (differences[5] + differences[6]) * .5);
+                            hud.chat_view.settings.animate_names = 1;
+                        }
+                        if (fixture == "supporter-picker" && std::getenv("AIMVAL_TEST_NAME_GRADIENT_CLIP")) {
+                            for (int i = 0; i < 120; ++i) {
+                                renderer.clear(background);
+                                draw(i / 20.);
+                                const auto frame = options.output->parent_path() / std::format("gradient-{:03}.png", i);
+                                save_render_target_png(frame, renderer.device(), renderer.context(), renderer.target());
+                            }
+                        }
+                        renderer.clear(background);
+                        draw(.7);
+                        save_render_target_png(*options.output, renderer.device(), renderer.context(), renderer.target());
+                        break;
+                    }
+                }
                 if (menus->take_local_start()) action = MenuAction::connect;
                 update_audio_volume();
                 if (summary_chat && ingame_hud && menus->screen() == Screen::duel_summary) {
@@ -3162,6 +3549,14 @@ nlohmann::json run(Options options, const Settings& settings,
                 if (std::exchange(join_pending, false)) {
                     if (solo) {
                         menus->room_request = options.online.solo;
+                        if (!match_collection_capture.empty()
+                        ) {
+                            auto& room = menus->room_request;
+                            const auto scenes = root / "data/duels";
+                            room.local = std::filesystem::exists(scenes / (room.map + ".json"));
+                            // A standalone author preview may use the same draft as the duel editor.
+                            if (!room.local) room.preview = av::read_json(scenes / (room.map + ".draft.json"));
+                        }
                         action = MenuAction::connect;
                     } else if (options.duel_preview) {
                         auto setup = av::read_json(*options.duel_preview);
@@ -3173,7 +3568,7 @@ nlohmann::json run(Options options, const Settings& settings,
                         menus->duel_lobby_action("join", *options.join_code);
                     }
                 }
-                if (options.rml_ui && (options.menu_flow || options.play_test) &&
+                if (options.rml_ui && (options.menu_flow || options.play_test || (options.menu_capture && options.output)) &&
                     !menus->using_rml()) {
                     throw std::runtime_error("RmlUi menu harness fell back to ImGui");
                 }
@@ -3255,6 +3650,9 @@ nlohmann::json run(Options options, const Settings& settings,
                 const bool capture_png = options.menu_capture && options.output;
                 const char* capture_control = capture_png ? std::getenv("AIMVAL_TEST_MENU_CONTROL") : nullptr;
                 const bool fixture_ready = !capture_control || menus->capture_open_control(capture_control);
+                const bool collection_ready = !capture_png || options.menu_capture != Screen::collection ||
+                    !std::getenv("AIMVAL_TEST_COLLECTION_SELECTION") ||
+                    menus->capture_open_control("collection-preview-ready");
                 const bool settle_capture = capture_png && std::getenv("AIMVAL_TEST_MENU_SETTLE");
                 const char* playlist_scroll = std::getenv("AIMVAL_TEST_PLAYLIST_SCROLL");
                 const unsigned capture_frames = options.menu_capture == Screen::drills &&
@@ -3262,7 +3660,7 @@ nlohmann::json run(Options options, const Settings& settings,
                     std::string_view(playlist_scroll) == "1" ? unsigned(options.frames) :
                     settle_capture || (options.menu_capture == Screen::drills && !options.online.lobby.empty())
                         ? std::min(60u, unsigned(options.frames)) : 2u;
-                if (capture_png && fixture_ready && menu_frames + 1 >= capture_frames &&
+                if (capture_png && fixture_ready && collection_ready && menu_frames + 1 >= capture_frames &&
                     lobby_capture_ready && (options.menu_capture != Screen::servers ||
                         (menus->directory_capture_ready() && ++lobby_capture_settle >= 3))) {
                     save_render_target_png(*options.output, renderer.device(),
@@ -3607,6 +4005,9 @@ nlohmann::json run(Options options, const Settings& settings,
                             root / "data/rulesets/player-loadout.json");
                         const DrillLoadout loadout(weapons, loadout_rules, loaded_online_weapon);
                         const auto waited_from = connect_started.value_or(av::monotonic_ns());
+                        const auto ruleset = menus->movement_ruleset();
+                        const bool prepare_range = OnlineSession::has_waiting_range(connection.mode);
+                        if (prepare_range && !ingame_hud) ingame_hud.emplace(renderer.device(), root);
                         load_off_window_thread([&] {
                             if (map_preload.valid()) {
                                 auto preloaded = map_preload.get();
@@ -3631,6 +4032,12 @@ nlohmann::json run(Options options, const Settings& settings,
                                 [&](int slot) -> std::string_view { return loadout.weapon(slot); },
                                 [&](int slot) { return loadout.skin_key(slot); },
                                 [&](int slot) { return loadout.viewmodel_weapon(slot); }, preferences);
+                            if (prepare_range) {
+                                prepare_waiting_range(loaded_online_weapon == "melee" ? "vandal" : loaded_online_weapon,
+                                                      loadout.weapon(1), ruleset, preferences);
+                                warm_online_scene(*map, connection.map, pose.camera, pose.environment,
+                                                  slot_viewmodels[loadout.active()], false);
+                            }
                             if (!crosshair) crosshair.emplace(renderer.device(), root, true);
                             if (terrain_load.valid()) {
                                 connection.terrain = terrain_load.get();
@@ -3655,6 +4062,10 @@ nlohmann::json run(Options options, const Settings& settings,
                         update_audio_volume();
                         warm_weapon_audio();
                         (void)audio->start_ambience(connection.map);
+                        if (waiting_range.audio) {
+                            waiting_range.audio->set_ambience_volume(0.f);
+                            (void)waiting_range.audio->start_ambience(waiting_range_map_id);
+                        }
                         // A cold map can outlast the short join token.
                         connecting = std::async(std::launch::async, renew_room_token, root,
                                                 std::move(connection), options.online.lobby);
@@ -4110,6 +4521,10 @@ nlohmann::json run(Options options, const Settings& settings,
             player_ranks.clear();
             rank_poll_pending = false;
         }
+        if (!local_match_chat || previous_chat_session != chat_session) {
+            room_name_styles.clear();
+            quick_opponent_style = {};
+        }
         if (chat_session_ended(previous_chat_session, chat_session, bool(online))) {
             match_chat_channel.history.reset();
             match_chat_channel.pending.clear();
@@ -4136,8 +4551,8 @@ nlohmann::json run(Options options, const Settings& settings,
         if (menus) menus->enable_match_chat_key(false);
         const bool pointer_released = (!match_chat_was_open && !scoreboardCursor.reacquire) ||
             (!av::physical_key_down(VK_LBUTTON) && !av::physical_key_down(VK_RBUTTON) &&
-             !av::physical_key_down(VK_MBUTTON) && !av::physical_key_down(VK_XBUTTON1) &&
-             !av::physical_key_down(VK_XBUTTON2));
+             !av::physical_key_down(VK_MBUTTON) && !input.key_down(VK_XBUTTON1) &&
+             !input.key_down(VK_XBUTTON2));
         const bool chat_capturing = (menus && menus->take_match_chat_capture()) ||
             (match_chat_was_open && !pointer_released);
         if (chat_capturing && av::physical_key_down(VK_ESCAPE)) awaiting_escape_release = true;
@@ -4258,8 +4673,8 @@ nlohmann::json run(Options options, const Settings& settings,
 #endif
         const bool suppress_escape = awaiting_escape_release;
         const bool scoreboardHeld = !viewing && window.focused() && scoreboard_bind_down(
-            player.binds, sample.wheel, [](unsigned key) {
-                return av::physical_key_down(key);
+            player.binds, sample.wheel, [&](unsigned key) {
+                return input.key_down(key);
             }, sample.hwheel, sample.wheel_runs);
         if (!scoreboardHeld) dismissedRoster = false;
         const bool testRoster = online && arena_shot_dir && !arena_roster_shot &&
@@ -4325,9 +4740,7 @@ nlohmann::json run(Options options, const Settings& settings,
         if (showRoster && scoreboardMode == ScoreboardMode::arena && showArenaRoster) {
             const auto& roster = online->client().roster();
             const auto self = online->client().id();
-            const auto current = std::ranges::find(roster, rosterSession ? rosterSession : self,
-                                                   &av::net::ArenaRow::session);
-            if (current != roster.end()) rosterSelection = static_cast<int>(current - roster.begin());
+            rosterSelection = scoreboard_selection_index(roster, rosterSession ? rosterSession : self, rosterSelection);
             const auto wheel = roster_scroll(sample, cursor_wheel, player.scroll_jump,
                 window.focused(), rosterCursor || bool(scoreboardMenu.hits), [&](unsigned key) {
                     const auto jump = player.binds.find("jump");
@@ -4361,7 +4774,6 @@ nlohmann::json run(Options options, const Settings& settings,
             }
             rosterSelection = std::clamp(rosterSelection, 0, int(roster.size()) - 1);
             rosterSession = roster[rosterSelection].session;
-            rosterStart = std::clamp(rosterStart, rosterSelection - visibleRows + 1, rosterSelection);
         }
         if (showRoster) {
             input.discard_wheel();
@@ -4454,7 +4866,7 @@ nlohmann::json run(Options options, const Settings& settings,
                 return key != awaiting_buy_release && matches_buy_bind(player.binds, key);
             });
         if (awaiting_buy_release &&
-            (awaiting_buy_release >= wheel_up_key || !av::physical_key_down(awaiting_buy_release))) {
+            (awaiting_buy_release >= wheel_up_key || !input.key_down(awaiting_buy_release))) {
             awaiting_buy_release = 0;
         }
         if (awaiting_escape_release && !(GetAsyncKeyState(VK_ESCAPE) & 0x8000)) {
@@ -4569,7 +4981,9 @@ nlohmann::json run(Options options, const Settings& settings,
                 input.drain(false);
                 continue;
             }
-            if (menus->match_overlay_open()) {
+            if (menus->match_collection()) {
+                menus->request_match_overlay(MatchOverlayAction::collection_back);
+            } else if (menus->match_overlay_open()) {
                 menus->close_match_overlay();
                 if (drill) drill->resume();
                 previous_frame_time = av::monotonic_ns();
@@ -4610,7 +5024,8 @@ nlohmann::json run(Options options, const Settings& settings,
             const auto& duel = online->client().latest().duel;
             const bool can_buy = online->can_buy();
             if (options.buy_menu && !buy_capture_opened && can_buy &&
-                duel->phase == av::net::DuelPhase::fight && duel->round >= buy_capture_scene) {
+                (online->waiting_to_buy() || (duel && duel->phase == av::net::DuelPhase::fight &&
+                    duel->round >= buy_capture_scene))) {
                 buy_capture_opened = true;
                 menus->set_buy_state(duel_buy_state());
                 open_buy_menu();
@@ -4622,7 +5037,7 @@ nlohmann::json run(Options options, const Settings& settings,
                 }
                 // The snapshot can confirm armor or a gun after the menu opened.
                 menus->set_buy_state(duel_buy_state());
-            } else if (pressed_buy_bind && duel && !menus->match_overlay_open()) {
+            } else if (pressed_buy_bind && (duel || can_buy) && !menus->match_overlay_open()) {
                 if (can_buy) {
                     menus->set_buy_state(duel_buy_state());
                     open_buy_menu();
@@ -4736,7 +5151,7 @@ nlohmann::json run(Options options, const Settings& settings,
             options.capture && window.focused();
         auto movement = (movement_overlay && !chat_capturing) || restore_movement
             ? overlay_movement(player.binds, [&](unsigned key) {
-                return roster_overlay ? input.captured_key_down(key) : av::physical_key_down(key);
+                return roster_overlay && !buy_menu ? input.captured_key_down(key) : input.key_down(key);
               }, roster_overlay)
             : av::InputSample{};
         if (roster_overlay && !buy_menu && allow_game_input) {
@@ -4871,7 +5286,7 @@ nlohmann::json run(Options options, const Settings& settings,
             drill->apply_angle_aids(presentation->hud, frame.map_camera,
                                     float(extent.width) / float(std::max(1u, extent.height)));
             frame.weapon = drill->weapon_view(alpha);
-            frame.weapon.gun_buddy = menus ? menus->equipped_buddy(drill->skin_key()) : "none";
+            if (!local_collection_arms.empty()) frame.weapon.arms_agent = local_collection_arms;
 
             frame.script_target = drill->script_seeing_target();
             frame.script_shots = drill->script_shots();
@@ -5047,8 +5462,12 @@ nlohmann::json run(Options options, const Settings& settings,
                 }
             }
         } else if (online) {
-            online->set_roster_jump(movement_overlay && roster_overlay && allow_game_input && roster_jump);
+            online->set_own_name(menus->duel_identity_name());
+            const bool was_in_range = waiting_range.active;
+            online->set_roster_jump(!was_in_range && movement_overlay && roster_overlay &&
+                                    allow_game_input && roster_jump);
             const auto now = av::monotonic_ns();
+            const auto elapsed = frame_dump ? dump_step : static_cast<double>(now - previous_frame_time) / 1e9;
             std::optional<av::net::ShotView> seen;
             std::optional<DisplayedDuelTarget> seen_target;
             {
@@ -5061,6 +5480,9 @@ nlohmann::json run(Options options, const Settings& settings,
                 : restore_movement || (options.capture && window.focused() && allow_game_input));
             {
                 AV_TRACY_ZONE("Online::step");
+                // Hidden loopback cycling has no physical input to keep its seat in the queue.
+                if (test_waiting_range && arena_shot_dir)
+                    online->note_arena_activity();
                 online->set_observed_handedness(left_handed);
                 const bool bot_duel = !menus->room_request.bot.empty();
                 if (online->client().in_arena()) {
@@ -5085,14 +5507,36 @@ nlohmann::json run(Options options, const Settings& settings,
                     bot_duel || scoreboardMode == ScoreboardMode::arena ? std::string_view("vulcan")
                              : normalize_duel_agent(menus->duel_opponent_agent));
                 fired = online->step(movement_overlay || restore_movement ? movement : game_input,
-                    menus->settings(), settings,
-                    frame_dump ? dump_step : static_cast<double>(now - previous_frame_time) / 1e9,
-                    seen, allow_input ||
-                        inspect_test_active || !melee_test_sample.edges.empty(),
+                    menus->settings(), settings, elapsed,
+                    seen, !was_in_range && (allow_input ||
+                        inspect_test_active || !melee_test_sample.edges.empty()),
                     audio ? &*audio : nullptr, seen_target ? &*seen_target : nullptr);
             }
-            if (inspect_test_log_frames)
+            const auto range_view = online->waiting_range_view(bool(waiting_range.session));
+            leave_waiting_range(now);
+            if (!waiting_range.active && range_view == OnlineSession::WaitingRangeView::range) {
+                waiting_range.session->reset_waiting_range(waiting_range.start_weapon);
+                waiting_range.active = true;
+                waiting_range_paired_at = 0;
+                if (audio) audio->set_ambience_volume(0.f);
+            }
+            auto* const range = waiting_range.active ? waiting_range.session.get() : nullptr;
+            if (range) {
+                auto& range_audio = *waiting_range.audio;
+                range_audio.set_volume(player.volume, active_ui_prefs().sfx_volume);
+                range_audio.set_announcer_volume(player.announcer_volume);
+                range_audio.set_ambience_volume(player.ambience_volume);
+                if (!allow_input || (movement_overlay && !was_overlay)) range->resume();
+                // The online waiter already consumed the input on the activation frame.
+                const auto& range_input = !allow_input || !was_in_range ? empty
+                    : movement_overlay || restore_movement ? movement : game_input;
+                online->note_range_activity(range_input, player);
+                range->apply_input(range_input, player, settings);
+                range->advance(was_in_range ? std::min(.1, elapsed) : av::sim::tick_seconds, &range_audio);
+                fired = range->fired();
+            } else if (inspect_test_log_frames) {
                 log_inspect_test(online->weapon_view(), online->start_weapon());
+            }
             frame.drill_seconds = online->seconds();
             frame.agent_seconds = online->render_seconds(online->alpha());
             previous_frame_time = now;
@@ -5101,13 +5545,14 @@ nlohmann::json run(Options options, const Settings& settings,
             const auto& client = online->client();
             if (!online->handles_disconnect() && client.status() == av::net::Client::Status::timedOut) {
                 stop_render_thread();
+                const auto* message = client.arena_afk_kicked()
+                    ? "Disconnected for inactivity" : "Game server connection timed out";
                 online.reset();
                 staged_online_map.reset();
                 menus->set_screen(Screen::online);
-                menus->error("Game server connection timed out");
-                if (options.smoke || duel_smoke || (solo && !options.capture)) {
-                    throw std::runtime_error("Game server connection timed out");
-                }
+                menus->error(message);
+                if (options.smoke || duel_smoke || (solo && !options.capture))
+                    throw std::runtime_error(message);
                 continue;
             }
             frame.observing = online->client().watching() != 0;
@@ -5167,7 +5612,7 @@ nlohmann::json run(Options options, const Settings& settings,
                         if (audio) warm_weapon_audio();
                     }
                 }
-            } else if (online->start_weapon() != loaded_online_weapon) {
+            } else if (!range && online->start_weapon() != loaded_online_weapon) {
                 sync_slot_viewmodels(
                     [&](int slot) { return online->slot_weapon(slot); },
                     [&](int slot) { return online->skin_key(slot); },
@@ -5204,6 +5649,7 @@ nlohmann::json run(Options options, const Settings& settings,
                     client.latest().generation, duel->loadingMap, duel->map}} : std::nullopt;
             if (!current_load) attempted_online_load.reset();
             if (current_load && current_load != attempted_online_load) {
+                if (menus->match_collection()) menus->close_match_overlay();
                 attempted_online_load = current_load;
                 staged_online_map.reset();
                 staged_online_name = duel->loadingMap;
@@ -5224,6 +5670,10 @@ nlohmann::json run(Options options, const Settings& settings,
                             staged_online_pose = map_poses(root / "data", map_id, settings.fov_16_9).front();
                             staged_online_map = std::make_unique<av::StaticMap>(renderer.device(),
                                 map_pack(root, map_id), map_sky(root, map_id));
+                            if (waiting_range.session) {
+                                warm_online_scene(*staged_online_map, staged_online_name, staged_online_pose->camera,
+                                                  staged_online_pose->environment, viewmodel, false);
+                            }
                         }, [&] {
                             const auto update = av::monotonic_ns();
                             online->step({}, menus->settings(), settings,
@@ -5258,6 +5708,7 @@ nlohmann::json run(Options options, const Settings& settings,
                 !map_layers_agree(loaded_map, online->map(), active->map)) {
                 const auto target = active->map;
                 const auto generation = active->mapGeneration;
+                if (menus->match_collection()) menus->close_match_overlay();
                 stop_render_thread();
                 menus->connecting_map = target;
                 menus->loading_step = 1;
@@ -5274,6 +5725,10 @@ nlohmann::json run(Options options, const Settings& settings,
                         pose = map_poses(root / "data", map_id, settings.fov_16_9).front();
                         replacement = std::make_unique<av::StaticMap>(renderer.device(),
                             map_pack(root, map_id), map_sky(root, map_id));
+                        if (waiting_range.session) {
+                            warm_online_scene(*replacement, target, pose->camera, pose->environment,
+                                              viewmodel, false);
+                        }
                     }, [&] {
                         const auto update = av::monotonic_ns();
                         online->step({}, menus->settings(), settings,
@@ -5351,7 +5806,13 @@ nlohmann::json run(Options options, const Settings& settings,
                 && map_layers_agree(loaded_map, online->map(), authority_map)
                 && (arena_map_ready || !snapshot.duel ||
                     (snapshot.duel->phase != av::net::DuelPhase::waiting && snapshot.duel->round));
-            frame.room_ready = ready;
+            frame.waiting_for_range = range_view != OnlineSession::WaitingRangeView::match;
+            frame.room_ready = range || (ready && !frame.waiting_for_range);
+            if (ready && !frame.observing && !snapshot.arenaWaiting && snapshot.duel &&
+                snapshot.duel->phase != av::net::DuelPhase::waiting &&
+                snapshot.duel->phase != av::net::DuelPhase::loading) {
+                frame.waiting_range_paired_at = std::exchange(waiting_range_paired_at, 0);
+            }
             frame.arenaWaiting = snapshot.arenaWaiting;
             frame.arenaFighting = snapshot.duel && snapshot.duel->phase == av::net::DuelPhase::fight;
             const double alpha = online->alpha();
@@ -5370,6 +5831,39 @@ nlohmann::json run(Options options, const Settings& settings,
             frame.network_stats = {network.rttMs, network.packetLossPercent,
                 menus->settings().show_network_rtt, menus->settings().show_packet_loss,
                 online->preview() ? std::string{} : online->code()};
+            if (range) {
+                if (frame.match_title.empty())
+                    frame.match_title = {MatchTitleKind::waiting, "Waiting for opponent"};
+                const auto blend = range->alpha();
+                frame.waiting_range_map = waiting_range.map;
+                frame.waiting_range_environment = waiting_range.environment;
+                frame.waiting_range_score = range->waiting_range_score();
+                frame.map_camera = range->camera(settings.fov_16_9, blend);
+                frame.weapon = range->weapon_view(blend);
+                frame.drill_seconds = range->result().time;
+                frame.agent_seconds = range->render_seconds(blend);
+                frame.map_geometry.emplace(range->map_doors(), range->camera_world());
+                presentation.emplace(range->presentation());
+                presentation->hud.hide_round_timer = true;
+                presentation->hud.bot_order = {};
+                presentation->hud.order_total = presentation->hud.order_done = 0;
+                for (const auto& bot : range->bots()) {
+                    if (!bot.alive || !bot.visible) continue;
+                    ++frame.visible_bots;
+                    const auto pose = range->bot_draw_pose(bot, blend);
+                    av::sim::DrillBodies::Shapes buffer;
+                    const auto shapes = range->bodies().place(*bot.body, pose, buffer);
+                    if (drill_draw->has_agents()) {
+                        av::agents::Instance target{bot.id, bot.bornTick, glm::vec3(pose.position),
+                            float(pose.yaw), 1.f, 0.f, waiting_range_agent, "stand", {}};
+                        target.outline_color = static_cast<unsigned>(player.enemy_highlight);
+                        place_agent_head(target, shapes, range->bodies());
+                        frame.agents.push_back(std::move(target));
+                        frame.blood_anchors.push_back(blood_anchor_pose(bot.id, pose.yaw, shapes));
+                    } else frame.shapes.insert(frame.shapes.end(), shapes.begin(), shapes.end());
+                }
+                waiting_range.audio->listen(range->render_pose(blend));
+            } else {
             frame.weapon = online->weapon_view(alpha);
             frame.weapon.spawn_protected = snapshot.protectedSpawn;
             // Trace aid: AIMVAL_VM_TRACE=<file> logs the viewmodel clock per frame across round swaps.
@@ -5799,9 +6293,11 @@ nlohmann::json run(Options options, const Settings& settings,
                     frame.agents.push_back(agent);
                 }
             }
+            }
         } else {
             frame.weapon = options.weapon_view;
-            frame.weapon.seconds = static_cast<float>(av::monotonic_ns() - session_start) / 1e9f;
+            frame.weapon.buddy_seconds = static_cast<double>(av::monotonic_ns() - session_start) / 1e9;
+            frame.weapon.seconds = static_cast<float>(frame.weapon.buddy_seconds);
             if (options.weapon_view.ads > 0 && av::sniper_scope(options.viewmodel)) {
                 frame.hud.ads = true;
                 frame.hud.scope = options.weapon_view.ads;
@@ -5820,8 +6316,10 @@ nlohmann::json run(Options options, const Settings& settings,
             buy_timed_gap = std::max(buy_timed_gap, double(now - buy_timed_previous) / 1e6);
             buy_timed_previous = now;
             const bool equipped = drill ? drill->active_weapon() == buy_timed_item
+                : waiting_range.active ? waiting_range.session->active_weapon() == buy_timed_item
                 : online && loaded_online_weapon == buy_timed_item;
-            if (equipped && presentation && slot_viewmodels[presentation->slot]) {
+            if (equipped && presentation && (frame.waiting_range_map
+                ? waiting_range.slots[presentation->slot].model : slot_viewmodels[presentation->slot])) {
                 frame.buy_requested_at = buy_timed_ns;
                 av::log(av::LogLevel::info, std::format(
                     "Buy {}: equipped in {:.1f} ms over {} frames, longest frame {:.1f} ms",
@@ -5832,17 +6330,32 @@ nlohmann::json run(Options options, const Settings& settings,
         }
         if (presentation) {
             const auto& p = *presentation;
-            frame.viewmodel = slot_viewmodels[p.slot];
-            active_skin = slot_skins[p.slot].id;
-            frame.viewmodel_weapon = loaded_slot_weapons[p.slot];
+            const bool range = bool(frame.waiting_range_map);
+            frame.viewmodel = range ? waiting_range.slots[p.slot].model : slot_viewmodels[p.slot];
+            active_skin = range ? waiting_range.slots[p.slot].skin.id : slot_skins[p.slot].id;
+            frame.viewmodel_weapon = range ? waiting_range.session->slot_weapon(p.slot) : loaded_slot_weapons[p.slot];
             if (frame.observing && frame.viewmodel) frame.requested_viewmodel_skin = observedSkins[p.slot];
+            if (menus && !frame.observing && !frame.weapon.is_melee && (drill || online)) {
+                const auto key = range ? waiting_range.session->skin_key(p.slot)
+                    : online ? online->skin_key(p.slot) : drill->skin_key(p.slot);
+                const auto buddy = menus->equipped_buddy(key);
+                if (key != buddy_weapon) {
+                    buddy_weapon = key;
+                    applied_buddy = buddy;
+                    buddy_change_waits_for_equip = false;
+                } else if (applied_buddy != buddy && !buddy_change_waits_for_equip) {
+                    buddy_change_waits_for_equip = collection_weapon_busy();
+                    if (!buddy_change_waits_for_equip) applied_buddy = buddy;
+                }
+                frame.weapon.gun_buddy = applied_buddy;
+            }
             if (!frame.observing && !p.viewmodel_override.empty()) {
                 const auto id = p.viewmodel_override;
                 const auto& held = load_weapon(id, id, id, active_ui_prefs(), false);
                 frame.viewmodel = held.model;
                 active_skin = held.skin.id;
                 frame.viewmodel_weapon = std::string(id);
-                frame.weapon.gun_buddy = "none";
+                frame.weapon.gun_buddy.clear();
             }
             frame.kill_skin = active_skin;
             frame.viewmodel_skin = active_skin;
@@ -5923,19 +6436,22 @@ nlohmann::json run(Options options, const Settings& settings,
             if (online) {
                 frame.blind = presentation->blind;
             }
-            if (online && online->client().latest().duel && !frame.ingame_hud.free_for_all) {
-                auto& hud = frame.ingame_hud;
-                for (auto& row : hud.killfeed) {
-                    if (row.killer_agent == "kayo" || row.killer_agent == "vulcan") {
-                        const bool is_enemy = row.killer_side == KillFeedSide::enemy;
-                        row.killer_agent = is_enemy ? hud.enemy_agent : hud.self_agent;
-                        row.killer_color = is_enemy ? hud.enemy_color : hud.self_color;
-                    }
-                    if (row.victim_agent == "kayo" || row.victim_agent == "vulcan") {
-                        const bool is_enemy = row.victim_side == KillFeedSide::enemy;
-                        row.victim_agent = is_enemy ? hud.enemy_agent : hud.self_agent;
-                        row.victim_color = is_enemy ? hud.enemy_color : hud.self_color;
-                    }
+            const auto name_style = [&](std::uint64_t session, bool self) -> NameGradient {
+                if (!menus || !menus->settings().chat.name_colors) return {};
+                if (!room_name_styles.empty()) {
+                    char key[20];
+                    const auto end = std::to_chars(key, key + sizeof key, session).ptr;
+                    const auto style = room_name_styles.find(std::string_view(key, end));
+                    if (style != room_name_styles.end()) return style->second;
+                }
+                if (self) return menus->supporter_gradient();
+                return session ? quick_opponent_style : NameGradient{};
+            };
+            if (online) {
+                const auto self = online->client().id();
+                for (auto& kill : frame.ingame_hud.killfeed) {
+                    kill.killer_gradient = name_style(kill.killer_session, kill.killer_session == self);
+                    kill.victim_gradient = name_style(kill.victim_session, kill.victim_session == self);
                 }
             }
             if (showRoster) {
@@ -5957,9 +6473,10 @@ nlohmann::json run(Options options, const Settings& settings,
                         ? static_cast<std::size_t>(self_it - snapshot.players.begin())
                         : static_cast<std::size_t>(online->client().seat() % 2);
                     const auto display_weapon = [](std::string_view id) {
-                        return id.empty() ? std::string("-") : combat_display_name(id);
+                        return id.empty() ? std::string("-") : scoreboard_weapon_name(id);
                     };
                     const auto own_weapon = [&] {
+                        if (waiting_range.active) return display_weapon(waiting_range.session->active_weapon());
                         const auto id = online->slot_weapon(online->active_slot());
                         return display_weapon(id.empty() ? std::string_view(online->weapon()) : id);
                     };
@@ -5994,10 +6511,14 @@ nlohmann::json run(Options options, const Settings& settings,
                         row.assists = online->scoreboard_assists(self);
                         row.stat = "0";
                         row.self = true;
+                        row.tone = ScoreboardTeamTone::ally;
                         row.selected = true;
                         team.rows.push_back(std::move(row));
                     } else {
                         const auto count = static_cast<int>(rows.size());
+                        // Network updates between input and presentation can reorder the roster.
+                        rosterSelection = scoreboard_selection_index(rows, rosterSession ? rosterSession : self, rosterSelection);
+                        rosterStart = std::clamp(rosterStart, rosterSelection - visibleRows + 1, rosterSelection);
                         rosterStart = std::clamp(rosterStart, 0, std::max(0, count - visibleRows));
                         const auto end = std::min(count, rosterStart + visibleRows);
                         for (int i = rosterStart; i < end; ++i) {
@@ -6006,11 +6527,14 @@ nlohmann::json run(Options options, const Settings& settings,
                             const auto ping = source.ping ? std::optional<double>(source.ping) : std::nullopt;
                             auto row = make_scoreboard_row(source.session, name_of(source.session),
                                 look.agent, look.color, ping, player_ranks);
-                            row.status = source.partner == self ? "Paired" : source.challenge == self ? "Challenged you" :
+                            row.status = online->client().arena_afk(source.session) ? "AFK"
+                                : source.partner == self ? "Paired" : source.challenge == self ? "Challenged you" :
                                 source.spectator ? "Spectating" : source.opponent ? "Playing" : source.watching ? "Watching" :
                                 source.session == self && snapshot.duel ? "Practice" : "Waiting";
                             row.loadout = source.session == self ? own_weapon()
+                                : !source.weapon.empty() ? display_weapon(source.weapon)
                                 : source.opponent == self ? remote_weapon() : std::string("-");
+                            row.tone = free_for_all_scoreboard_tone(source.session == self);
                             row.kills = static_cast<int>(source.kills);
                             row.deaths = static_cast<int>(source.deaths);
                             row.assists = online->scoreboard_assists(source.session);
@@ -6047,6 +6571,8 @@ nlohmann::json run(Options options, const Settings& settings,
                     board.footer = std::move(footer);
                     hud.scoreboard = std::move(board);
                 }
+                for (auto& team : hud.scoreboard.teams) for (auto& row : team.rows)
+                    row.name_gradient = name_style(row.session, row.self);
                 hud.scoreboard.hits = scoreboardMenu.hits;
                 POINT pointer{};
                 if (hud.scoreboard.hits && GetCursorPos(&pointer) && ScreenToClient(window.handle(), &pointer))
@@ -6087,7 +6613,9 @@ nlohmann::json run(Options options, const Settings& settings,
             frame.ingame_hud.minimap_cones = menus->settings().minimap_vision_cones;
             if (frame.ingame_hud.active && frame.ingame_hud.minimap_cones &&
                 supports_minimap(frame.ingame_hud.map_id) && !frame.ingame_hud.dead && !frame.ingame_hud.blinded) {
-                const auto* world = online ? online->camera_world() : drill ? drill->camera_world() : nullptr;
+                const auto* world = frame.waiting_range_map && frame.map_geometry->solid
+                    ? &*frame.map_geometry->solid
+                    : online ? online->camera_world() : drill ? drill->camera_world() : nullptr;
                 if (world) {
                     const auto& h = frame.ingame_hud;
                     const av::sim::Vec3 eye{h.player_x, frame.map_camera.eye[1], h.player_z};
@@ -6462,7 +6990,7 @@ nlohmann::json run(Options options, const Settings& settings,
             if (drill) {
                 rope_world = &drill->collision();
                 local_player = &drill->round().player();
-            } else if (online && online->terrain()) {
+            } else if (online && online->terrain() && !frame.waiting_range_map) {
                 rope_world = &online->terrain()->collision;
                 local_player = &online->client().predicted().movement;
             }
@@ -6542,7 +7070,7 @@ nlohmann::json run(Options options, const Settings& settings,
                 if (!action.empty()) frame.ingame_hud.use_key = use_prompt_key(menus->settings().binds);
             }
         }
-        if (audio && (drill || online || free_camera)) {
+        if (audio && (drill || online || free_camera) && !frame.waiting_range_map) {
             const auto forward = av::map_forward(frame.map_camera.yaw,
                                                  frame.map_camera.pitch);
             audio->mixer.listener({frame.map_camera.eye[0], frame.map_camera.eye[1],
@@ -6595,6 +7123,7 @@ nlohmann::json run(Options options, const Settings& settings,
         }
         AV_TRACY_FRAME_MARK();
         ++id;
+        if (!match_collection_capture.empty() && captured) break;
         if (death_captured && !options.play_test) break;
         if (presentation && presentation->result && presentation->result->stats.complete &&
             (!presentation->death_age || presentation->fade >= 1)) {

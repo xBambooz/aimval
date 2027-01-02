@@ -1261,7 +1261,7 @@ TEST_CASE("4:3 stretch increases center screen travel without changing mouse ang
     CHECK(center_travel(fixed_camera) == doctest::Approx(center_travel(native)));
 }
 
-TEST_CASE("Overlay movement polls rebound keys and excludes combat and mouse buttons")
+TEST_CASE("Overlay movement polls rebound keys and side buttons while keeping mouse clicks for the menu")
 {
     const nlohmann::json binds = {{"moveForward", {87, 73}}, {"fire", {1, 70}}, {"jump", {32, 2}}};
     const auto sample = overlay_movement(binds, [](unsigned key) { return key == 73; });
@@ -1320,13 +1320,19 @@ TEST_CASE("Rebound keyboard, side button and wheel dispatch use the current sett
     CHECK(any_input_press(sample, buy));
     CHECK(buy_menu_key(true, settings.binds, VK_XBUTTON1, false) == BuyMenuKey::close);
 
-    settings.binds.at("moveForward")[0] = VK_XBUTTON2;
+    settings.binds.at("moveForward") = {VK_XBUTTON2, 'W'};
+    settings.binds["crouch"] = {VK_XBUTTON1, 0};
     const auto held = [](unsigned key) { return key == 'W' || key == VK_XBUTTON2; };
-    CHECK(overlay_movement(settings.binds, held).edges.empty());
-    const auto roster = overlay_movement(settings.binds, held, true);
-    REQUIRE(roster.edges.size() == 1);
-    CHECK(roster.edges[0].key == VK_XBUTTON2);
-    CHECK(roster.edges[0].down);
+    for (const bool roster : {false, true}) {
+        const auto movement = overlay_movement(settings.binds, held, roster);
+        REQUIRE(movement.edges.size() == 3);
+        CHECK(movement.edges[0].key == VK_XBUTTON2);
+        CHECK(movement.edges[0].down);
+        CHECK(movement.edges[1].key == 'W');
+        CHECK(movement.edges[1].down);
+        CHECK(movement.edges[2].key == VK_XBUTTON1);
+        CHECK_FALSE(movement.edges[2].down);
+    }
 
     settings.binds.at("buyMenu")[1] = wheel_down_key;
     settings.binds.at("agentPicker")[1] = wheel_right_key;
@@ -1370,6 +1376,36 @@ TEST_CASE("Match overlay closes on Escape and only Leave exits")
     CHECK_FALSE(overlay.open);
     CHECK_FALSE(overlay.visible());
     CHECK_FALSE(overlay.settings);
+}
+
+TEST_CASE("Collection returns through the shared Esc menu in every gameplay mode")
+{
+    for (const auto* mode : {"drill", "practice range", "waiting range", "Duels",
+                            "Deathmatch", "Quick Host", "community server"}) {
+        CAPTURE(mode);
+        MatchOverlayState overlay;
+        CHECK_FALSE(overlay.enter_collection());
+        overlay.toggle();
+        REQUIRE(overlay.enter_collection());
+        CHECK(overlay.visible());
+        CHECK(overlay.blocks_gameplay());
+        CHECK(overlay.collection);
+        overlay.leave_collection(); // Back button
+        CHECK(overlay.visible());
+        CHECK(overlay.blocks_gameplay());
+        REQUIRE(overlay.enter_collection());
+        overlay.toggle(); // Escape
+        CHECK_FALSE(overlay.collection);
+        CHECK(overlay.visible());
+        CHECK(overlay.blocks_gameplay());
+        overlay.toggle();
+        CHECK_FALSE(overlay.blocks_gameplay());
+        overlay.toggle();
+        REQUIRE(overlay.enter_collection());
+        overlay.close(); // Disconnect, match end or map transition
+        CHECK_FALSE(overlay.collection);
+        CHECK_FALSE(overlay.visible());
+    }
 }
 
 TEST_CASE("S38 nextBotXray defaults, presets, and persistence")
@@ -1879,7 +1915,13 @@ TEST_CASE("Competitive low blocks legacy lighting through VALORANT import and un
     CHECK(after_import.crosshair == nlohmann::json{{"color", "#00ffff"}});
     CHECK(after_import.binds == nlohmann::json{{"jump", {32, 256}}});
 
+    auto seen = after_import;
+    seen.welcome_seen = true;
+    seen.welcome_news_version = "0.3.2";
+    save_player_settings(path, seen);
     auto restored = undo_valorant_import(path, defaults);
+    CHECK(restored.welcome_seen);
+    CHECK(restored.welcome_news_version == "0.3.2");
     enforce_competitive_lighting(restored);
     check_competitive_low_locked(restored);
     save_player_settings(path, restored);

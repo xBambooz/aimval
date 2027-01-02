@@ -1,6 +1,6 @@
 {
   "name": "aimval",
-  "version-string": "0.3.1",
+  "version-string": "0.3.3",
   "builtin-baseline": "84bab45d415d22042bd0b9081aea57f362da3f35",
   "vcpkg-configuration": { "overlay-ports": [ "engine/ui/vcpkg-ports" ] },
   "dependencies": [

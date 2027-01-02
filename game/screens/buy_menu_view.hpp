@@ -1,5 +1,6 @@
 #pragma once
 
+#include "av/net/deathmatch_phase.hpp"
 #include "av/sim/buy_menu.hpp"
 
 #include <nlohmann/json.hpp>
@@ -146,18 +147,21 @@ std::string buy_detail_html(const std::string& id, const State& state, const nlo
 // bought and refused name the tile that plays the purchase or refusal animation.
 template <typename State, typename Icon>
 std::string buy_menu_html(const State& state, const nlohmann::json& data, const std::string& hovered,
-                          const Icon& icon, std::string_view bought = {}, std::string_view refused = {})
+                          const Icon& icon, std::string_view bought = {}, std::string_view refused = {},
+                          av::net::DeathmatchPhase phase = av::net::DeathmatchPhase::any)
 {
     std::array<std::string, 5> columns;
+    const auto available = [&](std::string_view id) {
+        return !state.deathmatch || (av::sim::buy_is_deathmatch_gun(id) && av::net::deathmatch_can_equip(phase, id));
+    };
     for (const auto& group : av::sim::buy_groups()) {
         const bool armor = group.column == 4;
-        if (state.deathmatch && armor) continue;
-        const auto available = [&](std::string_view id) {
-            return !state.deathmatch || av::sim::buy_is_deathmatch_gun(id);
-        };
+        if ((state.deathmatch || state.guns_only) && armor) continue;
+        const auto count = std::ranges::count_if(group.items, available);
+        if (!count) continue;
         auto& column = columns[static_cast<std::size_t>(group.column)];
         column += std::format("<section class='buy-group' style='flex-grow: {};'><h2>{}</h2>",
-                              std::ranges::count_if(group.items, available), buy_view::escape(group.title));
+                              count, buy_view::escape(group.title));
         for (const auto item : group.items) {
             if (!available(item)) continue;
             const std::string id(item);
@@ -181,7 +185,7 @@ std::string buy_menu_html(const State& state, const nlohmann::json& data, const 
         if (!columns[index].empty())
             html += std::format("<div class='buy-column buy-col-{}'>{}</div>", index, columns[index]);
     }
-    const auto shown = !hovered.empty() ? hovered
+    const auto shown = !hovered.empty() && available(hovered) ? hovered
         : av::sim::buy_is_gun(state.gun) ? std::string(state.gun) : std::string("vandal");
     html += "</div><div id='buy-detail'>" + buy_detail_html(shown, state, data, icon) + "</div>";
     if (!state.notice.empty()) html += "<div class='buy-foot es-red'>" + buy_view::escape(state.notice) + "</div>";

@@ -2,6 +2,7 @@
 
 #include "chat_color.hpp"
 #include "crosshair.hpp"
+#include "../services/crosshair_code.hpp"
 #include "crosshair_presets.hpp"
 #include "sens_tools.hpp"
 #include "player_data.hpp"
@@ -85,9 +86,39 @@ constexpr std::array<const char*, 8> xh_hex{
     "#ffffff", "#00ff00", "#7fff00", "#dfff00", "#ffff00", "#00ffff", "#ff00ff", "#ff0000"
 };
 
+std::string crosshair_preview(const nlohmann::json& profile, const av::CrosshairInput& input,
+                              float zoom = 1.f, float limit = 0.f)
+{
+    const auto parts = av::crosshair_draw_rects(profile, input);
+    if (limit > 0.f) {
+        float radius = 1.f;
+        for (const auto& part : parts) {
+            for (const float edge : part.bounds) radius = std::max(radius, std::abs(edge));
+        }
+        zoom = std::min(zoom, limit / radius);
+    }
+    std::string out = "<div class='xh-center'>";
+    for (const auto& r : parts) {
+        out += std::format(
+            "<div class='xh-rect {}' style='left:{:.2f}px;top:{:.2f}px;width:{:.2f}px;height:{:.2f}px;"
+            "background-color:#{:02x}{:02x}{:02x}{:02x};'></div>",
+            input.scope > 0 ? "xh-sniper-dot" : "", r.bounds[0] * zoom, r.bounds[1] * zoom,
+            (r.bounds[2] - r.bounds[0]) * zoom, (r.bounds[3] - r.bounds[1]) * zoom,
+            int(std::lround(r.color[0] * 255)), int(std::lround(r.color[1] * 255)),
+            int(std::lround(r.color[2] * 255)), int(std::lround(r.color[3] * 255)));
+    }
+    return out + "</div>";
+}
+
+std::string fold_search(std::string text)
+{
+    std::ranges::transform(text, text.begin(), [](unsigned char c) { return char(std::tolower(c)); });
+    return text;
+}
+
 nlohmann::json& active_crosshair_node(nlohmann::json& root, std::string_view scope)
 {
-    if (scope == "ads" && root.value("advancedOptions", false) && !root.value("adsUsePrimary", true)) {
+    if (scope == "ads") {
         if (!root.contains("ads") || !root["ads"].is_object()) {
             root["ads"] = nlohmann::json::object();
         }
@@ -170,6 +201,13 @@ void PlayerScreens::update_settings()
     }
     const int active_tab = std::clamp(menus_.settings_tab_, 0, int(settings_tabs.size()) - 1);
     document_->SetClass("st-appearance", active_tab == 6);
+    document_->SetClass("st-crosshair", active_tab == 1);
+    auto* xh_fixed = document_->GetElementById("xh-fixed");
+    auto* xh_dialog = document_->GetElementById("xh-pro-dialog");
+    if (active_tab != 1) {
+        xh_local_loaded_ = false;
+        xh_dialog->SetClass("is-open", false);
+    }
     const bool from_pause = in_match || menus_.return_to_ == Screen::pause;
     document_->SetClass("st-lab-page", true);
     if (from_pause) {
@@ -234,6 +272,8 @@ void PlayerScreens::update_settings()
     }
     tabs_rml += std::format("<button action='ov-open' class='st-tab st-import es-quiet es-red-left'>"
                             "{}</button>", t("Import OpenVAIM settings"));
+    tabs_rml += std::format("<button action='welcome-open' class='st-tab st-import es-quiet es-red-left'>"
+                            "{}</button>", t("Welcome guide"));
     set_text_if_changed(*document_->GetElementById("st-tabs"), tabs_rml);
 
     const auto num_input = [](std::string_view id, std::string_view field, std::string_view classes,
@@ -440,212 +480,200 @@ void PlayerScreens::update_settings()
         body += "</div></div>";
     } else if (active_tab == 1) {
         auto& root = menus_.settings_.crosshair;
-        auto& cfg = active_crosshair_node(root, xh_scope_);
+        const auto ads = root.find("ads");
+        const auto defaults = nlohmann::json::object();
+        const auto& cfg = xh_scope_ != "ads" ? root :
+            ads != root.end() && ads->is_object() ? *ads : defaults;
         const bool is_sniper = xh_scope_ == "sniper";
 
         if (!xh_local_loaded_) {
+            xh_local_profiles_ = read_local_crosshair_profiles(valorant_config_root());
             xh_local_loaded_ = true;
-            xh_local_status_.clear();
-            try {
-                xh_local_profiles_ = read_local_crosshair_profiles(valorant_config_root());
-            } catch (const std::exception& error) {
-                xh_local_profiles_.clear();
-                xh_local_status_ = error.what();
-            }
-            xh_local_selected_ = -1;
-            for (std::size_t i = 0; i < xh_local_profiles_.size(); ++i) {
-                if (xh_local_profiles_[i].profile.active) {
-                    xh_local_selected_ = static_cast<int>(i);
-                    break;
+            xh_local_choice_ = -1;
+        }
+        const CrosshairBackground dark{"dark", "Dark", {}};
+        if (xh_backgrounds_.empty()) {
+            const auto add_map = [&](const std::string& id, const std::string& name) {
+                const auto scene = "ui/menu/crosshair/maps/" + id + ".jpg";
+                if (has_asset(scene)) {
+                    xh_backgrounds_.push_back({id, name, scene, true});
+                    return;
                 }
+                for (const auto& path : {"ui/menu/maps/" + id + "-large.jpg", "aim-maps/" + id + ".cover.webp"}) {
+                    if (has_asset(path)) {
+                        xh_backgrounds_.push_back({id, name, path});
+                        break;
+                    }
+                }
+            };
+            add_map("range", "Range");
+            for (const auto& id : menus_.maps_) {
+                if (!id.empty() && id != "*" && id != "range") add_map(id, menus_.map_name(id));
             }
-            if (xh_local_selected_ < 0 && !xh_local_profiles_.empty()) {
-                xh_local_selected_ = 0;
-            }
+            xh_backgrounds_.insert(xh_backgrounds_.end(), {{"light", "Light", {}}, dark, {"mid", "Mid-gray", {}}});
         }
-        const int local_sel = xh_local_selected_ >= 0 &&
-            std::size_t(xh_local_selected_) < xh_local_profiles_.size()
-            ? xh_local_selected_ : -1;
-
-        av::CrosshairInput preview_in;
-        preview_in.stretch = 1.0f;
-        preview_in.ads = (xh_scope_ == "ads");
-        preview_in.scope = is_sniper ? 1.0f : 0.0f;
-        preview_in.movement_error_px = xh_err_preview_ ? 8.0f : 0.0f;
-        preview_in.firing_error_px = xh_err_preview_ ? 10.0f : 0.0f;
-        const auto rects = av::crosshair_rects(root, preview_in);
-
-        const char* stage_cls = xh_bg_ == 1 ? "es-stage-mid" : xh_bg_ == 2 ? "es-stage-lit" : "es-stage";
-        std::string preview_rects;
-        constexpr float cx = 160.0f;
-        constexpr float cy = 105.0f;
-        constexpr float zoom = 2.0f;
-        if (is_sniper) {
-            preview_rects += "<div class='xh-rect' style='left:0px;top:104px;width:320px;height:1px;background-color:#000000a6;'></div>";
-            preview_rects += "<div class='xh-rect' style='left:159px;top:0px;width:1px;height:210px;background-color:#000000a6;'></div>";
-            if (!rects.empty()) {
-                const auto& c = rects.front().color;
-                const float dot_px = std::max(2.0f, root.value("sniperDotThickness", 1.0f) * 2.5f);
-                preview_rects += std::format(
-                    "<div class='xh-rect' style='left:{:.1f}px;top:{:.1f}px;width:{:.1f}px;height:{:.1f}px;background-color:#{:02x}{:02x}{:02x}{:02x};'></div>",
-                    cx - dot_px * 0.5f, cy - dot_px * 0.5f, dot_px, dot_px,
-                    int(std::lround(c[0] * 255)), int(std::lround(c[1] * 255)),
-                    int(std::lround(c[2] * 255)), int(std::lround(c[3] * 255)));
+        const auto chosen = std::ranges::find(xh_backgrounds_, menus_.ui_prefs_.crosshair_background,
+                                              &CrosshairBackground::id);
+        const auto& background = chosen == xh_backgrounds_.end() ? dark : *chosen;
+        const auto stage = [&](std::string_view stage_class, const CrosshairBackground& bg, std::string marks) {
+            const char* color = bg.id == "light" ? "es-stage-lit" : bg.id == "mid" ? "es-stage-mid" : "es-stage";
+            if (bg.first_person) {
+                return std::format("<div class='xh-stage {} {}'><div class='xh-map-image' "
+                                   "style='decorator:image(/{} fill);'></div>{}</div>",
+                                   stage_class, color, bg.asset, marks);
             }
-        } else {
-            for (const auto& r : rects) {
-                const float x = cx + r.bounds[0] * zoom;
-                const float y = cy + r.bounds[1] * zoom;
-                const float w = std::max(1.0f, (r.bounds[2] - r.bounds[0]) * zoom);
-                const float h = std::max(1.0f, (r.bounds[3] - r.bounds[1]) * zoom);
-                preview_rects += std::format(
-                    "<div class='xh-rect' style='left:{:.1f}px;top:{:.1f}px;width:{:.1f}px;height:{:.1f}px;background-color:#{:02x}{:02x}{:02x}{:02x};'></div>",
-                    x, y, w, h,
-                    int(std::lround(r.color[0] * 255)), int(std::lround(r.color[1] * 255)),
-                    int(std::lround(r.color[2] * 255)), int(std::lround(r.color[3] * 255)));
+            const auto art = bg.asset.empty() ? "" : std::format(" style='decorator:image(/{} cover);'", bg.asset);
+            return std::format("<div class='xh-stage {} {}'{}>{}</div>", stage_class, color, art, marks);
+        };
+        const auto map_switcher = [&](std::string_view id) {
+            std::string out = std::format(
+                "<div class='xh-maps'><button action='xh-bg-step' index='-1' class='es-control' aria-label='{}'>&lt;</button>"
+                "<select id='{}' field='xh-background' class='es-control' aria-label='{}'>",
+                t("Previous background"), id, t("Preview background"));
+            for (const auto& bg : xh_backgrounds_) {
+                out += std::format("<option value='{}' {}>{}</option>", markup(bg.id),
+                    bg.id == background.id ? "selected" : "", markup(t(bg.name)));
             }
-        }
-
-        // Preview of a saved VALORANT profile, drawn with the same crosshair renderer as the editor.
-        const auto profile_preview = [&](const nlohmann::json& config) {
-            av::CrosshairInput in;
-            in.stretch = 1.0f;
-            in.movement_error_px = xh_err_preview_ ? 8.0f : 0.0f;
-            in.firing_error_px = xh_err_preview_ ? 10.0f : 0.0f;
-            std::string out = std::format("<div class='xh-stage {}'><div class='xh-canvas'>", stage_cls);
-            for (const auto& r : av::crosshair_rects(config, in)) {
-                const float x = cx + r.bounds[0] * zoom;
-                const float y = cy + r.bounds[1] * zoom;
-                const float w = std::max(1.0f, (r.bounds[2] - r.bounds[0]) * zoom);
-                const float h = std::max(1.0f, (r.bounds[3] - r.bounds[1]) * zoom);
-                out += std::format(
-                    "<div class='xh-rect' style='left:{:.1f}px;top:{:.1f}px;width:{:.1f}px;height:{:.1f}px;background-color:#{:02x}{:02x}{:02x}{:02x};'></div>",
-                    x, y, w, h,
-                    int(std::lround(r.color[0] * 255)), int(std::lround(r.color[1] * 255)),
-                    int(std::lround(r.color[2] * 255)), int(std::lround(r.color[3] * 255)));
-            }
-            out += "</div></div>";
-            return out;
+            return out + std::format("</select><button action='xh-bg-step' index='1' class='es-control' "
+                                     "aria-label='{}'>&gt;</button></div>", t("Next background"));
         };
 
-        body += "<div class='st-columns st-media-columns'><div class='st-col'>";
-        body += std::format("<h2 class='st-section-title'>{}</h2>", t("Preview"));
-        body += std::format("<div class='xh-stage {}'><div class='xh-canvas'>{}</div></div>",
-                            stage_cls, preview_rects);
-        body += "<div class='st-seg' style='margin-bottom:10px;'>";
-        body += std::format("<button action='xh-bg' index='0' class='es-control {}'>{}</button>",
-                            xh_bg_ == 0 ? "es-red-wash" : "", t("Dark"));
-        body += std::format("<button action='xh-bg' index='1' class='es-control {}'>{}</button>",
-                            xh_bg_ == 1 ? "es-red-wash" : "", t("Mid"));
-        body += std::format("<button action='xh-bg' index='2' class='es-control {}'>{}</button>",
-                            xh_bg_ == 2 ? "es-red-wash" : "", t("Light"));
-        body += std::format("<button action='xh-err' class='es-control {}'>{}</button>",
-                            xh_err_preview_ ? "es-red-wash" : "", t("Error preview"));
-        body += "</div>";
-
-        const int inner_len = int(std::lround(cfg.value("innerLength", 6.0)));
-        const int inner_thk = int(std::lround(cfg.value("innerThickness", 2.0)));
-        const int inner_gap = int(std::lround(cfg.value("innerOffset", 3.0)));
-        const int outer_len = int(std::lround(cfg.value("outerLength", 2.0)));
-        const int outer_thk = int(std::lround(cfg.value("outerThickness", 2.0)));
-        const int outer_gap = int(std::lround(cfg.value("outerOffset", 10.0)));
-        body += std::format(
-            "<div class='xh-readout es-panel es-line es-soft'>"
-            "Inner: {} / {} / {} | Outer: {} / {} / {} | Dot: {}"
-            "</div>",
-            inner_len, inner_thk, inner_gap, outer_len, outer_thk, outer_gap,
-            cfg.value("centerDot", false) ? std::format("{:.0f}", cfg.value("centerDotThickness", 2.0)) : "Off");
-
-        body += "<div class='st-seg' style='margin-bottom:12px;'>";
-        for (const auto& [mode_id, mode_label] : {
-                 std::pair{"primary", "Primary"}, {"ads", "ADS"}, {"sniper", "Sniper"}}) {
-            body += std::format(
-                "<button action='xh-scope' field='{}' class='es-control {}'>{}</button>",
-                mode_id, xh_scope_ == mode_id ? "es-red-wash" : "", t(mode_label));
-        }
-        body += "</div>";
-        body += toggle_row("xh-root-toggle", "advancedOptions", "Use advanced options",
-                           root.value("advancedOptions", false));
-        body += toggle_row("xh-root-toggle", "adsUsePrimary", "Copy primary crosshair for ADS",
-                           root.value("adsUsePrimary", true));
-        body += toggle_row("xh-root-toggle", "primaryOnShotguns", "Use primary crosshair on shotguns",
-                           root.value("primaryOnShotguns", false));
-        body += toggle_row("xh-root-toggle", "fadeWithFiringError", "Fade crosshair with firing error",
-                           root.value("fadeWithFiringError", true));
-        body += toggle_row("xh-root-toggle", "showSpectatedCrosshair", "Show spectated crosshair",
-                           root.value("showSpectatedCrosshair", true));
-
-        std::string profiles;
-        if (local_sel >= 0) {
-            profiles += std::format("<h2 class='st-section-title st-section-gap'>{}</h2>",
-                                t("Saved crosshair"));
-            profiles += profile_preview(xh_local_profiles_[local_sel].profile.crosshair);
-            profiles += std::format(
-                "<div class='es-muted' style='font-size:12px;'>{}</div>",
-                markup(xh_local_profiles_[local_sel].profile.name));
-        }
-        profiles += "<div class='st-row'><span class='st-row-label es-text'>" +
-                t("Presets") + "</span><div class='st-seg'>";
-        for (unsigned i = 0; i < std::size(crosshair_presets); ++i) {
-            const auto& preset = crosshair_presets[i];
-            const auto values = preset_settings(preset);
-            const bool selected = xh_scope_ == "primary" &&
-                std::ranges::all_of(values.items(), [&](const auto& item) {
-                    const auto value = root.find(item.key());
-                    return value != root.end() && *value == item.value();
-                });
-            profiles += std::format(
-                "<button action='xh-preset' index='{}' class='es-control {}'>{}</button>",
-                i, selected ? "es-red-wash" : "", t(preset.name));
-        }
-        profiles += "</div></div>";
-
-        bool multi_account = false;
-        for (std::size_t i = 1; i < xh_local_profiles_.size(); ++i) {
-            if (xh_local_profiles_[i].account != xh_local_profiles_[i - 1].account) {
-                multi_account = true;
-                break;
-            }
-        }
-        profiles += std::format("<h2 class='st-section-title st-section-gap'>{}</h2>",
-                            t("Saved VALORANT crosshairs"));
-        if (xh_local_profiles_.empty()) {
-            profiles += "<p class='es-muted'>" + t("Your saved VALORANT crosshairs will show up here.") + "</p>";
+        std::string fixed = std::format("<label for='xh-local' class='st-section-title'>{}</label>",
+                                        t("Saved VALORANT crosshairs"));
+        const auto& profiles = xh_local_profiles_.profiles;
+        if (profiles.empty()) {
+            const auto status = xh_local_profiles_.status;
+            const char* message = status == LocalCrosshairStatus::missing_config
+                ? "VALORANT settings not found."
+                : status == LocalCrosshairStatus::no_profiles ? "No saved crosshairs for the last-used account."
+                : "Could not read the last-used account's crosshairs.";
+            fixed += std::format("<div class='xh-empty es-muted'>{}</div>", t(message));
         } else {
-            profiles += "<div class='xh-picker'>";
-            for (std::size_t i = 0; i < xh_local_profiles_.size(); ++i) {
-                const auto& entry = xh_local_profiles_[i];
-                std::string label = markup(entry.profile.name);
-                if (multi_account) {
-                    label += std::format("<span class='inline es-muted'> | {}</span>",
-                                         markup(entry.account.substr(0, 8)));
-                }
-                if (entry.profile.active) {
-                    label += std::format("<span class='inline es-red'> ({})</span>", t("active"));
-                }
-                profiles += std::format(
-                    "<button action='xh-local-pick' index='{}' class='xh-pick es-control {}'>{}</button>",
-                    i, int(i) == local_sel ? "es-red-wash" : "", label);
+            fixed += "<select id='xh-local' field='xh-local' class='es-control'>";
+            auto applied = std::ranges::find(profiles, root, &ValorantProfile::crosshair);
+            if (xh_local_choice_ >= 0 && std::size_t(xh_local_choice_) < profiles.size() &&
+                profiles[xh_local_choice_].crosshair == root) {
+                applied = profiles.begin() + xh_local_choice_;
             }
-            profiles += "</div>";
-            profiles += "<div class='st-row'><span class='st-row-label es-text'>" +
-                t("Selected profile") + "</span><div class='st-seg'>";
-            profiles += std::format(
-                "<button action='xh-local-apply' index='{}' class='es-primary' {}>{}</button>",
-                local_sel, local_sel < 0 ? "disabled" : "", t("Apply crosshair"));
-            profiles += "</div></div>";
+            if (applied == profiles.end()) {
+                fixed += std::format("<option value='' selected disabled>{}</option>", t("Choose a crosshair"));
+            }
+            for (std::size_t i = 0; i < profiles.size(); ++i) {
+                const auto& profile = profiles[i];
+                const bool selected = profiles.begin() + i == applied;
+                fixed += std::format(
+                    "<option value='{}' {}><div class='xh-option-preview'>{}</div>"
+                    "<span translate='no'>{}</span>{}</option>", i, selected ? "selected" : "",
+                    crosshair_preview(profile.crosshair, {}, .75f, 11.f), markup(profile.name),
+                    profile.active ? std::format("<span class='es-muted'> ({})</span>", t("Active in VALORANT")) : "");
+            }
+            fixed += "</select>";
         }
-        if (!xh_local_status_.empty()) {
-            profiles += std::format("<p class='es-amber'>{}</p>", markup(xh_local_status_));
-        }
-        profiles += "<div class='st-row'><span class='st-row-label es-text'>" +
-            t("Local profiles") + "</span><div class='st-seg'>";
-        profiles += std::format("<button action='xh-local-refresh' class='es-control'>{}</button>",
-                            t("Refresh"));
-        profiles += "</div></div>";
 
+        av::CrosshairInput preview;
+        preview.ads = xh_scope_ == "ads";
+        preview.scope = is_sniper ? 1.0f : 0.0f;
+        preview.movement_error_px = xh_err_preview_ ? 8.0f : 0.0f;
+        preview.firing_error_px = xh_err_preview_ ? 10.0f : 0.0f;
+        preview.fade = xh_err_preview_ ? .5f : 0.f;
+        const std::string scope_lines = is_sniper ? "<div class='xh-scope-v'></div><div class='xh-scope-h'></div>" : "";
+        // The scope shader uses the geometry's dot color and sizes the disc separately.
+        float dot_scale = 1.f;
         if (is_sniper) {
-            body += std::format("<h2 class='st-section-title'>{}</h2>", t("Sniper scope"));
+            const float thickness = root.value("advancedOptions", false)
+                ? std::clamp(root.value("sniperDotThickness", 1.f), 0.f, 4.f) : 1.f;
+            dot_scale = thickness * 720.f * (12.f / 1080.f);
+        }
+        fixed += stage("xh-live", background, scope_lines + crosshair_preview(root, preview, dot_scale));
+        fixed += map_switcher("xh-map");
+        fixed += std::format(
+            "<div class='xh-toolbar'>"
+            "<button action='xh-err' class='es-control {}' aria-pressed='{}'>{}</button>"
+            "<button id='xh-pro' action='xh-pro' class='es-control'>{}</button>"
+            "<button action='xh-undo' class='es-control' {}>{}</button></div>",
+            xh_err_preview_ ? "es-red-wash" : "", xh_err_preview_ ? "true" : "false", t("Error preview"),
+            t("Pro crosshairs"), xh_undo_ ? "" : "disabled", t("Undo"));
+        const auto code_hint = markup(t("Paste a crosshair code"));
+        fixed += std::format(
+            "<div class='xh-toolbar xh-code-toolbar'><div class='xh-code-entry'>"
+            "<input id='xh-code' field='xh-code' type='text' maxlength='2048' "
+            "class='es-control' aria-label='{}' value='{}'/>"
+            "<span class='xh-code-hint es-muted' aria-hidden='true'>{}</span></div>"
+            "<div class='xh-toolbar'><button action='xh-import-code' class='es-control'>{}</button>"
+            "<button action='xh-copy-code' class='es-control'>{}</button></div></div>"
+            "<div class='es-muted' aria-live='polite'>{}</div>",
+            code_hint, markup(xh_code_), code_hint, t("Import code"), t("Copy code"), t(xh_status_));
+        set_text_if_changed(*xh_fixed, fixed);
+
+        const bool pro_was_open = xh_dialog->IsClassSet("is-open");
+        xh_dialog->SetClass("is-open", xh_pro_open_);
+        if (xh_pro_open_) {
+            set_text(document_, "xh-pro-title", t("Pro crosshairs"));
+            set_text(document_, "xh-pro-close", t("Close"));
+            auto* search = document_->GetElementById("xh-search");
+            search->SetAttribute("aria-label", t("Search crosshairs"));
+            search->SetAttribute("placeholder", t("Search crosshairs"));
+            if (!pro_was_open) {
+                static_cast<Rml::ElementFormControl*>(search)->SetValue(xh_search_);
+                search->Focus();
+            }
+            set_text_if_changed(*document_->GetElementById("xh-pro-maps"), map_switcher("xh-pro-map"));
+            set_text(document_, "xh-pro-status", t(xh_pro_status_));
+            const auto query = fold_search(xh_search_);
+            const auto current_code = encode_crosshair_code(root);
+            std::string cards;
+            for (const bool popular : {true, false}) {
+                std::string group;
+                for (std::size_t i = 0; i < std::size(crosshair_presets); ++i) {
+                    const auto& preset = crosshair_presets[i];
+                    const bool is_popular = preset.tag.empty() || preset.tag == "Free agent";
+                    const auto name_and_tag = fold_search(std::format("{} {}", preset.name, preset.tag));
+                    if (popular != is_popular || name_and_tag.find(query) == std::string::npos) {
+                        continue;
+                    }
+                    const auto config = decode_crosshair_code(preset.code);
+                    if (!config) continue;
+                    const bool active = encode_crosshair_code(*config) == current_code;
+                    group += std::format(
+                        "<div class='xh-pro-card'><div class='xh-pro-name'><strong translate='no'>{}</strong><span class='es-muted'>{}</span>"
+                        "</div><div class='xh-pro-views'>{}{}</div><div class='xh-toolbar'>"
+                        "<button action='xh-preset' index='{}' class='es-control {}' {}>{}</button>"
+                        "<button action='xh-preset-copy' index='{}' class='es-control'>{}</button></div></div>",
+                        markup(preset.name), preset.tag.empty() ? t("Community") : markup(preset.tag),
+                        stage("xh-pro-reticle", dark, crosshair_preview(*config, {})),
+                        stage("xh-pro-scene", background, crosshair_preview(*config, {})),
+                        i, active ? "es-red-wash" : "", active ? "disabled" : "",
+                        t(active ? "In use" : "Use"), i, t("Copy code"));
+                }
+                if (!group.empty()) cards += std::format("<h3 class='st-section-title'>{}</h3><div class='xh-pro-grid'>{}</div>",
+                                                         t(popular ? "Popular" : "Pros"), group);
+            }
+            if (cards.empty()) cards = "<p class='es-muted'>" + t("No matching crosshairs.") + "</p>";
+            set_text_if_changed(*document_->GetElementById("xh-pro-list"), cards);
+        }
+        body += "<div class='xh-toolbar xh-groups'>";
+        for (const auto& [id, label] : {std::pair{"primary", "Primary"}, {"ads", "ADS"},
+                                      {"sniper", "Sniper"}, {"general", "General"}}) {
+            body += std::format("<button action='xh-scope' field='{}' class='es-control {}' aria-pressed='{}'>{}</button>",
+                                id, xh_scope_ == id ? "es-red-wash" : "",
+                                xh_scope_ == id ? "true" : "false", t(label));
+        }
+        body += "</div>";
+        if (xh_scope_ == "general") {
+            body += toggle_row("xh-root-toggle", "advancedOptions", "Use advanced options",
+                               root.value("advancedOptions", false));
+            body += toggle_row("xh-root-toggle", "adsUsePrimary", "Copy primary crosshair for ADS",
+                               root.value("adsUsePrimary", true));
+            body += toggle_row("xh-root-toggle", "primaryOnShotguns", "Use primary crosshair on shotguns",
+                               root.value("primaryOnShotguns", false));
+            body += toggle_row("xh-root-toggle", "fadeWithFiringError", "Fade crosshair with firing error",
+                               root.value("fadeWithFiringError", true));
+            body += toggle_row("xh-root-toggle", "showSpectatedCrosshair", "Show spectated crosshair",
+                               root.value("showSpectatedCrosshair", true));
+        } else if (is_sniper) {
+            if (!root.value("advancedOptions", false)) {
+                body += "<p class='es-muted'>" + t("Turn on Advanced options to preview your sniper settings.") + "</p>";
+            }
             body += toggle_row("xh-root-toggle", "sniperCenterDot", "Center dot",
                                root.value("sniperCenterDot", true));
             const int s_color = std::clamp(root.value("sniperColorIndex", 7), 0, 8);
@@ -674,11 +702,9 @@ void PlayerScreens::update_settings()
             if (editing_ads && (!root.value("advancedOptions", false) || root.value("adsUsePrimary", true))) {
                 body += std::format(
                     "<div class='st-row es-amber'><span>{}</span></div>",
-                    t("Turn on Advanced options and turn off Copy primary crosshair to customize ADS independently."));
+                    t("Turn on Advanced options and turn off Copy primary crosshair to preview your ADS settings."));
             }
             const int color_idx = std::clamp(cfg.value("colorIndex", 0), 0, 8);
-            body += std::format("<h2 class='st-section-title'>{}</h2>",
-                                t(editing_ads ? "ADS crosshair" : "General"));
             body += "<div class='st-row'><span class='st-row-label es-text'>" +
                     t("Crosshair color") + "</span><div class='st-seg'>";
             for (int i = 0; i < int(xh_colors.size()); ++i) {
@@ -751,12 +777,9 @@ void PlayerScreens::update_settings()
                                std::format("{:.2f}", cfg.value(p + "FiringErrorScale", 1.0)), -0.25, 0.25);
                 return out;
             };
-            body += "</div><div class='st-col'>";
             body += line_section("inner", "Inner lines", 6.0, 0.8, 3.0, false);
             body += line_section("outer", "Outer lines", 2.0, 0.35, 10.0, true);
         }
-        if (is_sniper) body += "</div><div class='st-col'>";
-        body += profiles + "</div></div>";
     } else if (active_tab == 2) {
         body += std::format("<div class='st-columns st-media-columns'><div class='st-col'><h2 class='st-section-title'>{}</h2>",
                             t("Controls"));
@@ -840,17 +863,6 @@ void PlayerScreens::update_settings()
     } else if (active_tab == 3) {
         body += "<div class='st-columns st-media-columns'><div class='st-col'>";
         body += std::format("<h2 class='st-section-title'>{}</h2>", t("Video"));
-        body += std::format(
-            "<div class='st-row'>"
-            "<span class='st-row-label es-text'>{}</span>"
-            "<div class='st-seg'>"
-            "<button action='vid-rml' index='1' class='es-control {}'>RmlUi</button>"
-            "<button action='vid-rml' index='0' class='es-control {}'>ImGui</button>"
-            "</div></div>",
-            t("Menu interface"),
-            menus_.use_rml_ ? "es-red-wash" : "",
-            !menus_.use_rml_ ? "es-red-wash" : "");
-
         const auto video_label = [&](const char* label, const char* hint = nullptr) {
             if (!hint) {
                 return std::format("<span class='st-row-label es-text'>{}</span>", t(label));
@@ -1358,7 +1370,7 @@ void PlayerScreens::update_settings()
     import_dialog->SetClass("is-open", openvaim_import_open_);
     if (openvaim_import_open_) {
         set_text(document_, "ov-title", t("Import OpenVAIM settings"));
-        set_text(document_, "ov-close", t("Close"));
+        document_->GetElementById("ov-close")->SetAttribute("aria-label", t("Close"));
         std::string report;
         if (!openvaim_status_.empty()) report += "<p class='es-soft'>" + t(openvaim_status_) + "</p>";
         if (openvaim_preview_ && openvaim_preview_->found && openvaim_status_.empty()) {
@@ -1556,7 +1568,8 @@ bool PlayerScreens::handle_settings_action(const std::string& action, Rml::Eleme
     }
     if (action == "chat-reset" || action == "chat-reset-cancel" || action == "chat-reset-confirm") {
         if (action == "chat-reset-confirm" && chat_reset_confirm_) {
-            const ChatSettings defaults;
+            ChatSettings defaults;
+            defaults.animate_names = !ui_reduced_motion();
             for (const auto& option : chat_options) s.chat.*option.value = defaults.*option.value;
             s.chat.presets = defaults.presets;
             s.keep_match_chat_visible = false;
@@ -1706,37 +1719,61 @@ bool PlayerScreens::handle_settings_action(const std::string& action, Rml::Eleme
         }
         return true;
     }
-    if (action == "xh-bg" && index >= 0 && index <= 2) {
-        xh_bg_ = index;
+    if (action == "xh-bg-step" && !xh_backgrounds_.empty()) {
+        auto current = std::ranges::find(xh_backgrounds_, menus_.ui_prefs_.crosshair_background,
+                                         &CrosshairBackground::id);
+        if (current == xh_backgrounds_.end()) {
+            current = std::ranges::find(xh_backgrounds_, "dark", &CrosshairBackground::id);
+        }
+        const int size = static_cast<int>(xh_backgrounds_.size());
+        const int i = int(current - xh_backgrounds_.begin());
+        menus_.ui_prefs_.crosshair_background = xh_backgrounds_[(i + index + size) % size].id;
+        menus_.save_ui_prefs();
         return true;
     }
     if (action == "xh-err") {
         xh_err_preview_ = !xh_err_preview_;
         return true;
     }
-    if (action == "xh-local-pick" && index >= 0 &&
-        std::size_t(index) < xh_local_profiles_.size()) {
-        xh_local_selected_ = index;
+    if (action == "xh-pro") {
+        xh_pro_open_ = true;
+        xh_search_.clear();
+        xh_pro_status_.clear();
         return true;
     }
-    if (action == "xh-local-refresh") {
-        xh_local_loaded_ = false;
-        return true;
-    }
-    if (action == "xh-local-apply" && index >= 0 &&
-        std::size_t(index) < xh_local_profiles_.size()) {
-        s.crosshair = xh_local_profiles_[index].profile.crosshair;
-        xh_scope_ = "primary";
+    if (action == "xh-pro-close") return close_crosshair_picker();
+    if (action == "xh-undo" && xh_undo_.restore(s.crosshair)) {
         num_edit_field_.clear();
+        xh_status_ = "Crosshair restored.";
         menus_.save();
         return true;
     }
-    if (action == "xh-preset" && index >= 0 && unsigned(index) < std::size(crosshair_presets)) {
-        s.crosshair.update(preset_settings(crosshair_presets[index]));
-        xh_scope_ = "primary";
-        num_edit_field_.clear();
-        menus_.save();
+    if (action == "xh-copy-code") {
+        Rml::GetSystemInterface()->SetClipboardText(encode_crosshair_code(s.crosshair));
+        xh_status_ = "Crosshair code copied.";
         return true;
+    }
+    if (action == "xh-import-code") {
+        if (auto code = decode_crosshair_code(xh_code_)) {
+            apply_crosshair(std::move(*code));
+            xh_status_ = "Crosshair imported.";
+        } else {
+            xh_status_ = "Enter a valid VALORANT crosshair code.";
+        }
+        return true;
+    }
+    if (index >= 0 && unsigned(index) < std::size(crosshair_presets)) {
+        const auto& preset = crosshair_presets[index];
+        if (action == "xh-preset-copy") {
+            Rml::GetSystemInterface()->SetClipboardText(std::string(preset.code));
+            xh_pro_status_ = "Crosshair code copied.";
+            return true;
+        }
+        if (action == "xh-preset") {
+            if (auto code = decode_crosshair_code(preset.code)) apply_crosshair(std::move(*code));
+            close_crosshair_picker();
+            return true;
+        }
     }
     if (action == "xh-scope" && !field.empty()) {
         xh_scope_ = field;
@@ -1771,11 +1808,6 @@ bool PlayerScreens::handle_settings_action(const std::string& action, Rml::Eleme
     if (action == "kb-bind" && !field.empty() && (index == 0 || index == 1)) {
         menus_.binding_ = field;
         menus_.bind_slot_ = static_cast<unsigned>(index);
-        return true;
-    }
-    if (action == "vid-rml" && (index == 0 || index == 1)) {
-        menus_.use_rml_ = (index == 1);
-        menus_.save_menu_backend();
         return true;
     }
     if (action == "vid-competitive-low") {
@@ -2102,6 +2134,10 @@ bool PlayerScreens::handle_settings_action(const std::string& action, Rml::Eleme
         }
         return true;
     }
+    if (action == "welcome-open") {
+        open_welcome(false, false);
+        return true;
+    }
     if (action == "vi-open") {
         openvaim_import_open_ = false;
         openvaim_preview_.reset();
@@ -2111,6 +2147,25 @@ bool PlayerScreens::handle_settings_action(const std::string& action, Rml::Eleme
     return false;
 }
 
+void PlayerScreens::apply_crosshair(nlohmann::json crosshair)
+{
+    if (!xh_undo_.apply(menus_.settings_.crosshair, std::move(crosshair))) return;
+    xh_scope_ = "primary";
+    xh_status_.clear();
+    num_edit_field_.clear();
+    menus_.save();
+}
+
+bool PlayerScreens::close_crosshair_picker()
+{
+    if (!xh_pro_open_) return false;
+    xh_pro_open_ = false;
+    document_->GetElementById("xh-pro-dialog")->SetClass("is-open", false);
+    if (auto* button = document_->GetElementById("xh-pro")) button->Focus();
+    update_ = true;
+    return true;
+}
+
 void PlayerScreens::handle_input_commit(Rml::Element* element, bool blur_only)
 {
     if (!element) {
@@ -2118,11 +2173,44 @@ void PlayerScreens::handle_input_commit(Rml::Element* element, bool blur_only)
     }
     const std::string field = element->GetAttribute<Rml::String>("field", {});
     if (element->GetTagName() != "input" &&
-        !(element->GetTagName() == "select" && field.starts_with("tracer:"))) return;
+        !(element->GetTagName() == "select" && (field.starts_with("tracer:") ||
+            field == "xh-background" || field == "xh-local"))) return;
     auto* control = dynamic_cast<Rml::ElementFormControl*>(element);
     const std::string raw = control ? control->GetValue()
                                     : element->GetAttribute<Rml::String>("value", {});
     if (field.empty()) {
+        return;
+    }
+    if (field == "xh-search") {
+        xh_search_ = raw;
+        update_ = true;
+        return;
+    }
+    if (field == "xh-code") {
+        xh_code_ = raw;
+        if (!blur_only) {
+            handle_settings_action("xh-import-code", element);
+            update_ = true;
+        }
+        return;
+    }
+    if (field == "xh-background") {
+        if (std::ranges::find(xh_backgrounds_, raw, &CrosshairBackground::id)
+            != xh_backgrounds_.end() && raw != menus_.ui_prefs_.crosshair_background) {
+            menus_.ui_prefs_.crosshair_background = raw;
+            menus_.save_ui_prefs();
+            update_ = true;
+        }
+        return;
+    }
+    if (field == "xh-local") {
+        double index{};
+        if (parse_double(raw, index) && index >= 0 && index < xh_local_profiles_.profiles.size() &&
+            std::floor(index) == index) {
+            xh_local_choice_ = static_cast<int>(index);
+            apply_crosshair(xh_local_profiles_.profiles[xh_local_choice_].crosshair);
+            update_ = true;
+        }
         return;
     }
     if (field == "chat-preset") {

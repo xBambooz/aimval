@@ -8,7 +8,9 @@ namespace av::net {
 
 inline constexpr std::size_t moveRedundancy = 4;
 inline constexpr Tick maxMoveLead = tickRate;
-inline constexpr std::uint32_t reloadButton = 1u << 3; // One-tick request.
+inline constexpr std::uint32_t reloadButton = 1u << 25; // One-tick request.
+// 0.3.1 sends use and reload on this one bit. Only the wire uses it.
+inline constexpr std::uint32_t useReloadWireButton = 1u << 3;
 inline constexpr std::uint32_t aimButton = 1u << 4;
 inline constexpr std::uint32_t alternateButton = 1u << 5;
 inline constexpr std::uint32_t slotButtons = 3u << 6;
@@ -102,6 +104,7 @@ inline constexpr std::uint64_t shotAimCapability = 1;
 [[nodiscard]] std::string encode_moves(const MoveBatch& batch);
 [[nodiscard]] std::optional<MoveBatch> decode_moves(Reader& body);
 [[nodiscard]] sim::PlayerInput held_move(sim::PlayerInput input);
+[[nodiscard]] sim::PlayerInput move_for_gap(sim::PlayerInput held, Tick now);
 
 class MoveQueue {
 public:

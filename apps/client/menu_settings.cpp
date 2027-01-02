@@ -190,9 +190,6 @@ void Menus::settings_page(double fov, bool reflex_available)
             ImGui::EndTabItem();
         }
         if (ImGui::BeginTabItem("Video", nullptr, tab(2))) {
-            if (ImGui::Checkbox("RmlUi menus", &use_rml_)) {
-                save_menu_backend();
-            }
             if (ImGui::Button("Apply VALORANT Competitive Low")) {
                 apply_competitive_low_profile(settings_);
                 changed = true;

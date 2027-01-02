@@ -1012,14 +1012,12 @@ unsigned Mixer::active_voices() const
     return count;
 }
 
-void Mixer::stop()
+void Mixer::stop(bool keep_ambience)
 {
     for (auto& voice : state_->voices) {
         voice.reset();
     }
-    for (auto& voice : state_->ambience) {
-        voice.reset();
-    }
+    if (!keep_ambience) stop(VoiceGroup::ambience);
     state_->outdoor.clear = state_->enclosed.clear = true;
 }
 

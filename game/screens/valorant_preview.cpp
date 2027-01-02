@@ -106,7 +106,15 @@ PlayerSettings undo_valorant_import(const fs::path& settings_path, const PlayerS
     if (backup.empty() || !fs::is_regular_file(backup, ec)) {
         throw std::runtime_error("No import backup is available to undo.");
     }
-    const auto restored = load_player_settings(backup, defaults);
+    auto restored = load_player_settings(backup, defaults);
+    // An import backup predates any guide shown since that import.
+    try {
+        const auto current = load_player_settings(settings_path, defaults);
+        restored.welcome_seen = current.welcome_seen;
+        restored.welcome_news_version = current.welcome_news_version;
+    } catch (const std::exception&) {
+        // Undo can also recover an unreadable current settings file.
+    }
     save_player_settings(settings_path, restored);
     fs::remove(backup, ec);
     return restored;

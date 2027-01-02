@@ -657,6 +657,18 @@ void repair_test(const fs::path& fixture, std::wstring_view server) {
                 WaitForSingleObject(stand_in.process.get(), 0) == WAIT_TIMEOUT,
             "Update now must start the import while the stand-in is still running");
     stand_in.close();
+
+    // Setup closed mid import once left this process running, and every later install failed on it.
+    const auto abandoned = versions / L".staging" / L"aimval_import.exe";
+    fs::create_directories(abandoned.parent_path());
+    fs::copy_file(executable(), abandoned, fs::copy_options::overwrite_existing);
+    stand_in.start(abandoned);
+    fs::remove(versions / installed(options).slot / L"aimval_import.exe");
+    apply();
+    require(WaitForSingleObject(stand_in.process.get(), 0) == WAIT_OBJECT_0,
+            "An abandoned importer must be stopped before its file is replaced");
+    require(fs::is_regular_file(versions / installed(options).slot / L"aimval_import.exe"),
+            "The install must finish after an abandoned importer");
 }
 
 void resume_test(const fs::path& fixture, std::wstring_view server) {
@@ -1416,6 +1428,13 @@ void launcher_control_test() {
         require(!player_header.show_channel && player_header.logs_left + 96 == 506,
                 "Without Dev access the channel picker is hidden and Copy logs is aligned to the right");
     }
+    const auto live_version = launcher_header_layout(false, true, true);
+    const auto dev_version = launcher_header_layout(true, true, true);
+    require(live_version.account_top > 55 && live_version.logs_top == 20,
+            "The Live title version has room beside the wordmark and Copy logs stays at the top");
+    require(dev_version.account_top == dev_version.logs_top && dev_version.logs_top > 55 &&
+            dev_version.account_left + dev_version.account_width < dev_version.logs_left,
+            "The Dev title version has room beside the wordmark and its lower buttons do not overlap");
     Options fixture{.server = L"http://127.0.0.1:1/", .test = true};
     require(!has_dev_access(fixture), "A loopback server alone cannot grant Dev access");
     fixture.fixture_dev_access = [] { return true; };
@@ -1435,6 +1454,23 @@ void launcher_control_test() {
     require(legacy.text(130).find(L"2 files ready    Finished ascent") != std::wstring::npos,
             "Count both reused and rebuilt files");
 
+    for (const double frame : {1.0 / 30, 1.0 / 240}) {
+        Glide glide;
+        glide.target = 1;
+        double last = 0;
+        for (double time = 0; time < .1; time += frame) {
+            glide.step(frame, .35, .004);
+            require(glide.value >= last && glide.value < 1, "Glide opens without overshoot");
+            last = glide.value;
+        }
+        const double speed = glide.speed;
+        glide.target = 0;
+        glide.step(.0001, .35, .004);
+        require(std::abs(glide.value - last) < .01 && glide.speed > speed * .9,
+                "A reversed glide keeps its position and speed");
+        for (double time = 0; time < 1; time += frame) glide.step(frame, .35, .004);
+        require(!glide.moving() && glide.value == 0, "Glide settles exactly on its target");
+    }
     ProgressDisplay progress;
     require(progress.sample(1) < 0, "Progress starts indeterminate");
     progress.update(40, 1000, true);

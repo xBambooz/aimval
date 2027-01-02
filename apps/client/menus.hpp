@@ -4,6 +4,7 @@
 #include <map>
 
 #include "av/sim/buy_menu.hpp"
+#include "av/net/deathmatch_phase.hpp"
 #include "av/sim/studio.hpp"
 
 #include "player_settings.hpp"
@@ -51,7 +52,7 @@ enum class Screen { drills, settings, collection, calibration, agent_picker, cre
                     servers, combat_report, match_overlay, buy_menu, duel_summary, server_agent_picker };
 enum class MenuAction { none, start, resume, finish, leave, quit, connect, update_restart, swap_agent };
 enum class MatchOverlayAction {
-    none, resume, settings, leave, pause, unpause, change_map, back_to_lobby, end_session,
+    none, resume, settings, collection, collection_back, leave, pause, unpause, change_map, back_to_lobby, end_session,
     report_server, skip, flag_stuck, flag_seen, flag_angle, flag_other, spectate, play, practice_agent
 };
 
@@ -205,7 +206,10 @@ struct DrillResult {
 class PlayerScreens;
 
 // Whether the VALORANT import opens over the lobby on this run.
-enum class StartupImport { off, launch, capture, capture_preview };
+enum class StartupImport {
+    off, new_player, returning_player, capture, capture_preview,
+    welcome_news, welcome_online, welcome_tips, welcome_import
+};
 
 struct BuyState {
     std::string gun{"vandal"};
@@ -215,12 +219,13 @@ struct BuyState {
     std::string carry;
     std::string notice;
     std::string key{"B"};
-    bool deathmatch = false;
+    bool deathmatch = false, guns_only = false;
+    av::net::DeathmatchPhase deathmatch_phase = av::net::DeathmatchPhase::any;
     bool operator==(const BuyState& other) const
     {
         return gun == other.gun && armor == other.armor && carry == other.carry
             && notice == other.notice && key == other.key && deathmatch == other.deathmatch
-            && original.gun == other.original.gun
+            && guns_only == other.guns_only && deathmatch_phase == other.deathmatch_phase && original.gun == other.original.gun
             && original.armor == other.original.armor;
     }
 };
@@ -288,6 +293,9 @@ public:
     bool cancel_host_map_picker() { return host_map_picker_open_.exchange(false); }
     [[nodiscard]] bool match_settings() const { return match_settings_.load(); }
     void open_match_settings();
+    bool match_collection() const { return match_overlay_.collection; }
+    bool open_match_collection();
+    void return_from_collection();
     void return_from_settings();
     void draw_match_overlay(const av::D3D11Renderer&, double fov, bool reflex_available);
     void open_buy_menu();
@@ -331,6 +339,7 @@ public:
     void request_chat_servers(nlohmann::json& request, const LobbyChat& history) const;
     void finish_chat_report(const MatchChatMessage& message);
     void publish_chat_view(ChatHudView& view, int length);
+    [[nodiscard]] NameGradient supporter_gradient() const { return gradient_; }
     void count_chat_unread(MatchChatScope scope, int count);
     void remember_chat_authors(const LobbyChat& history, LobbyChat::Added added);
     std::vector<ChatLiveServer> chat_servers;
@@ -416,6 +425,7 @@ public:
         save_ui_prefs();
     }
     std::function<bool(const std::string&, const std::string&, std::string)> try_practice_skin;
+    std::function<void(const std::string&)> match_collection_agent;
     const CombatReport& combat_report() const { return combat_report_; }
     void set_combat_report(CombatReport value) { combat_report_ = std::move(value); }
     void duel_summary(av::sim::DuelSessionSummary value) { duel_summary_ = std::move(value); }
@@ -499,7 +509,6 @@ private:
     static bool button(const char* text, float width = 120, bool primary = false);
     void save();
     void save_ui_prefs();
-    void save_menu_backend();
     MenuAction drill_list();
     void settings_page(double fov, bool reflex_available);
     void keybinds();
@@ -509,6 +518,7 @@ private:
     bool send_home_chat(MatchChatMessage message, bool request_people = true);
     void account_request(nlohmann::json body, std::string revoke = {});
     struct HomeStanding { std::string name, avatar_key, avatar; std::uint64_t wins{}; };
+    static std::string standing_avatar_key(const nlohmann::json& row);
     std::future<std::vector<HomeStanding>> fetch_home_standings() const;
     static std::vector<HomeStanding> cache_home_avatars(std::vector<HomeStanding> rows);
     std::string cached_account_discord_avatar() const;
@@ -573,6 +583,8 @@ private:
         std::vector<av::sim::DuelSceneRecord> history;
     };
     directory::Probes probes_;
+    std::stop_source duel_probe_stop_;
+    std::future<directory::Probes> duel_probe_request_;
     std::future<DuelPanelUpdate> duel_list_request_;
     home_social::GlobalFeed home_global_feed_;
     std::future<nlohmann::json> home_count_request_, home_chat_request_;
@@ -585,6 +597,7 @@ private:
     std::size_t home_private_unread_{};
     bool home_whisper_waiting_{};
     DuelAccount account_;
+    NameGradients standings_styles_;
     AccountProfile account_profile_;
     bool account_panel_open_{};
     std::string account_status_;
@@ -644,6 +657,12 @@ private:
     void switch_chat_scope(MatchChatScope scope);
     void submit_chat_draft();
     bool match_chat_settings_open_{};
+    bool supporter_{}, gradient_open_{}, gradient_dragging_{};
+    int gradient_point_{};
+    NameGradient gradient_{}, gradient_draft_{name_gradient_presets[0]};
+    std::optional<NameGradient> pending_gradient_;
+    ChatRect gradient_wheel_;
+    std::string gradient_error_;
     std::mutex chat_settings_viewport_mutex_;
     ChatSettingsViewport chat_settings_viewport_;
     ChatHudLayout chat_layout_;
@@ -658,7 +677,7 @@ private:
     std::string chat_join_code_;
     std::chrono::steady_clock::time_point chat_join_until_{};
     bool chat_report_confirm_{};
-    bool chat_mouse(unsigned message, WPARAM wp, LPARAM lp);
+    bool chat_mouse(unsigned message, WPARAM wp, LPARAM lp, bool history_only = false);
     std::string paste_chat() const;
     void copy_chat(std::string_view text) const;
     void click_chat(ChatHit hit);

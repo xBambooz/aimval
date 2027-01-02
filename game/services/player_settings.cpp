@@ -215,6 +215,8 @@ PlayerSettings load_player_settings(const fs::path& path, PlayerSettings value)
         return value;
     }
     const auto doc = av::read_json(path);
+    read(doc, "welcomeSeen", value.welcome_seen);
+    read(doc, "welcomeNewsVersion", value.welcome_news_version);
     read_range(doc, "sensitivity", value.sensitivity, .001, 10.);
     read_range(doc, "ads", value.ads, .01, 10.);
     read_range(doc, "scope", value.scope, .01, 10.);
@@ -588,6 +590,7 @@ void save_player_settings(const fs::path& path, const PlayerSettings& value)
         {"movementRuleset", value.movement_ruleset},
         {"kayoTint", value.kayo_tint},
         {"enemy_highlight", value.enemy_highlight},
+        {"welcomeSeen", value.welcome_seen}, {"welcomeNewsVersion", value.welcome_news_version},
         {"favorites", value.favorites}, {"crosshair", value.crosshair}, {"binds", value.binds},
         {"drillLoadouts", value.drill_loadouts},
     };

@@ -29,7 +29,7 @@ public:
     }
     // A new Duel scene: same as reset, but a weapon that stays in hand keeps its equip age, so
     // the client does not replay the equip. Returns true when the held weapon changed.
-    bool rearm(std::string_view weapon);
+    bool rearm(std::string_view weapon, bool keepMelee = false);
     bool select(int slot);
     void aim(std::uint32_t buttons);
     void refill_kit_weapon() { gun_.magazine = weapon().magazineSize; }

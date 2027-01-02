@@ -1,5 +1,7 @@
 #pragma once
 
+#include "av/core/player_name.hpp"
+
 #include "client.hpp"
 #include "map_load_identity.hpp"
 #include "drill_session.hpp"
@@ -9,11 +11,13 @@
 #include "snapshot_sight_smokes.hpp"
 #include "killfeed.hpp"
 #include "match_title.hpp"
+#include "opponent_found.hpp"
 #include "duel_scoreboard.hpp"
 #include "scoreboard.hpp"
 #include "av/input/raw_input.hpp"
 #include "av/net/client.hpp"
 #include "av/net/client_types.hpp"
+#include "av/net/deathmatch_phase.hpp"
 #include "av/net/smokes.hpp"
 #include "av/net/udp_socket.hpp"
 #include "viewmodel/procedural.hpp"
@@ -107,6 +111,8 @@ public:
               DrillAudio* audio = nullptr,
               const DisplayedDuelTarget* displayed_target = nullptr);
     void set_roster_jump(bool jump) { roster_jump_ = jump; }
+    void note_arena_activity() { arena_activity_ = client_.in_arena(); }
+    void note_range_activity(const av::InputSample&, const PlayerSettings&);
     void set_observed_handedness(bool left_handed) { observed_left_handed_ = left_handed; }
     // Dev aid (--auto-walk): a held move direction that replaces the bound keys.
     void set_auto_move(int forward, int strafe) { auto_move_ = {forward, strafe}; }
@@ -167,6 +173,12 @@ public:
     [[nodiscard]] std::string opponent_label() const
     {
         if (connection_.bot) return killfeed::duel_bot_name(connection_.bot_rank);
+        if (client_.in_arena()) {
+            const auto& latest = client_.latest();
+            if (latest.arenaWaiting && latest.duel && !client_.watching())
+                return killfeed::duel_bot_name("gold");
+            return std::string(client_.player_name(latest.players[1 - client_.seat()].id));
+        }
         return opponent_name_;
     }
     [[nodiscard]] const std::string& weapon() const { return loadout_.weapon().id; }
@@ -177,7 +189,24 @@ public:
     [[nodiscard]] double weapon_reload_seconds(std::string_view id) const;
     [[nodiscard]] double weapon_equip_seconds(int slot, std::string_view id) const;
     void set_opponent_name(std::string name) { opponent_name_ = std::move(name); }
-    void set_own_name(std::string name) { own_name_ = std::move(name); }
+    [[nodiscard]] bool waiting_for_opponent() const
+    {
+        const auto& snapshot = client_.latest();
+        const bool waiting = snapshot.arenaWaiting || !snapshot.duel ||
+            snapshot.duel->phase == av::net::DuelPhase::waiting;
+        return waiting;
+    }
+    enum class WaitingRangeView { match, loading, range };
+    [[nodiscard]] static bool has_waiting_range(std::string_view mode);
+    [[nodiscard]] WaitingRangeView waiting_range_view(bool prepared) const;
+    [[nodiscard]] bool can_run_waiting_range() const
+    {
+        return waiting_range_view(true) == WaitingRangeView::range;
+    }
+    void set_own_name(std::string_view name)
+    {
+        if (name != own_name_) own_name_ = av::player_name_for_wire(name);
+    }
     void set_duel_agents(std::string_view own, std::string_view enemy)
     {
         if (!own.empty() && own != *duel_own_agent_)
@@ -314,12 +343,14 @@ public:
     void skip_scene() { client_.duel_control(av::net::DuelControl::skip); }
     void flag_scene(av::net::DuelFlagReason reason);
     // A Duel is loaded and accepts loadout changes.
+    [[nodiscard]] av::net::DeathmatchPhaseState deathmatch_phase_state() const;
+    [[nodiscard]] bool waiting_to_buy() const;
     [[nodiscard]] bool can_buy() const
     {
         const auto& duel = client_.latest().duel;
-        return !client_.watching() && duel && av::net::duel_buy_phase(duel->phase);
+        return waiting_to_buy() || (!client_.watching() && duel && av::net::duel_buy_phase(duel->phase));
     }
-    void buy_weapon(std::string_view weapon) { client_.buy_weapon(weapon); }
+    void buy_weapon(std::string_view weapon);
     void buy_armor(std::string_view kind)
     {
         client_.buy_armor(kind);
@@ -329,6 +360,9 @@ public:
 
 private:
     std::string bought_armor_;
+    std::string waiting_purchase_;
+    bool arena_activity_ = false;
+    av::net::Tick arena_activity_sent_ = 0;
     [[nodiscard]] const av::sim::WeaponDefinition* observed_weapon(const av::net::ObservedSample&) const;
     void reconcile_weapon(const av::net::Snapshot&, const av::net::PlayerState&);
     av::net::PlayerState predict(av::net::PlayerState, const av::sim::PlayerInput&);
@@ -425,6 +459,7 @@ private:
     std::string flag_notice_;
     av::net::Tick flag_notice_until_ = 0;
     std::string opponent_name_, own_name_;
+    OpponentFound opponent_found_;
     std::vector<DrillKillEvent> kills_; // The shared banner consumes an append-only history.
     // Duel killfeed: rows plus the wall holes and last hit per shot that decide the wallbang icon.
     struct ShotHoles {
@@ -436,7 +471,18 @@ private:
         killfeed::Point origin{}, point{};
         std::uint64_t player{};
     };
-    unsigned note_kill(const av::net::KillEvent&, std::size_t seat);
+    struct KillActors {
+        std::uint32_t generation{};
+        std::size_t seat{};
+        bool watching{};
+        std::array<std::uint64_t, 2> sessions{};
+        std::array<std::string, 2> names;
+        std::array<av::net::DuelLook, 2> looks;
+    };
+    void receive_packet(std::string_view, av::net::Tick);
+    void remember_kill_actors();
+    unsigned note_kill(const av::net::KillEvent&, std::size_t seat, const KillActors* actors);
+    std::vector<KillActors> kill_actors_;
     std::uint32_t gun_kill_count(std::uint64_t owner) const;
     std::vector<KillFeedEntry> killfeed_;
     // Kills in a row by session id: the arena swaps seats and opponents between scenes.
@@ -479,6 +525,7 @@ private:
     av::ViewAngles view_;
     std::bitset<259> held_;
     bool roster_jump_{};
+    bool waiting_range_roam_{};
     bool ultimate_pressed_{};
     std::optional<std::uint32_t> round_;
     av::net::SightTracker sight_tracker_;
@@ -498,6 +545,7 @@ private:
     bool enemy_death_minimap_visible_{false};
     av::sim::Vec3 round_spawn_{};
     av::net::Tick round_start_tick_{0};
+    [[nodiscard]] bool can_equip_slot(int slot) const;
     std::pair<std::uint32_t, av::net::Tick> deathmatch_rotation_{};
     std::future<std::vector<std::uint32_t>> history_write_;
     std::chrono::steady_clock::time_point next_history_write_{};

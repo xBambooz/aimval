@@ -166,6 +166,32 @@ void lock_content(const Options& options, InstalledFilesLock& lock, UpdateContro
     }
 }
 
+// Setup closed while it prepared game files used to leave its importer running. Windows cannot replace a
+// running program, so every later install failed. The caller holds the install lock, so none is in use.
+void stop_abandoned_importers(const fs::path& staging) {
+    const auto snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+    if (snapshot == INVALID_HANDLE_VALUE) return;
+    const std::unique_ptr<void, decltype(&CloseHandle)> processes(snapshot, CloseHandle);
+    PROCESSENTRY32W process{};
+    process.dwSize = sizeof(process);
+    std::wstring image(32768, L'\0');
+    for (BOOL found = Process32FirstW(snapshot, &process); found; found = Process32NextW(snapshot, &process)) {
+        if (_wcsicmp(process.szExeFile, L"aimval_import.exe") != 0) continue;
+        const std::unique_ptr<void, decltype(&CloseHandle)> handle(
+            OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_TERMINATE | SYNCHRONIZE, FALSE,
+                        process.th32ProcessID), CloseHandle);
+        auto size = static_cast<DWORD>(image.size());
+        if (!handle || !QueryFullProcessImageNameW(handle.get(), 0, image.data(), &size)) continue;
+        std::error_code error;
+        if (!fs::equivalent(fs::path(std::wstring_view(image.data(), size)).parent_path(), staging, error)) continue;
+        if (!TerminateProcess(handle.get(), ERROR_CANCELLED) ||
+            WaitForSingleObject(handle.get(), 5000) != WAIT_OBJECT_0) {
+            throw std::runtime_error("An earlier setup is still preparing game files.\n"
+                                     "Restart your PC, then select Retry.");
+        }
+    }
+}
+
 void prepare_staging(const fs::path& staging, const std::vector<File>& files) {
     // Keep reusable files from an interrupted attempt without carrying files from a different build.
     const auto flags = GetFileAttributesW(staging.c_str());
@@ -173,6 +199,7 @@ void prepare_staging(const fs::path& staging, const std::vector<File>& files) {
         throw std::runtime_error("The temporary update folder is linked to another folder. Select a local install folder.");
     }
     if (fs::create_directory(staging)) return;
+    stop_abandoned_importers(staging);
     std::map<fs::path, bool> expected;
     for (const auto& file : files) {
         const auto path = staging / file.path;
@@ -1345,6 +1372,14 @@ DWORD start(const fs::path& exe, const std::wstring& args, bool wait,
         startup.hStdOutput = output.get();
         startup.hStdError = output.get();
     }
+    // Closing the job ends the importer with setup, even when setup crashes or is closed in Task Manager.
+    const std::unique_ptr<void, decltype(&CloseHandle)> job(
+        wait ? CreateJobObjectW(nullptr, nullptr) : nullptr, CloseHandle);
+    if (job) {
+        JOBOBJECT_EXTENDED_LIMIT_INFORMATION limits{};
+        limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+        SetInformationJobObject(job.get(), JobObjectExtendedLimitInformation, &limits, sizeof(limits));
+    }
     BOOL created{};
     DWORD launch_error{};
     {
@@ -1373,7 +1408,7 @@ DWORD start(const fs::path& exe, const std::wstring& args, bool wait,
                                         "Could not enable release pack validation");
         }
         created = CreateProcessW(exe.c_str(), command.data(), nullptr, nullptr, !!output,
-                                 CREATE_NO_WINDOW, nullptr, exe.parent_path().c_str(),
+                                 CREATE_NO_WINDOW | (job ? CREATE_SUSPENDED : 0), nullptr, exe.parent_path().c_str(),
                                  &startup, &process);
         if (!created) launch_error = GetLastError();
         if (validate_release_packs) {
@@ -1385,6 +1420,10 @@ DWORD start(const fs::path& exe, const std::wstring& args, bool wait,
     if (!created) {
         throw std::system_error(launch_error, std::system_category(),
                                 "Could not start " + utf8(exe.filename().wstring()));
+    }
+    if (job) {
+        AssignProcessToJobObject(job.get(), process.hProcess);
+        ResumeThread(process.hThread);
     }
     CloseHandle(process.hThread);
     DWORD result = process.dwProcessId;

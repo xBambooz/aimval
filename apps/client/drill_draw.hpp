@@ -60,12 +60,28 @@ public:
     [[nodiscard]] ID3D11DepthStencilView* arena_depth() const { return arena_depth_.Get(); }
     void reset(std::string_view map)
     {
-        agents_.reset();
         agents_.set_map(map);
+        clear_map_effects();
+    }
+    void prepare_waiting_range(std::string_view map, std::string_view look, std::string_view weapon)
+    {
+        agents_.set_map(map, true);
+        agents_.warm_model(look, weapon);
+    }
+    void show_waiting_range(bool show)
+    {
+        agents_.use_alternate_map(show);
+        clear_map_effects();
+    }
+private:
+    void clear_map_effects()
+    {
+        agents_.reset();
         resolved_tracers_.clear();
         cloud_trail_.clear();
         clear_blood_emitters();
     }
+public:
     // First-person beams follow the current barrel. Third-person muzzle is sampled after the pose draw.
     void resolve_tracers(std::span<DrillTracer> tracers, const av::MapCamera& camera,
                          float viewmodel_fov_degrees, float scene_aspect,

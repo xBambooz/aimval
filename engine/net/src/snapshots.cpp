@@ -1,4 +1,5 @@
 #include "av/net/snapshots.hpp"
+#include "av/core/player_name.hpp"
 #include "av/net/duel_agents.hpp"
 #include "av/net/hit_attachment.hpp"
 #include "av_net_codec.h"
@@ -668,9 +669,10 @@ static std::string dm_names_block(const Snapshot& snapshot)
     out.put(static_cast<std::uint8_t>(snapshot.deathmatch.size()));
     for (const auto& row : snapshot.deathmatch) {
         const std::string_view name = row.presentation ? std::string_view(row.presentation->name) : std::string_view{};
-        const auto len = static_cast<std::uint8_t>(std::min<std::size_t>(name.size(), maxDmPlayerName));
+        const auto prefix = name.substr(0, av::player_name_prefix(name, maxDmPlayerName));
+        const auto len = static_cast<std::uint8_t>(av::valid_player_name(prefix) ? prefix.size() : 0);
         out.put(len);
-        out.data.append(name.substr(0, len));
+        out.data.append(prefix.substr(0, len));
         const std::uint16_t ping = row.pingMs ? std::min<std::uint16_t>(*row.pingMs, 65534) : std::uint16_t{65535};
         out.put(ping);
     }
@@ -728,7 +730,9 @@ static bool read_dm_names(Reader& body, std::vector<DeathmatchPlayer>& roster)
     for (auto& row : roster) {
         std::uint8_t len = 0;
         if (!body.get(len) || len > maxDmPlayerName || len > body.rest.size()) return false;
-        if (row.presentation) row.presentation->name = body.rest.substr(0, len);
+        const auto name = body.rest.substr(0, len);
+        if (len && !av::valid_player_name(name)) return false;
+        if (row.presentation) row.presentation->name = name;
         body.rest.remove_prefix(len);
         std::uint16_t ping = 65535;
         if (!body.get(ping)) return false;
@@ -1317,6 +1321,31 @@ static std::string turn_block(const Snapshot& snapshot)
     return std::move(out.data);
 }
 
+namespace {
+
+template<int Level>
+bool compress_deathmatch(std::span<char> input, std::span<Bytef> output, std::size_t& size)
+{
+    struct Deflater {
+        z_stream stream{};
+        ~Deflater() { if (stream.state) deflateEnd(&stream); }
+    };
+    // Keep zlib's workspace on each room worker and reset the stream for every datagram.
+    thread_local Deflater deflater;
+    auto& stream = deflater.stream;
+    if (!stream.state && deflateInit(&stream, Level) != Z_OK) return false;
+    stream.next_in = reinterpret_cast<Bytef*>(input.data());
+    stream.avail_in = static_cast<uInt>(input.size());
+    stream.next_out = output.data();
+    stream.avail_out = static_cast<uInt>(output.size());
+    const auto result = deflate(&stream, Z_FINISH);
+    size = stream.total_out;
+    deflateReset(&stream);
+    return result == Z_STREAM_END;
+}
+
+} // namespace
+
 std::string encode_snapshot(const Snapshot& snapshot, std::uint64_t baseline,
                             const SnapshotHistory& history, std::uint64_t eventThrough,
                             std::span<const RoomEvent> events, std::size_t* eventsWritten,
@@ -1461,14 +1490,10 @@ std::string encode_snapshot(const Snapshot& snapshot, std::uint64_t baseline,
         const auto try_compress = [&]() {
             if (!canCompress) return false;
             std::array<Bytef, maxSealedBody - compressedDM.size()> packed;
-            uLongf size = packed.size();
-            const auto compress = [&](int level) {
-                size = packed.size();
-                return compress2(packed.data(), &size, reinterpret_cast<const Bytef*>(out.data()),
-                                 static_cast<uLong>(out.size()), level) == Z_OK;
-            };
-            if (compress(Z_BEST_SPEED) || (protocol == GameProtocol::current && snapshot.turns
-                && compress(Z_BEST_COMPRESSION))) {
+            std::size_t size = 0;
+            if (compress_deathmatch<Z_BEST_SPEED>(out, packed, size) ||
+                (protocol == GameProtocol::current && snapshot.turns &&
+                 compress_deathmatch<Z_BEST_COMPRESSION>(out, packed, size))) {
                 out.assign(compressedDM);
                 out.append(reinterpret_cast<const char*>(packed.data()), size);
                 return true;

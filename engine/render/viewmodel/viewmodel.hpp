@@ -3,6 +3,7 @@
 #include "av/render/static_map.hpp"
 #include "ability_play.hpp"
 #include "naru_kami_fx.hpp"
+#include <glm/mat4x4.hpp>
 
 #include <array>
 #include <cstdint>
@@ -35,6 +36,11 @@ MaterialTrack material_track(const nlohmann::json& data);
 }
 
 struct ViewmodelInput {
+    struct Preview {
+        glm::mat4 model_to_view{1.f};
+        std::optional<unsigned> only_section;
+        float point_source_radius{};
+    };
     unsigned anisotropy{1};
     bool valorant_lighting{false};
     ViewmodelLighting map_lighting{};
@@ -109,7 +115,9 @@ struct ViewmodelInput {
     std::string arms_agent;
     vm::AbilityPlay ability; // What the hands do for an ability (ability_play.hpp).
     std::string gun_buddy;
+    double buddy_seconds{};
     MapCamera world_camera{};
+    std::optional<Preview> preview;
 };
 
 class Viewmodel {
@@ -139,6 +147,7 @@ public:
         bool open{};
         bool visible{};
         bool reticle{};
+        bool generic_reticle{};
         std::optional<std::array<float, 3>> target_view;
         std::optional<std::array<float, 3>> baked_target_forward_view;
     };

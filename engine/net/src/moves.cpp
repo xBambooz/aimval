@@ -13,6 +13,27 @@ namespace {
 // A marked batch ends with packed shot angles and a mask of the occupied shot slots.
 constexpr std::size_t moveCountOffset = sizeof(std::uint64_t) + sizeof(std::uint8_t);
 constexpr unsigned char shotAimMarker = 0x80;
+constexpr auto useButton = static_cast<std::uint32_t>(sim::MoveButton::use);
+
+// Every server rejects unknown button bits, so the one meant action travels in combinations that
+// otherwise mean nothing: second zoom without aim, and a burst view without a shot.
+std::uint32_t wire_buttons(const sim::PlayerInput& move)
+{
+    auto buttons = move.buttons & ~(useButton | reloadButton);
+    const bool use = move.buttons & useButton, reload = move.buttons & reloadButton;
+    if (!use && !reload) return buttons;
+    if (use && reload) return buttons | useReloadWireButton;
+    if (!(buttons & aimButton)) {
+        if (use) buttons |= secondZoomButton;
+        else if (!move.shotCount) buttons |= secondZoomButton | burstViewButton;
+    } else if (use) {
+        // A shot while aiming leaves no room to say "use only", and it must not reload.
+        if (move.shotCount) return buttons;
+        buttons |= burstViewButton;
+    }
+    // shortcut: reload while aiming, or on a shot, still also uses. Needs its own bit in a new protocol.
+    return buttons | useReloadWireButton;
+}
 
 constexpr std::uint16_t shot_aim_bit(std::size_t move, std::size_t shot)
 {
@@ -92,7 +113,7 @@ std::string encode_moves(const MoveBatch& batch)
         }
         auto& dst = avBatch.moves[i];
         dst.tick = m.tick;
-        dst.buttons = m.buttons;
+        dst.buttons = wire_buttons(m);
         dst.move_axes[0] = m.moveAxes[0];
         dst.move_axes[1] = m.moveAxes[1];
         dst.yaw = m.yaw;
@@ -244,6 +265,14 @@ sim::PlayerInput held_move(sim::PlayerInput input)
     return input;
 }
 
+sim::PlayerInput move_for_gap(sim::PlayerInput held, Tick now)
+{
+    // Bridge brief gaps without continuing to run on indefinitely stale input.
+    if (now - held.tick >= moveRedundancy) held.moveAxes = {};
+    held.tick = now;
+    return held;
+}
+
 sim::PlayerInput MoveQueue::take(Tick now, ShotViews* views, bool* fresh, MoveQueueTiming* timing)
 {
     auto& slot = future_[now % future_.size()];
@@ -256,10 +285,9 @@ sim::PlayerInput MoveQueue::take(Tick now, ShotViews* views, bool* fresh, MoveQu
         slot.reset();
         return input;
     }
-    held_.tick = now;
     if (timing) ++timing->heldTicks;
     if (views) *views = {};
-    return held_;
+    return move_for_gap(held_, now);
 }
 
 } // namespace av::net

@@ -30,6 +30,10 @@ TEST_CASE("Manual player rank icons cover each tier and fit next to the portrait
         }
     }
     CHECK(textures.size() == 26);
+    CHECK(player_rank_color(12) == 0xe8b84a);
+    CHECK(player_rank_color(23) == 0x3fc07a);
+    CHECK(player_rank_color(27) == 0xffe08a);
+    CHECK(player_rank_color(no_player_rank) == 0);
     for (const auto scale : {720.f / 1080.f, 1.f, 1440.f / 1080.f}) {
         const auto bounds = player_rank_bounds(100.f, 40.f, 34.f * scale, scale, 275, 256);
         CHECK(bounds.x == doctest::Approx(100.f + scale));
@@ -54,7 +58,9 @@ TEST_CASE("Manual rank uses the same player identity in Arena, Duels and Deathma
     const auto arena = make_scoreboard_row(42, "Rival", "vulcan", 2, 37., ranks);
     const auto deathmatch = make_scoreboard_row(42, deathmatch_actor_name(42, false, "Rival"),
                                                 "vulcan", 2, 37., ranks);
-    for (const auto* row : {&board.teams[1].rows[0], &arena, &deathmatch}) {
+    const auto enemy = std::ranges::find(board.teams, ScoreboardTeamTone::enemy, &ScoreboardTeam::tone);
+    REQUIRE(enemy != board.teams.end());
+    for (const auto* row : {&enemy->rows.front(), &arena, &deathmatch}) {
         CHECK(row->session == 42);
         CHECK(row->name == "Rival");
         CHECK(row->agent == "vulcan");
@@ -63,7 +69,8 @@ TEST_CASE("Manual rank uses the same player identity in Arena, Duels and Deathma
         CHECK(row->rank == 26);
     }
     CHECK(make_scoreboard_row(0, "Radiant Bot 1", "vulcan", 0, 0., ranks).rank == no_player_rank);
-    CHECK(make_scoreboard_row(43, "Rival", "", -1, {}, ranks).rank == no_player_rank);
+    CHECK(make_scoreboard_row(43, "Rival", "", -1, {}, ranks).rank == 27);
     CHECK(make_scoreboard_row(44, "Rival", "vulcan", 2, {}, ranks).rank == no_player_rank);
-    CHECK(make_duel_scoreboard(duel).teams[1].rows[0].rank == no_player_rank);
+    const auto without_ranks = make_duel_scoreboard(duel);
+    CHECK(without_ranks.teams[enemy - board.teams.begin()].rows.front().rank == no_player_rank);
 }

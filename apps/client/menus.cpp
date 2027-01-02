@@ -1,3 +1,12 @@
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <winsock2.h>
+#include <ws2tcpip.h>
+
 #include "player_screens.hpp"
 #include "duel_preview.hpp"
 #include "menus.hpp"
@@ -40,6 +49,7 @@
 #include <cstdio>
 #include <format>
 #include <fstream>
+#include <mutex>
 #include <random>
 #include <stdexcept>
 
@@ -67,6 +77,45 @@ bool capture_combat_report_fixture{};
 bool capture_duel_summary_fixture{};
 std::string lobby_capture_view_mode;
 std::string account_capture_view_mode;
+
+std::optional<av::net::UdpEndpoint> resolve_directory_endpoint(const std::string& host, std::uint16_t port,
+    std::stop_token stop, directory::Probes::Clock::time_point deadline)
+{
+    using Clock = directory::Probes::Clock;
+    IN_ADDR address{};
+    if (InetPtonA(AF_INET, host.c_str(), &address) == 1) return av::net::UdpEndpoint{address.S_un.S_addr, port};
+    if (host.find_first_not_of("0123456789.") == host.npos || Clock::now() >= deadline) return {};
+
+    const std::wstring hostname(host.begin(), host.end());
+    ADDRINFOEXW hints{};
+    hints.ai_family = AF_INET;
+    hints.ai_socktype = SOCK_DGRAM;
+    OVERLAPPED completion{};
+    completion.hEvent = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+    if (!completion.hEvent) return {};
+    HANDLE lookup{};
+    ADDRINFOEXW* found{};
+    int result = GetAddrInfoExW(hostname.c_str(), nullptr, NS_DNS, nullptr, &hints, &found,
+        nullptr, &completion, nullptr, &lookup);
+    if (result == WSA_IO_PENDING) {
+        while (!stop.stop_requested() && Clock::now() < deadline &&
+               WaitForSingleObject(completion.hEvent, 5) == WAIT_TIMEOUT) {}
+        if (WaitForSingleObject(completion.hEvent, 0) == WAIT_TIMEOUT) {
+            GetAddrInfoExCancel(&lookup);
+            // The event also covers a lookup that completed concurrently with cancellation.
+            WaitForSingleObject(completion.hEvent, INFINITE);
+        }
+        result = GetAddrInfoExOverlappedResult(&completion);
+    }
+    std::optional<av::net::UdpEndpoint> peer;
+    if (result == 0 && found && found->ai_addr && found->ai_addrlen >= sizeof(sockaddr_in)) {
+        const auto* ipv4 = reinterpret_cast<const sockaddr_in*>(found->ai_addr);
+        peer = av::net::UdpEndpoint{ipv4->sin_addr.s_addr, port};
+    }
+    if (found) FreeAddrInfoExW(found);
+    CloseHandle(completion.hEvent);
+    return peer;
+}
 
 std::string menu_utf8(std::wstring_view text)
 {
@@ -150,7 +199,12 @@ std::string discord_avatar_image(std::string_view key, bool fetch)
     std::ranges::replace(name, '/', '_');
     const auto path = lobby_cache_dir() / name;
     std::error_code error;
-    if (std::filesystem::is_regular_file(path, error) || (fetch && download_discord_avatar(path, key)))
+    if (std::filesystem::is_regular_file(path, error)) return "lobby-cache/" + name;
+    if (!fetch) return {};
+    // Home and Standings can ask for the same avatar while a download is in progress.
+    static std::mutex downloads;
+    const std::scoped_lock lock(downloads);
+    if (std::filesystem::is_regular_file(path, error) || download_discord_avatar(path, key))
         return "lobby-cache/" + name;
     return {};
 }
@@ -212,7 +266,9 @@ LRESULT CALLBACK menu_proc(HWND window, UINT msg, WPARAM wp, LPARAM lp,
         RemoveWindowSubclass(window, menu_proc, id);
     }
     if (menus.message(msg, wp, lp)) {
-        return menu_side_button(msg, wp, lp) ? TRUE : 0;
+        const auto key = menu_side_button(msg, wp, lp);
+        if (av::detail::is_side_button(key)) DefSubclassProc(window, msg, wp, lp);
+        return key ? TRUE : 0;
     }
     return DefSubclassProc(window, msg, wp, lp);
 }
@@ -336,7 +392,7 @@ Menus::Menus(const av::D3D11Renderer& renderer, void* window, std::filesystem::p
       session_movement_ruleset_(std::move(movement_ruleset)),
       ui_prefs_path_(ui_preferences_path(path_)),
       ui_prefs_(load_ui_preferences(ui_prefs_path_)), screen_(initial),
-      settings_tab_(initial_tab), use_rml_(use_rml && !has_imgui_preference(path_))
+      settings_tab_(initial_tab), use_rml_(use_rml)
 {
     enforce_competitive_lighting(settings_);
     enforce_competitive_lighting(default_settings_);
@@ -528,6 +584,7 @@ Menus::Menus(const av::D3D11Renderer& renderer, void* window, std::filesystem::p
 
 Menus::~Menus()
 {
+    duel_probe_stop_.request_stop();
     RemoveWindowSubclass(static_cast<HWND>(window_), menu_proc, 1);
     ImGui_ImplDX11_Shutdown();
     ImGui_ImplWin32_Shutdown();
@@ -544,7 +601,19 @@ StartupImport Menus::startup_import() { return startup_import_mode; }
 
 bool Menus::message(unsigned msg, std::uintptr_t wp, std::intptr_t lp)
 {
+    if ((msg == WM_ACTIVATEAPP && !wp) || (msg == WM_SIZE && wp == SIZE_MINIMIZED))
+        duel_probe_stop_.request_stop();
     const bool chat_open = match_chat_open();
+    const auto window = static_cast<HWND>(window_);
+    if ((msg == WM_MOUSEWHEEL || msg == WM_MOUSEHWHEEL) && GetForegroundWindow() != window) {
+        // Windows routes inactive scrolling. Keep it out of every normal input path.
+        if (msg == WM_MOUSEWHEEL && !IsIconic(window) && IsWindowVisible(window)) {
+            if (chat_open) chat_mouse(msg, wp, lp, true);
+            else if (open() && use_rml_ && player_screens_)
+                player_screens_->scroll_home_chat(wp, lp);
+        }
+        return true;
+    }
     const bool chat_enter = match_chat_key_enabled_ && msg == WM_KEYDOWN && wp == VK_RETURN &&
         GetForegroundWindow() == static_cast<HWND>(window_);
     const bool shift = chat_enter && GetKeyState(VK_SHIFT) < 0;
@@ -565,6 +634,10 @@ bool Menus::message(unsigned msg, std::uintptr_t wp, std::intptr_t lp)
             return true;
         }
         if (chat_key == MatchChatKey::cancel) {
+            if (std::exchange(gradient_open_, false)) {
+                gradient_dragging_ = false;
+                return true;
+            }
             if (std::exchange(match_chat_settings_open_, false) || std::exchange(chat_people_open, false))
                 return true;
             if (!chat_selected_.sender.empty()) {
@@ -645,7 +718,8 @@ bool Menus::message(unsigned msg, std::uintptr_t wp, std::intptr_t lp)
         return true;
     }
     if (!menu_open && overlay_visible) {
-        if (GetForegroundWindow() != static_cast<HWND>(window_)) return false;
+        const bool release = msg == WM_KILLFOCUS || msg == WM_CAPTURECHANGED;
+        if (!release && GetForegroundWindow() != static_cast<HWND>(window_)) return false;
         const bool is_buy = buy_menu_open_.load() && !match_overlay_visible_.load();
         const auto pointer_key = msg == WM_MBUTTONDOWN ? VK_MBUTTON :
             msg == WM_MOUSEWHEEL ? wheel_key(GET_WHEEL_DELTA_WPARAM(wp)) :
@@ -678,7 +752,7 @@ bool Menus::message(unsigned msg, std::uintptr_t wp, std::intptr_t lp)
             msg == WM_LBUTTONUP || msg == WM_RBUTTONDOWN || msg == WM_RBUTTONUP ||
             msg == WM_MBUTTONDOWN || msg == WM_MBUTTONUP || msg == WM_MOUSEWHEEL ||
             msg == WM_MOUSEHWHEEL || msg == WM_MOUSELEAVE || msg == WM_KEYDOWN ||
-            msg == WM_KEYUP || msg == WM_CHAR;
+            msg == WM_KEYUP || msg == WM_CHAR || release;
         if (input) {
             std::lock_guard lock(match_message_mutex_);
             match_messages_.push_back({msg, wp, lp});
@@ -810,9 +884,7 @@ void Menus::set_screen(Screen next)
         account_.draft = account_.owner;
     }
     if (next != Screen::playing && next != Screen::settings) {
-        match_overlay_.close();
-        publish_match_overlay();
-        clear_match_messages();
+        close_match_overlay();
     }
     if (next == Screen::online && duel_return_to_drills_ &&
         (screen_ == Screen::duel_lobby || screen_ == Screen::playing)) {
@@ -840,9 +912,13 @@ void Menus::set_screen(Screen next)
     if (player_screens_ && screen_ == Screen::drills && next != screen_) {
         player_screens_->suspend_menu_clips();
     }
+    if (player_screens_ && screen_ == Screen::collection && next != screen_) {
+        player_screens_->release_collection_preview();
+    }
     if (player_screens_ && next != Screen::playing) {
         player_screens_->invalidate();
     }
+    if (screen_ != next) duel_probe_stop_.request_stop();
     screen_ = next;
     binding_.clear();
 }
@@ -872,12 +948,14 @@ void Menus::open_match_overlay()
 {
     match_overlay_.open = true;
     match_overlay_.settings = false;
+    match_overlay_.leave_collection();
     publish_match_overlay();
     clear_match_messages();
 }
 
 void Menus::close_match_overlay()
 {
+    if (match_collection()) return_from_collection();
     match_overlay_.close();
     publish_match_overlay();
     clear_match_messages();
@@ -905,6 +983,25 @@ MatchOverlayControls Menus::match_controls()
 {
     std::lock_guard lock(match_message_mutex_);
     return match_controls_;
+}
+
+bool Menus::open_match_collection()
+{
+    if (!use_rml_ || !player_screens_ || !match_overlay_.enter_collection()) return false;
+    cancel_host_map_picker();
+    clear_match_messages();
+    return true;
+}
+
+void Menus::return_from_collection()
+{
+    if (match_collection()) {
+        player_screens_->release_collection_preview();
+        match_overlay_.leave_collection();
+        clear_match_messages();
+    } else {
+        set_screen(return_to_ == Screen::pause ? Screen::pause : Screen::drills);
+    }
 }
 
 void Menus::open_match_settings()
@@ -945,10 +1042,17 @@ void Menus::draw_match_overlay(const av::D3D11Renderer& renderer, double fov,
         messages.swap(match_messages_);
     }
     if (use_rml_ && player_screens_) {
-        (void)player_screens_->draw(renderer, Screen::match_overlay, false, fov,
-                                    reflex_available);
+        // Only the game thread draws Collection and owns its appearance edits.
+        const bool collection = GetCurrentThreadId() ==
+            GetWindowThreadProcessId(static_cast<HWND>(window_), nullptr) && match_collection();
+        const bool escape = collection && std::ranges::any_of(messages, [](const auto& message) {
+            return message.message == WM_KEYDOWN && message.wp == VK_ESCAPE;
+        });
+        (void)player_screens_->draw(renderer, collection ? Screen::collection : Screen::match_overlay,
+                                    escape, fov, reflex_available);
         for (const auto& message : messages) {
             if (message.message == WM_KEYDOWN && message.wp == VK_ESCAPE) {
+                if (collection) continue;
                 if (!player_screens_->dismiss_menu_select()) request_match_overlay(MatchOverlayAction::resume);
             } else {
                 player_screens_->message(message.message, message.wp, message.lp);
@@ -1138,6 +1242,8 @@ void Menus::copy_chat(std::string_view text) const
 
 void Menus::close_match_chat()
 {
+    gradient_open_ = false;
+    gradient_dragging_ = false;
     match_chat_key_capture_ = true;
     match_chat_open_ = false;
     ++chat_generation_;
@@ -2002,11 +2108,7 @@ bool Menus::quick_host_guest_ok() const
 
 bool Menus::quick_host_public_ok() const
 {
-    const auto* token = std::getenv("AIMVAL_SERVER_LOGIN_TOKEN");
-    return quick_host_enabled() && quick_caps_.value("publicRooms", false) &&
-        quick_caps_.value("relay", false) && duel_quick_relay_only_ &&
-        lobby_url(duel_lobby_override, _wgetenv(L"AIMVAL_LOBBY_URL")) == lobby_url({}, nullptr) &&
-        token && std::string_view(token).size() == 43;
+    return false;
 }
 
 bool Menus::quick_host_arena_ok() const
@@ -2092,7 +2194,7 @@ void Menus::cancel_quick_host()
 void Menus::copy_quick_invite()
 {
     if (quick_host && !quick_host->invite().empty()) {
-        ImGui::SetClipboardText(quick_host->invite_link().c_str());
+        copy_chat(quick_host->invite_link());
     }
 }
 
@@ -2131,7 +2233,10 @@ void Menus::apply_account_profile(const nlohmann::json& profile)
 
 bool Menus::account_modal_visible() const
 {
-    return screen_ == Screen::drills && !account_profile_.first_launch_seen &&
+    const auto startup = startup_import();
+    const bool standalone = startup == StartupImport::off || startup == StartupImport::capture ||
+        startup == StartupImport::capture_preview;
+    return standalone && screen_ == Screen::drills && !account_profile_.first_launch_seen &&
         !account_profile_.signed_in && !account_.signing_in() && account_status_.empty();
 }
 
@@ -2285,6 +2390,11 @@ std::future<std::vector<Menus::HomeStanding>> Menus::fetch_home_standings() cons
     });
 }
 
+std::string Menus::standing_avatar_key(const nlohmann::json& row)
+{
+    return discord_avatar_key(row);
+}
+
 std::vector<Menus::HomeStanding> Menus::cache_home_avatars(std::vector<HomeStanding> rows)
 {
     for (std::size_t i = 0; i < rows.size(); ++i) {
@@ -2306,6 +2416,7 @@ void Menus::account_request(nlohmann::json body, std::string revoke)
     if (a.request.valid()) return;
     if (a.endpoint.empty()) a.endpoint = lobby_url(duel_lobby_override, _wgetenv(L"AIMVAL_LOBBY_URL"));
     a.operation = body.at("op").get<std::string>();
+    if (a.operation == "standings") body["nameStyles"] = true;
     a.message.clear();
     if (a.operation == "login") {
         a.canceled = false;
@@ -2452,8 +2563,10 @@ void Menus::poll_account()
             const auto period = result.at("period").get<std::string>();
             if (!result.at("rows").is_array() || (period != "lifetime" && !duel_season(period)))
                 throw std::runtime_error("Invalid season");
-            a.previous = previous_season(period, result["previous"]);
+            if (a.period.empty()) a.current_period = period;
+            a.previous = previous_season(a.current_period, result["previous"]);
             a.period = period;
+            standings_styles_ = read_name_gradients(result, "standingsNameStyles", "standingsNameMotion");
             a.board = std::move(result.at("rows"));
         } else if (op == "profile" && a.page == Page::player &&
                    result.at("profile").at("id") == a.player_id) {
@@ -2509,7 +2622,8 @@ bool Menus::directory_capture_ready()
         account_request({{"op", "standings"}});
         return false;
     }
-    if (lobby_capture_view_mode == "standings") return a.board.is_array();
+    if (lobby_capture_view_mode == "standings")
+        return a.board.is_array() && (!player_screens_ || !player_screens_->standings_avatars_pending());
     if (a.page == DuelAccount::Page::player) return a.player.is_object();
     if (a.board.empty()) throw std::runtime_error("Profile capture requires a public standings row");
     a.player_id = a.board.at(0).at("id").get<std::string>();
@@ -2687,6 +2801,20 @@ void Menus::poll_duel_panel()
 {
     using namespace std::chrono;
     poll_account();
+    const auto window = static_cast<HWND>(window_);
+    const bool probe_visible = !connecting && !IsIconic(window) &&
+        (capture_duel_panel || GetForegroundWindow() == window) &&
+        (player_screens_ ? player_screens_->directory_visible() : screen_ == Screen::servers);
+    if (!probe_visible) duel_probe_stop_.request_stop();
+    if (duel_probe_request_.valid() &&
+        duel_probe_request_.wait_for(seconds(0)) == std::future_status::ready) {
+        auto measured = duel_probe_request_.get();
+        if (!duel_probe_stop_.stop_requested() && servers.is_array()) {
+            probes_ = std::move(measured);
+            probes_.apply(servers);
+            if (player_screens_) player_screens_->invalidate_duel_panel();
+        }
+    }
     if (duel_list_request_.valid() &&
         duel_list_request_.wait_for(seconds(0)) == std::future_status::ready) {
         auto result = duel_list_request_.get();
@@ -2695,12 +2823,23 @@ void Menus::poll_duel_panel()
         duel_list_failed_ = result.list.is_null();
         duel_list_ = std::move(result.list);
         servers = duel_list_failed_ ? nlohmann::json(nullptr) : duel_list_.at("rooms");
+        if (servers.is_array()) {
+            probes_.apply(servers);
+            if (probe_visible && !duel_probe_request_.valid()) {
+                duel_probe_stop_ = std::stop_source{};
+                duel_probe_request_ = std::async(std::launch::async,
+                    [rooms = servers, probes = probes_, stop = duel_probe_stop_.get_token()]() mutable {
+                        try { probes.measure(rooms, stop, resolve_directory_endpoint); }
+                        catch (const std::exception&) { /* Keep the directory usable without a socket. */ }
+                        return probes;
+                    });
+            }
+        }
         if (screen_ == Screen::servers && account_.page == DuelAccount::Page::servers) refresh_party();
         if (result.stats) duel_stats_ = *result.stats;
         duel_history_ = std::move(result.history);
         if (player_screens_) player_screens_->invalidate_duel_panel();
     }
-    const auto window = static_cast<HWND>(window_);
     const auto now = steady_clock::now();
     if ((screen_ != Screen::drills && screen_ != Screen::servers && screen_ != Screen::online) ||
         connecting || IsIconic(window) ||
@@ -2708,7 +2847,7 @@ void Menus::poll_duel_panel()
         duel_list_request_.valid() || (!duel_refresh_pending_ && now < duel_list_at_)) return;
     duel_refresh_pending_ = false;
     duel_list_at_ = now + seconds(5);
-    duel_list_request_ = std::async(std::launch::async, [this, root = av::executable_folder(),
+    duel_list_request_ = std::async(std::launch::async, [root = av::executable_folder(),
         endpoint = duel_lobby_override, profile = path_.parent_path()] {
         DuelPanelUpdate update;
         update.quick_caps = quick_host_capabilities(root, endpoint);
@@ -2719,7 +2858,6 @@ void Menus::poll_duel_panel()
             if (response.at("rooms").is_array()) {
                 response["rooms"] = directory::rooms(response.at("rooms"));
                 update.list = std::move(response);
-                probes_.measure(update.list.at("rooms"));
             }
         } catch (const std::exception&) {
             // The panel owns this failure state.

@@ -2,6 +2,43 @@
 
 ## Next release
 
+## 0.3.3
+
+- The VALORANT Range is now the map you warm up in while you wait for a Duel opponent.
+- The scoreboard above the Range counts the bots you eliminate while you wait.
+- Waiting for a Duel opponent no longer freezes the game or shows the real map first.
+- Duel smokes appear again on regional and player-hosted servers, in Quick Host and against bots.
+- Setup no longer fails with "Access is denied" after an earlier install was closed.
+- AIMVAL prepares game files faster during setup.
+
+## 0.3.2
+
+- Mouse 4 and Mouse 5 can be bound in Controls and work with menus open.
+- Quick Host starts without waiting for the official server, shows each connection step and says why a room could not be joined.
+- Practice against five bots while you wait for a Duel opponent, buy guns in the meantime, and hear the barrier drop when the Duel starts.
+- Duels servers change maps every 30 minutes, after the current round ends.
+- Idle Duels players move to the waiting range after 30 seconds and disconnect after five minutes.
+- Deathmatch cycles through five weapon phases and shows the time left in each.
+- Scoreboards sort by kills and show every player's agent, rank and held weapon in team colors.
+- Killfeed portraits stay correct when opponents change, and player names can include accents, other scripts, symbols and supported emoji.
+- The Use key no longer reloads online. Only your Reload key does.
+- Players no longer keep sliding when their movement updates stop.
+- Gun buddies swing with movement and recoil. The AIMVAL buddy is free, and Riot Fist appears locked in Collection.
+- Preview weapon skins in 3D in Collection, and open Collection from Esc during a match.
+- Collection adds 64 weapon colors, including CYRAX Vandal, and Home Loadout shows the color you picked.
+- CYRAX, Rogue Operator, Oni Phantom, Dolmir and Gaia colors look closer to the originals.
+- Oni, Rogue, Kuronami, Gaia and Primordium colors use their own sights when aiming.
+- Weapons other players hold show their real finish, glow, glass and camo.
+- First-person arms keep their own materials, glow and moving accessories, and Reyna's shoulder no longer shows with the Classic.
+- The Crosshair tab previews your reticle on real maps, adds pro presets, and matches VALORANT's center dot.
+- Standings shows profile pictures, sortable stats, a My place shortcut and supporter name gradients. The server list shows country and ping for player-hosted servers.
+- New players get a short guide to servers, hosting, settings and what is new.
+- The title bar and launcher show your AIMVAL version, and the launcher has more room for patch notes.
+- Home has a Play vs bot list where you pick the bot's rank, its Join and Refresh buttons work again, menus have icons and see-through panels, and broken text in other languages is fixed.
+- Support AIMVAL with the Ko-fi button beside your account.
+- Chat shows profile pictures, scrolls when the game is not focused, folds into its header, and blocks slurs written with lookalike letters or symbols.
+- Severe or repeated slurs lead to a permanent online ban.
+
 ## 0.3.1
 
 - Deathmatch spawns look for cover away from opponents and wait a moment if none are safe.

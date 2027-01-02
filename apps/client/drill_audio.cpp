@@ -572,12 +572,12 @@ void DrillAudio::reset_equip() noexcept
     spawn_loops_.clear();
 }
 
-void DrillAudio::restart(std::string skin)
+void DrillAudio::restart(std::string skin, bool keep_ambience)
 {
     reset_equip();
-    mixer.stop();
+    mixer.stop(keep_ambience);
     skin_ = std::move(skin);
-    skins_.clear();
+    if (!keep_ambience) skins_.clear();
     played = requested = remote_requested = {};
     for (auto* counts : {&ability_requested, &ability_played, &remote_ability_requested,
                          &remote_ability_played, &melee_requested, &melee_played}) {

@@ -196,5 +196,19 @@
       "spawnSource": "scenarios/fast-aim-reflex-rush.json",
       "packVersion": 1
     }
+  },
+  "waitingMaps": {
+    "range": {
+      "name": "Range",
+      "defaultSpawn": {
+        "position": {
+          "x": -132.61633,
+          "y": 12.516855,
+          "z": -48.25
+        },
+        "yaw": 1.5707963
+      },
+      "packVersion": 1
+    }
   }
 }

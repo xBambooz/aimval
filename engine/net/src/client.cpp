@@ -1,5 +1,6 @@
 #include "kit_state.hpp"
 #include "av/net/client.hpp"
+#include "av/core/player_name.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -9,6 +10,39 @@
 #include <vector>
 
 namespace av::net {
+
+namespace {
+std::string legacy_arena_name(std::string_view name)
+{
+    constexpr std::string_view ascii = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789 _.-";
+    constexpr std::array latin{
+        std::pair{U"ÀÁÂÃÄÅĀĂĄ", 'A'}, std::pair{U"àáâãäåāăą", 'a'},
+        std::pair{U"ÇĆČ", 'C'}, std::pair{U"çćč", 'c'},
+        std::pair{U"ÈÉÊËĒĖĘ", 'E'}, std::pair{U"èéêëēėę", 'e'},
+        std::pair{U"ÌÍÎÏĪ", 'I'}, std::pair{U"ìíîïī", 'i'},
+        std::pair{U"ÑŃŇ", 'N'}, std::pair{U"ñńň", 'n'},
+        std::pair{U"ÒÓÔÕÖØŌ", 'O'}, std::pair{U"òóôõöøō", 'o'},
+        std::pair{U"ÙÚÛÜŪ", 'U'}, std::pair{U"ùúûüū", 'u'},
+        std::pair{U"ÝŸ", 'Y'}, std::pair{U"ýÿ", 'y'},
+        std::pair{U"ŚŠ", 'S'}, std::pair{U"śš", 's'},
+        std::pair{U"ŹŻŽ", 'Z'}, std::pair{U"źżž", 'z'}};
+    std::string out;
+    while (!name.empty() && out.size() < arenaNameSize) {
+        char32_t c{};
+        if (!av::read_player_name_scalar(name, c)) return {};
+        if (c < 128 && ascii.find(static_cast<char>(c)) != ascii.npos) {
+            out += static_cast<char>(c);
+        } else if (c >= 128) {
+            for (const auto& [letters, folded] : latin) {
+                if (std::u32string_view(letters).find(c) == std::u32string_view::npos) continue;
+                out += folded;
+                break;
+            }
+        }
+    }
+    return valid_arena_name(out) ? out : std::string{};
+}
+} // namespace
 
 Client::Client(RoomToken token, PredictMove predict, std::function<Clock::time_point()> now,
                GameProtocol protocol)
@@ -74,8 +108,13 @@ void Client::reconnect(RoomToken token)
     events_.clear();
     snapshots_ = 0;
     latest_ = {};
-    rosterTick_ = rosterStateTick_ = 0;
+    rosterTick_ = rosterStateTick_ = rosterLookTick_ = arenaAfkTick_ = 0;
+    arenaAfkPlayers_.clear();
+    arenaAfkKicked_ = false;
     rosterState_.clear();
+    rosterLooks_.clear();
+    publishedName_.clear();
+    nameAttempts_ = 0;
     duelPingsSequence_ = 0;
     extensionSequence_ = 0;
     duelPings_ = {};
@@ -236,8 +275,7 @@ void Client::reconcile(const Snapshot& snapshot)
     auto held = replayHeld_;
     const auto stepHeld = [&](Tick from, Tick to) {
         for (auto tick = from; simulate && tick < to; ++tick) {
-            held.tick = tick;
-            corrected = predict_(corrected, held);
+            corrected = predict_(corrected, move_for_gap(held, tick));
         }
     };
     auto cursor = snapshot.tick + 1;
@@ -1114,14 +1152,42 @@ std::string Client::movement_report() const
     return seal(Kind::movementReport, {session_, sequence_, snapshotAck_}, body.data, key_, protocol_);
 }
 
+std::string_view Client::player_name(std::uint64_t session) const
+{
+    if (const auto it = rosterLooks_.find(session); it != rosterLooks_.end() && !it->second.name.empty())
+        return it->second.name;
+    const auto row = std::ranges::find(roster_, session, &ArenaRow::session);
+    return row == roster_.end() ? std::string_view{} : std::string_view(row->name);
+}
+
+std::string_view Client::deathmatch_held_weapon(std::uint64_t session) const
+{
+    if (!latest_.deathmatchActive) return {};
+    // The signed baseline does not include cached looks from previous snapshots.
+    if (const auto* snapshot = history_.find(snapshotAck_)) {
+        const auto row = std::ranges::find(snapshot->deathmatch, session,
+            [](const auto& player) { return player.player.id; });
+        if (row != snapshot->deathmatch.end() && row->presentation) return row->presentation->weapon;
+    }
+    const auto found = rosterLooks_.find(session);
+    return found != rosterLooks_.end() && found->second.sequence == snapshotAck_
+        ? std::string_view(found->second.weapon) : std::string_view{};
+}
+
 std::string Client::arena_name(std::string_view name)
 {
-    if (status_ != Status::connected || (!in_arena() && !latest_.deathmatchActive) || !valid_arena_name(name)) return {};
-    if (in_arena()) {
-        const auto row = std::ranges::find(roster_, session_, &ArenaRow::session);
-        if (row != roster_.end() && !row->name.empty()) return {};
+    if (status_ != Status::connected || (!in_arena() && !latest_.deathmatchActive)) return {};
+    const auto clean = av::player_name_for_wire(name);
+    if (clean.empty()) return {};
+    if (publishedName_ != clean) {
+        publishedName_ = clean;
+        nameAttempts_ = 0;
     }
-    return seal(Kind::arenaName, {session_, ++sequence_, snapshotAck_}, name, key_, protocol_);
+    if (player_name(session_) == clean || nameAttempts_ >= 4) return {};
+    const auto fallback = legacy_arena_name(clean);
+    if (nameAttempts_ >= 2 && (fallback.empty() || player_name(session_) == fallback)) return {};
+    const auto body = nameAttempts_++ < 2 ? arenaFullNameMessage + clean : fallback;
+    return seal(Kind::arenaName, {session_, ++sequence_, snapshotAck_}, body, key_, protocol_);
 }
 
 std::string Client::select_agent(sim::AgentId agent, bool practice)
@@ -1140,6 +1206,11 @@ std::string Client::arena_crosshair(std::string_view profile)
 {
     if (status_ != Status::connected || !in_arena() || profile.empty() || profile.size() > 768) return {};
     return seal(Kind::arenaCrosshair, {session_, ++sequence_, snapshotAck_}, profile, key_, protocol_);
+}
+
+bool Client::arena_afk(std::uint64_t session) const
+{
+    return std::ranges::find(arenaAfkPlayers_, session) != arenaAfkPlayers_.end();
 }
 
 std::string Client::arena_choice(ArenaChoice choice, std::uint64_t target)
@@ -1274,6 +1345,22 @@ void Client::receive(std::string_view packet, Tick localTick)
                && header.session == session_ && header.sequence >= rosterTick_) {
         std::uint8_t start = 0, total = 0;
         if (!body.get(start)) return;
+        if (start == arenaAfkPageMarker) {
+            if (!in_arena() || header.sequence < arenaAfkTick_ || !body.get(total)) return;
+            if (total == arenaAfkKick && body.rest.empty()) {
+                arenaAfkKicked_ = true;
+                status_ = Status::timedOut;
+                return;
+            }
+            if (total > maxArenaCapacity) return;
+            std::vector<std::uint64_t> afk(total);
+            for (auto& session : afk)
+                if (!body.get(session) || !session) return;
+            if (!body.rest.empty()) return;
+            arenaAfkTick_ = header.sequence;
+            arenaAfkPlayers_ = std::move(afk);
+            return;
+        }
         if (start == arenaStatePageMarker) {
             if (header.sequence < rosterStateTick_ || !body.get(start) || !body.get(total)
                 || total > maxArenaCapacity || start >= total || start % arenaPageSize) return;
@@ -1303,6 +1390,68 @@ void Client::receive(std::string_view packet, Tick localTick)
             }
             return;
         }
+        if (start == arenaLookPageMarker) {
+            if (header.sequence < rosterLookTick_ || !body.get(start) || !body.get(total)) return;
+            const bool fullNames = (total & arenaFullNamePageFlag) != 0;
+            total &= ~arenaFullNamePageFlag;
+            if (total > maxArenaCapacity || start >= total || (!fullNames && start % arenaPageSize)) return;
+            std::uint8_t count = static_cast<std::uint8_t>(std::min<std::size_t>(arenaPageSize, total - start));
+            if (fullNames && (!body.get(count) || !count || count > arenaPageSize || count > total - start))
+                return;
+            std::array<std::pair<std::uint64_t, RosterLook>, arenaPageSize> looks;
+            for (std::size_t i = 0; i < count; ++i) {
+                auto& [session, appearance] = looks[i];
+                auto& look = appearance.look;
+                std::uint8_t length = 0;
+                if (!body.get(session) || !session || !body.get(length) || length > body.rest.size()) return;
+                look = body.rest.substr(0, length);
+                if (length && !is_player_model(look) && !parse_duel_look(look)) return;
+                body.rest.remove_prefix(length);
+            }
+            if (fullNames || !body.rest.empty()) {
+                for (std::size_t i = 0; i < count; ++i) {
+                    std::uint8_t length = 0;
+                    if (!body.get(length) || length > maxDuelWeaponId || length > body.rest.size()) return;
+                    auto& weapon = looks[i].second.weapon;
+                    weapon = body.rest.substr(0, length);
+                    if (weapon.find_first_not_of("abcdefghijklmnopqrstuvwxyz0123456789_-") != weapon.npos)
+                        return;
+                    body.rest.remove_prefix(length);
+                }
+            }
+            if (fullNames) {
+                for (std::size_t i = 0; i < count; ++i) {
+                    std::uint8_t length = 0;
+                    if (!body.get(length) || length > body.rest.size()) return;
+                    auto& name = looks[i].second.name;
+                    name = body.rest.substr(0, length);
+                    if (length && !av::valid_player_name(name)) return;
+                    body.rest.remove_prefix(length);
+                }
+            }
+            if (!body.rest.empty()) return;
+            if (header.sequence > rosterLookTick_) {
+                rosterLookTick_ = header.sequence;
+                std::erase_if(rosterLooks_, [&](const auto& entry) {
+                    if (latest_.deathmatchActive) return entry.first != session_ &&
+                        std::ranges::none_of(latest_.deathmatch, [&](const auto& player) {
+                            return player.player.id == entry.first;
+                        });
+                    return std::ranges::find(roster_, entry.first, &ArenaRow::session) == roster_.end();
+                });
+            }
+            for (std::size_t i = 0; i < count; ++i) {
+                const auto row = std::ranges::find(roster_, looks[i].first, &ArenaRow::session);
+                if (row != roster_.end()) {
+                    row->look = looks[i].second.look;
+                    row->weapon = looks[i].second.weapon;
+                    if (!looks[i].second.name.empty()) row->name = looks[i].second.name;
+                }
+                looks[i].second.sequence = header.sequence;
+                rosterLooks_[looks[i].first] = std::move(looks[i].second);
+            }
+            return;
+        }
         if (!body.get(total) || total > maxArenaCapacity || start >= total
             || start % arenaPageSize) return;
         std::array<ArenaRow, arenaPageSize> rows{};
@@ -1328,6 +1477,17 @@ void Client::receive(std::string_view packet, Tick localTick)
         std::copy_n(rows.begin(), count, pendingRoster_.begin() + start);
         if (std::ranges::all_of(pendingRoster_, &ArenaRow::session)) {
             roster_ = pendingRoster_;
+            if (rosterTick_ >= rosterLookTick_) {
+                std::erase_if(rosterLooks_, [&](const auto& entry) {
+                    return std::ranges::find(roster_, entry.first, &ArenaRow::session) == roster_.end();
+                });
+            }
+            for (auto& row : roster_)
+                if (const auto look = rosterLooks_.find(row.session); look != rosterLooks_.end()) {
+                    row.look = look->second.look;
+                    row.weapon = look->second.weapon;
+                    if (!look->second.name.empty()) row.name = look->second.name;
+                }
             for (const auto& update : rosterState_) {
                 const auto row = std::ranges::find(roster_, update.session, &ArenaRow::session);
                 if (row == roster_.end()) continue;
@@ -1335,9 +1495,12 @@ void Client::receive(std::string_view packet, Tick localTick)
                 row->partner = update.partner;
                 row->spectator = update.spectator;
             }
-            const auto waiting = std::stable_partition(roster_.begin(), roster_.end(),
-                [](const ArenaRow& row) { return row.opponent != 0; });
-            std::stable_partition(waiting, roster_.end(), [](const ArenaRow& row) { return !row.watching; });
+            std::ranges::sort(roster_, [](const ArenaRow& a, const ArenaRow& b) {
+                if (a.kills != b.kills) return a.kills > b.kills;
+                if (a.deaths != b.deaths) return a.deaths < b.deaths;
+                if (a.name != b.name) return a.name < b.name;
+                return a.session < b.session;
+            });
         }
     } else if (status_ == Status::connected && (kind == Kind::snapshot
                || (kind == Kind::arenaView && in_arena()))
@@ -1494,7 +1657,10 @@ void Client::receive(std::string_view packet, Tick localTick)
         if (changedView || observedEpochChanged) {
             observedSkins_ = {};
             observedSkinsValid_ = false;
-            events_.clear();
+            // A kill already received can still populate the feed after switching views.
+            std::erase_if(events_, [](const RoomEvent& event) {
+                return !std::holds_alternative<KillEvent>(event.payload);
+            });
         }
         watching_ = target;
         // Use the local camera path only in the presentation copy. The signed baseline stays intact.
@@ -1621,10 +1787,12 @@ void Client::take_events(Tick localTick, std::vector<RoomEvent>& result)
         auto event = std::move(events_.front());
         events_.pop_front();
         // Hits have no expiry. A replay from an earlier scene must never count again.
-        const bool wrongScene = event.generation != latest_.generation &&
-            (watching_ || event.expiry || std::holds_alternative<HitEvent>(event.payload));
+        const bool oldScene = event.generation != latest_.generation;
+        const bool wrongScene = oldScene && (event.expiry ||
+            (watching_ && !std::holds_alternative<KillEvent>(event.payload)) ||
+            std::holds_alternative<HitEvent>(event.payload));
         if (wrongScene || (event.expiry && event.expiry <= now)) continue;
-        if (watching_ && static_cast<double>(event.tick) > playback)
+        if (watching_ && !oldScene && static_cast<double>(event.tick) > playback)
             events_.push_back(std::move(event));
         else
             result.push_back(std::move(event));

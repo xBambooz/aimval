@@ -91,28 +91,36 @@ inline constexpr std::string_view standard_suffix = "-standard";
 {
     if (stem == "viewmodel") stem = "vandal";
     if (skin.ends_with(standard_suffix)) skin.remove_suffix(standard_suffix.size());
+    struct Alias {
+        std::string_view chroma;
+        std::string_view variant;
+    };
     struct Family {
         std::string_view stem;
         std::string_view id;
         Device device;
         std::string_view standard;
         std::initializer_list<std::string_view> variants;
+        std::initializer_list<Alias> aliases;
     };
     const Family families[] = {
         {"vandal", "gaia-vandal", Device::gaia, "white", {"orange", "white", "blue"}},
-        {"vandal", "gaia-s-vengeance-vandal", Device::gaia, "white", {"orange", "white", "blue"}},
+        {"vandal", "gaia-s-vengeance-vandal", Device::gaia, "white", {"orange", "white", "blue", "green"},
+            {{"v1", "blue"}, {"v2", "green"}, {"v3", "orange"}}},
         {"vandal", "prime-vandal", Device::prime, "standard", {"orange", "blue", "yellow"}},
-        {"guardian", "prime-guardian", Device::prime, "standard", {}},
-        {"vandal", "rogue-vandal", Device::rogue, "standard", {"white"}},
+        {"guardian", "prime-guardian", Device::prime, "standard", {"orange", "blue", "yellow"}},
+        {"vandal", "rogue-vandal", Device::rogue, "standard", {"white", "v1", "v2", "v3"}},
         {"vandal", "evori-vandal", Device::evori, "pink", {"pink"}},
-        {"vandal", "primordium-vandal", Device::primordium, "base", {"base", "cobalt"}},
-        {"vandal", "kuronami-vandal", Device::kuronami, "standard", {"black-red"}},
+        {"vandal", "primordium-vandal", Device::primordium, "base", {"base", "venom", "cobalt", "gold"},
+            {{"v1", "venom"}, {"v2", "cobalt"}, {"v3", "gold"}}},
+        {"vandal", "kuronami-vandal", Device::kuronami, "standard", {"purple", "white", "black-red"}},
         {"vandal", "blackthorn-vandal", Device::blackthorn, "standard", {"gold", "blue", "purple"}},
         {"vandal", "forsaken-vandal", Device::forsaken, "standard", {"gold"}},
         {"vandal", "champions-vandal", Device::champions, "", {"mvp"}},
         {"vandal", "champions-2021-vandal", Device::champions, "", {"mvp"}},
-        {"phantom", "oni-phantom", Device::oni, "", {}},
-        {"phantom", "mystbloom-phantom", Device::mystbloom, "", {"blue", "orange", "purple"}},
+        {"phantom", "oni-phantom", Device::oni, "", {"black", "green", "white"}},
+        {"phantom", "mystbloom-phantom", Device::mystbloom, "", {"blue", "orange", "purple"},
+            {{"v1", "blue"}, {"v2", "orange"}, {"v3", "purple"}}},
     };
     for (const auto& family : families) {
         if (stem != family.stem || !skin.starts_with(family.id)) continue;
@@ -120,6 +128,8 @@ inline constexpr std::string_view standard_suffix = "-standard";
         if (suffix.empty()) return {family.device, family.standard};
         if (!suffix.starts_with('-')) continue;
         suffix.remove_prefix(1);
+        const auto alias = std::ranges::find(family.aliases, suffix, &Alias::chroma);
+        if (alias != family.aliases.end()) suffix = alias->variant;
         if (std::ranges::find(family.variants, suffix) == family.variants.end()) continue;
         return {family.device, family.device == Device::champions ? std::string_view{} : suffix};
     }
@@ -359,18 +369,29 @@ struct DevicePack {
         {"viewmodel", "gaia-vandal-orange"},
         {"viewmodel", "gaia-vandal-white"},
         {"viewmodel", "gaia-vandal-blue"},
+        {"viewmodel", "gaia-s-vengeance-vandal-v2"},
         {"viewmodel", "prime-vandal"},
         {"viewmodel", "prime-vandal-orange"},
         {"viewmodel", "prime-vandal-blue"},
         {"viewmodel", "prime-vandal-yellow"},
         {"viewmodel", "kuronami-vandal-standard"},
         {"viewmodel", "kuronami-vandal-black-red"},
+        {"viewmodel", "kuronami-vandal-purple"},
+        {"viewmodel", "kuronami-vandal-white"},
         {"viewmodel", "primordium-vandal"},
         {"viewmodel", "primordium-vandal-cobalt"},
+        {"viewmodel", "primordium-vandal-venom"},
+        {"viewmodel", "primordium-vandal-gold"},
         {"viewmodel", "rogue-vandal"},
         {"viewmodel", "rogue-vandal-white"},
+        {"viewmodel", "rogue-vandal-v1"},
+        {"viewmodel", "rogue-vandal-v2"},
+        {"viewmodel", "rogue-vandal-v3"},
         {"viewmodel", "evori-vandal-pink"},
         {"phantom", "oni-phantom"},
+        {"phantom", "oni-phantom-black"},
+        {"phantom", "oni-phantom-green"},
+        {"phantom", "oni-phantom-white"},
         {"phantom", "mystbloom-phantom"},
         {"phantom", "mystbloom-phantom-blue"},
         {"phantom", "mystbloom-phantom-orange"},

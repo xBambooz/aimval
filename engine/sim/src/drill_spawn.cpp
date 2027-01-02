@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <limits>
+#include <numbers>
 #include <glm/geometric.hpp>
 
 namespace av::sim::drill_detail {
@@ -549,6 +550,35 @@ bool targets_exhausted(const std::vector<Bot>& bots, const std::vector<Spawner>&
         }
     }
     return true;
+}
+
+void fill_waiting_range(const SceneActor& target, std::vector<Bot>& bots, std::uint32_t& lastId,
+                        Random& random, Vec3 origin, double yaw, Vec3 benchEye,
+                        const Capsule& capsule, const Frame& frame)
+{
+    constexpr double halfSector = std::numbers::pi / 6;
+    auto alive = std::ranges::count_if(bots, [](const Bot& bot) { return bot.view.alive; });
+    for (int attempt = 0; alive < 5 && attempt < 128; ++attempt) {
+        const auto angle = yaw + random.range({-halfSector, halfSector});
+        const auto distance = random.range({7, 18});
+        auto position = origin - distance * Vec3{std::sin(angle), 0, std::cos(angle)};
+        if (std::ranges::any_of(bots, [&](const Bot& bot) {
+                const auto d = position - bot.view.position;
+                return bot.view.alive && d.x * d.x + d.z * d.z < 4;
+            })) continue;
+        const auto floor = ground(frame, position, frame.settings.groundUp, frame.settings.groundDown);
+        if (!floor) continue;
+        position.y = *floor;
+        // Leave the support surface outside the clearance test.
+        const auto center = position + Vec3{0, capsule.halfHeight + .03, 0};
+        if (frame.collision.overlaps_capsule(center, capsule.radius, capsule.halfHeight - capsule.radius) ||
+            !frame.projectiles.sight_clear(benchEye, position + Vec3{0, frame.settings.eyeStand, 0})) {
+            continue;
+        }
+        ++lastId;
+        bots.push_back(make_bot(target, {}, lastId, position, angle, random.fork(lastId), frame));
+        ++alive;
+    }
 }
 
 // port: app/site/next/js/CnrSARj_.js (beautified 3298-3459) @f74986c

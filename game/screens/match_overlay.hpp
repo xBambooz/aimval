@@ -12,6 +12,7 @@ namespace aimval {
 struct MatchOverlayState {
     bool open{};
     bool settings{};
+    bool collection{};
 
     [[nodiscard]] bool visible() const { return open && !settings; }
     // Gameplay input is suppressed for the whole overlay, Settings included.
@@ -20,7 +21,9 @@ struct MatchOverlayState {
     // Escape closes Settings first, then the overlay. It never leaves the match.
     void toggle()
     {
-        if (settings) {
+        if (collection) {
+            leave_collection();
+        } else if (settings) {
             settings = false;
         } else {
             open = !open;
@@ -29,17 +32,27 @@ struct MatchOverlayState {
 
     [[nodiscard]] bool enter_settings()
     {
-        if (!open) return false;
+        if (!open || collection) return false;
         settings = true;
         return true;
     }
 
     void leave_settings() { settings = false; }
 
+    [[nodiscard]] bool enter_collection()
+    {
+        if (!visible() || collection) return false;
+        collection = true;
+        return true;
+    }
+
+    void leave_collection() { collection = false; }
+
     void close()
     {
         open = false;
         settings = false;
+        leave_collection();
     }
 };
 

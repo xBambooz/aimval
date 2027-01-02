@@ -60,7 +60,7 @@ public:
               std::optional<glm::vec3> position = {}, VoiceGroup group = VoiceGroup::general,
               unsigned delay_ms = 0, bool looping = false, double offset_seconds = 0);
     unsigned active_voices() const;
-    void stop();
+    void stop(bool keep_ambience = false);
     void stop(VoiceGroup group);
     void fade(VoiceGroup group, unsigned milliseconds);
     void move(VoiceGroup group, glm::vec3 position, float gain,

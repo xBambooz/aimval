@@ -1,5 +1,7 @@
 #pragma once
 
+#include "name_gradient.hpp"
+
 // Duel killfeed model: rows, palette, timing and wallbang detection. Layout facts come from the
 // VALORANT UMG exports under UI/InGame/HUD/KillCallout/KillFeed_Assists (KillFeedRow,
 // KillFeed_Participant, WBP_KillFeedRow_Base defaults).
@@ -73,12 +75,14 @@ struct KillFeedEntry {
     double start{}; // session seconds when the row appeared
     unsigned round_kill_number{};
     std::vector<KillFeedAssister> assisters;
+    std::uint64_t killer_session{}, victim_session{};
 };
 
 struct KillFeedRow : KillFeedEntry {
     float alpha{1.f};  // RenderOpacity of the whole row
     float flash{};     // AnimateIn overlay opacity
     float rise{};      // OutAnim RenderTransform translation, in 1080p pixels (negative is up)
+    NameGradient killer_gradient{}, victim_gradient{};
 };
 
 namespace killfeed {

@@ -2,8 +2,10 @@
 #define NOMINMAX
 #endif
 #include "ingame_hud.hpp"
+#include "av/core/player_name.hpp"
 #include "map_use_prompt.hpp"
 #include "match_chat_settings.hpp"
+#include "draw_name.hpp"
 #include "minimap_math.hpp"
 #include "minimap_site_label.hpp"
 #include "shader_once.hpp"
@@ -591,7 +593,7 @@ IngameHud::IngameHud(ID3D11Device* device, const std::filesystem::path& root)
     io.ConfigFlags |= ImGuiConfigFlags_NoMouse | ImGuiConfigFlags_NoMouseCursorChange;
     ImGui::StyleColorsDark();
     io.Fonts->AddFontDefault();
-    std::filesystem::path chat_body_font, emoji_font;
+    std::filesystem::path chat_body_font, emoji_font, system_fonts;
     if (const auto* windows = std::getenv("WINDIR")) {
         const auto bahn = std::filesystem::path(windows) / "Fonts/bahnschrift.ttf";
         const auto arial = std::filesystem::path(windows) / "Fonts/arialbd.ttf";
@@ -602,7 +604,8 @@ IngameHud::IngameHud(ID3D11Device* device, const std::filesystem::path& root)
             font_small_ = io.Fonts->AddFontFromFileTTF(font_path.string().c_str(), 18.f);
             if (font_small_) chat_body_font = font_path;
         }
-        emoji_font = std::filesystem::path(windows) / "Fonts/seguiemj.ttf";
+        system_fonts = std::filesystem::path(windows) / "Fonts";
+        emoji_font = system_fonts / "seguiemj.ttf";
     }
     if (const auto path = layers_.resolve("ui/fonts/DINNext_Regular.ttf"))
         roster_regular_ = io.Fonts->AddFontFromFileTTF(path->string().c_str(), 18.f);
@@ -624,14 +627,32 @@ IngameHud::IngameHud(ID3D11Device* device, const std::filesystem::path& root)
         use_key_font_ = io.Fonts->AddFontFromFileTTF(path->string().c_str(), 20.f);
     ComPtr<ID3D11DeviceContext> ctx;
     device_->GetImmediateContext(&ctx);
+    auto* names = roster_medium_ ? roster_medium_ : font_small_;
+    constexpr float name_size = 18.f;
+    if (names && !system_fonts.empty()) {
+        ImFontConfig merge;
+        merge.MergeMode = true;
+        merge.DstFont = names;
+        static constexpr ImWchar latin_and_cyrillic[]{0x0020, 0x024f, 0x0400, 0x052f, 0};
+        const auto add = [&](const wchar_t* file, const ImWchar* ranges) {
+            const auto font = system_fonts / file;
+            if (std::filesystem::is_regular_file(font))
+                (void)io.Fonts->AddFontFromFileTTF(font.string().c_str(), name_size, &merge, ranges);
+        };
+        add(L"segoeui.ttf", latin_and_cyrillic);
+        add(L"YuGothM.ttc", io.Fonts->GetGlyphRangesJapanese());
+        add(L"malgun.ttf", io.Fonts->GetGlyphRangesKorean());
+    }
     std::error_code emoji_error;
     if (std::filesystem::is_regular_file(emoji_font, emoji_error)) {
         auto* history = chat_body_font.empty() ? nullptr :
-            io.Fonts->AddFontFromFileTTF(chat_body_font.string().c_str(), 18.f);
-        const float history_size = history ? 18.f : 13.f;
-        if (!history) history = io.Fonts->AddFontDefault();
-        chat_emoji_glyphs_ = build_chat_emoji_atlas(*io.Fonts, *history, history_size, emoji_font);
+            io.Fonts->AddFontFromFileTTF(chat_body_font.string().c_str(), name_size);
+        ImFontConfig fallback;
+        fallback.SizePixels = name_size;
+        if (!history) history = io.Fonts->AddFontDefault(&fallback);
+        chat_emoji_glyphs_ = build_chat_emoji_atlas(*io.Fonts, *history, name_size, emoji_font, names);
         if (chat_emoji_glyphs_.any()) chat_history_font_ = history;
+        if (names) name_emoji_glyphs_ = chat_emoji_glyphs_;
     }
     if (!ImGui_ImplDX11_Init(device_.Get(), ctx.Get())) {
         ImGui::DestroyContext(imgui_);
@@ -830,8 +851,27 @@ const IngameHud::Sprite* IngameHud::scoreboard_portrait(const std::string& agent
 // 130x24 box, headshot and wallbang icons 24x24, names at most 160 wide. The first row starts 66 above
 // 15 percent of the screen height. The source blurs the scene behind a row above low UI quality only. The killer sits on the left with the weapon and
 // kill icons after the name, the victim mirrored on the right.
+static std::string display_player_name(std::string_view name, const ChatEmojiGlyphs& glyphs)
+{
+    if (glyphs.none()) return std::string(name);
+    std::string display;
+    while (!name.empty()) {
+        const auto before = name;
+        char32_t scalar{};
+        if (!av::read_player_name_scalar(name, scalar)) break;
+        const auto emoji = std::ranges::find(chat_emoji_codepoints, static_cast<int>(scalar));
+        if (emoji == chat_emoji_codepoints.end() || !glyphs.test(emoji - chat_emoji_codepoints.begin())) {
+            append_chat_literal(display, before.substr(0, before.size() - name.size()));
+            continue;
+        }
+        display += "\xEE\x80";
+        display += static_cast<char>(0x80 + (emoji - chat_emoji_codepoints.begin()));
+    }
+    return display;
+}
+
 void IngameHud::draw_killfeed(ImDrawList* dl, ImFont* font, const IngameHudData& data,
-                              unsigned width, unsigned height, float scale)
+                              unsigned width, unsigned height, float scale, double now)
 {
     if (data.killfeed.empty() || !font || width == 0 || height == 0) return;
     constexpr float row_h = 34.f, row_gap = 5.f, right_margin = 20.f, anchor_y = .15f, anchor_top = -66.f;
@@ -864,7 +904,9 @@ void IngameHud::draw_killfeed(ImDrawList* dl, ImFont* font, const IngameHudData&
         if (text_width(text) <= limit) return text;
         const auto drop_last = [](std::string& s) {
             if (s.empty()) return;
-            do { s.pop_back(); } while (!s.empty() && (static_cast<unsigned char>(s.back()) & 0xC0) == 0x80);
+            auto start = s.size() - 1;
+            while (start && (static_cast<unsigned char>(s[start]) & 0xc0) == 0x80) --start;
+            s.resize(start);
         };
         while (!text.empty() && text_width(text + "...") > limit) drop_last(text);
         return text + "...";
@@ -889,8 +931,8 @@ void IngameHud::draw_killfeed(ImDrawList* dl, ImFont* font, const IngameHudData&
             (row.killer_side == KillFeedSide::enemy) == (row.victim_side == KillFeedSide::enemy);
         const auto killer_colors = killfeed_participant_colors(row.killer_side, same_team);
         const auto victim_colors = killfeed_participant_colors(row.victim_side, same_team, true);
-        const auto killer_name = fit_name(row.killer_name);
-        const auto victim_name = fit_name(row.victim_name);
+        const auto killer_name = fit_name(display_player_name(row.killer_name, name_emoji_glyphs_));
+        const auto victim_name = fit_name(display_player_name(row.victim_name, name_emoji_glyphs_));
         const auto* weapon = weapon_icon(row.weapon);
         float weapon_w = 0.f, weapon_h = 0.f;
         if (weapon) {
@@ -971,7 +1013,8 @@ void IngameHud::draw_killfeed(ImDrawList* dl, ImFont* font, const IngameHudData&
         const float text_top = (top + bottom) * .5f - text_px * scale * .5f;
         const auto white = IM_COL32(255, 255, 255, plate_alpha);
         // PlayerNameWidget uses the Med12 style: plain white, no shadow or outline.
-        dl->AddText(font, text_px * scale, {x, text_top}, white, killer_name.c_str());
+        draw_name(*dl, font, text_px * scale, {x, text_top}, white, killer_name, row.killer_gradient,
+                  data.chat_view.settings.animate_names != 0, now);
         x += text_width(killer_name) + name_pad * scale;
         const float mid = (top + bottom) * .5f;
         if (weapon) {
@@ -1001,7 +1044,8 @@ void IngameHud::draw_killfeed(ImDrawList* dl, ImFont* font, const IngameHudData&
         }
 
         // Victim half, mirrored: name then portrait at the outer edge.
-        dl->AddText(font, text_px * scale, {victim_x + name_pad * scale, text_top}, white, victim_name.c_str());
+        draw_name(*dl, font, text_px * scale, {victim_x + name_pad * scale, text_top}, white, victim_name,
+                  row.victim_gradient, data.chat_view.settings.animate_names != 0, now);
         portrait_at(row.victim_agent, row.victim_color, row.victim_side,
                     {right_edge - portrait_w * scale, top}, {right_edge, bottom}, true, vp);
         if (killfeed_me_border(row.killer_side)) marker(true, left, arrow_x, top, bottom, diamond_px, diamond_out);
@@ -1045,15 +1089,14 @@ void IngameHud::draw_killfeed(ImDrawList* dl, ImFont* font, const IngameHudData&
 
 void IngameHud::set_map(std::string_view map_id, const av::assets::MapMinimap* drawn)
 {
-    if (loaded_map_ == map_id) {
+    auto& minimap = minimaps_.front();
+    if (minimap.id == map_id) return;
+    if (const auto found = std::ranges::find(minimaps_, map_id, &Minimap::id); found != minimaps_.end()) {
+        std::rotate(minimaps_.begin(), found, found + 1);
         return;
     }
-    loaded_map_ = std::string(map_id);
-    minimap_callouts_.clear();
-    map_srv_.Reset();
-    has_map_ = false;
-    scale_u_ = scale_v_ = 1.0;
-    offset_u_ = offset_v_ = 0.0;
+    std::rotate(minimaps_.begin(), minimaps_.end() - 1, minimaps_.end());
+    minimap = {.id = std::string(map_id)};
     if (!supports_minimap(map_id)) {
         return;
     }
@@ -1064,7 +1107,7 @@ void IngameHud::set_map(std::string_view map_id, const av::assets::MapMinimap* d
             if (pack_path.empty()) {
                 return;
             }
-            loaded = av::assets::map_minimap(av::assets::read_pack(pack_path), loaded_map_);
+            loaded = av::assets::map_minimap(av::assets::read_pack(pack_path), minimap.id);
             drawn = &loaded;
         }
         if (const auto& mip = drawn->picture; !mip.bytes.empty()) {
@@ -1078,18 +1121,17 @@ void IngameHud::set_map(std::string_view map_id, const av::assets::MapMinimap* d
             const D3D11_SUBRESOURCE_DATA init{mip.bytes.data(), mip.width * 4, 0};
             ComPtr<ID3D11Texture2D> tex;
             require(device_->CreateTexture2D(&desc, &init, &tex), "Create minimap texture");
-            require(device_->CreateShaderResourceView(tex.Get(), nullptr, &map_srv_),
+            require(device_->CreateShaderResourceView(tex.Get(), nullptr, &minimap.texture),
                     "Create minimap SRV");
-            has_map_ = true;
         }
         if (!drawn->layout.empty()) {
             const auto json = nlohmann::json::parse(drawn->layout, nullptr, false);
             if (!json.is_discarded() && json.contains("transform")) {
                 const auto& t = json["transform"];
-                scale_u_ = t.value("scaleU", 1.0);
-                offset_u_ = t.value("offsetU", 0.0);
-                scale_v_ = t.value("scaleV", 1.0);
-                offset_v_ = t.value("offsetV", 0.0);
+                minimap.scale_u = t.value("scaleU", 1.0);
+                minimap.offset_u = t.value("offsetU", 0.0);
+                minimap.scale_v = t.value("scaleV", 1.0);
+                minimap.offset_v = t.value("offsetV", 0.0);
             }
             if (const auto callouts = json.find("callouts");
                 callouts != json.end() && callouts->is_array()) {
@@ -1110,13 +1152,12 @@ void IngameHud::set_map(std::string_view map_id, const av::assets::MapMinimap* d
                     if (const auto id = entry.find("id"); id != entry.end() && id->is_string()) {
                         callout.site[0] = minimap_site_letter(id->get_ref<const std::string&>());
                     }
-                    minimap_callouts_.push_back(std::move(callout));
+                    minimap.callouts.push_back(std::move(callout));
                 }
             }
         }
     } catch (...) {
-        map_srv_.Reset();
-        has_map_ = false;
+        minimap.texture.Reset();
     }
 }
 
@@ -1220,9 +1261,8 @@ void IngameHud::flush_sprites(ID3D11DeviceContext* ctx)
 void IngameHud::draw_minimap(ID3D11DeviceContext* ctx, unsigned width, unsigned height,
                              const IngameHudData& data, float scale)
 {
-    if (!has_map_ || !map_srv_) {
-        return;
-    }
+    const auto& minimap = minimaps_.front();
+    if (!minimap.texture) return;
     // Measured from VALORANT 1440p (MinimapSize=1.2 -> 577px diameter, x=25, y=56 ->
     // 360px diameter at MinimapSize=1.0 on 1080p, x=18, y=42).
     constexpr float minimap_canvas_scale = 360.f / 190.f;
@@ -1231,22 +1271,22 @@ void IngameHud::draw_minimap(ID3D11DeviceContext* ctx, unsigned width, unsigned 
     const float backing_r = 180.f * mm_scale;
     const float map_r = 178.f * mm_scale;
     const float cx_px = 18.f * scale + backing_r;
-    const float cy_px = minimap_top() * scale + backing_r;
+    const float cy_px = minimap_top(!data.deathmatch_cards.empty()) * scale + backing_r;
     const bool fixed_layout = !data.minimap_centered;
     const float w = static_cast<float>(width);
     const float h = static_cast<float>(height);
 
-    const float u0 = static_cast<float>(data.player_x * scale_u_ + offset_u_);
-    const float v0 = static_cast<float>(data.player_z * scale_v_ + offset_v_);
+    const float u0 = static_cast<float>(data.player_x * minimap.scale_u + minimap.offset_u);
+    const float v0 = static_cast<float>(data.player_z * minimap.scale_v + minimap.offset_v);
     const bool rotates = data.minimap_rotates;
     const float rotation = minimap_rotation(data.player_yaw, rotates,
                                              minimap_quarter_turns(data.map_id));
     const double pixels_per_uv = fixed_layout
         ? 190.0 * minimap_fixed_fraction * hud_scale * data.minimap_zoom / 1.5
-        : minimap_centered_pixels_per_meter * data.minimap_zoom * hud_scale / scale_u_;
+        : minimap_centered_pixels_per_meter * data.minimap_zoom * hud_scale / minimap.scale_u;
     const auto facing = project_minimap(data.player_x - std::sin(data.player_yaw),
         data.player_z - std::cos(data.player_yaw), data.player_x, data.player_z,
-        data.player_yaw, scale_u_, scale_v_, data.minimap_zoom, rotates,
+        data.player_yaw, minimap.scale_u, minimap.scale_v, data.minimap_zoom, rotates,
         hud_scale, minimap_quarter_turns(data.map_id), false);
     const float facing_angle = std::atan2(facing.y, facing.x);
     // Where the player sits relative to the circle centre.
@@ -1266,8 +1306,8 @@ void IngameHud::draw_minimap(ID3D11DeviceContext* ctx, unsigned width, unsigned 
                           fixed_layout ? 0.58f : 0.65f};
     constants.mode = {fixed_layout ? 1.f : 0.f, player_point.x / map_r, player_point.y / map_r,
                       data.minimap_cones ? 1.f : 0.f};
-    constants.sight = {constants.scale_uv[0] / static_cast<float>(scale_u_),
-                       constants.scale_uv[0] / static_cast<float>(scale_v_),
+    constants.sight = {constants.scale_uv[0] / static_cast<float>(minimap.scale_u),
+                       constants.scale_uv[0] / static_cast<float>(minimap.scale_v),
                        data.player_yaw, minimap_sight_half_angle};
     constants.reach = data.minimap_reach;
     if (minimap_upload_.matches(constants)) {
@@ -1290,7 +1330,7 @@ void IngameHud::draw_minimap(ID3D11DeviceContext* ctx, unsigned width, unsigned 
     ctx->VSSetConstantBuffers(0, 1, minimap_cb_.GetAddressOf());
     ctx->PSSetShader(minimap_ps_.Get(), nullptr, 0);
     ctx->PSSetConstantBuffers(0, 1, minimap_cb_.GetAddressOf());
-    ctx->PSSetShaderResources(0, 1, map_srv_.GetAddressOf());
+    ctx->PSSetShaderResources(0, 1, minimap.texture.GetAddressOf());
     ctx->PSSetSamplers(0, 1, minimap_sampler_.GetAddressOf());
     ctx->Draw(4, 0);
 
@@ -1340,12 +1380,13 @@ void IngameHud::draw(ID3D11DeviceContext* ctx, ID3D11RenderTargetView* target,
             auto& font = font_small_ ? *font_small_ : *ImGui::GetFont();
             auto& history = chat_history_font_ ? *chat_history_font_ : font;
             draw_chat(draw, font, history, chat_emoji_glyphs_, data, static_cast<float>(width),
-                      static_cast<float>(height), scale, 8.f * scale, chat_render_);
+                      static_cast<float>(height), scale, 8.f * scale, chat_render_, now);
             finish_imgui(previous);
         }
         return;
     }
     set_map(data.map_id, data.minimap);
+    const auto& minimap = minimaps_.front();
 
     // 1. D3D11 pass: minimap dish + player arrow, ability icons, ammo icon.
     ctx->OMSetRenderTargets(1, &target, nullptr);
@@ -1756,7 +1797,7 @@ void IngameHud::draw(ID3D11DeviceContext* ctx, ID3D11RenderTargetView* target,
         if (from && to) dl->AddLine(to_pixel(*from), to_pixel(*to), hud_color(theme::amber), 2 * scale);
     }
     draw_hold_dot(*dl, data, {width * .5f, height * .5f});
-    draw_killfeed(dl, roster_medium_ ? roster_medium_ : f_small, data, width, height, scale);
+    draw_killfeed(dl, roster_medium_ ? roster_medium_ : f_small, data, width, height, scale, now);
     if (data.round_reaction_ms) {
         const auto label = std::format("{} ms", *data.round_reaction_ms);
         const ImVec2 at{width * .5f, 103.f * scale};
@@ -1771,7 +1812,7 @@ void IngameHud::draw(ID3D11DeviceContext* ctx, ID3D11RenderTargetView* target,
         ? 8.f * scale + spectator_card_height(scale) + spectator_chat_gap(scale) : 8.f * scale;
     auto& history_font = chat_history_font_ ? *chat_history_font_ : *f_small;
     const float chat_top = draw_chat(*dl, *f_small, history_font, chat_emoji_glyphs_, data,
-        static_cast<float>(width), static_cast<float>(height), scale, chat_min_top, chat_render_);
+        static_cast<float>(width), static_cast<float>(height), scale, chat_min_top, chat_render_, now);
     if (data.practice_keys && !data.chat_open && !data.dead) {
         const auto& keys = *data.practice_keys;
         const float font_size = 16.f * scale;
@@ -1861,13 +1902,13 @@ void IngameHud::draw(ID3D11DeviceContext* ctx, ID3D11RenderTargetView* target,
     }
 
     // Minimap markers: agent portraits for the local player and visible enemies.
-    if (has_map_ && !data.blinded) {
+    if (minimap.texture && !data.blinded) {
         constexpr float minimap_canvas_scale = 360.f / 190.f;
         const float mm_scale = scale * data.minimap_size;
         const float hud_scale = mm_scale * minimap_canvas_scale;
         const float radius_px = 180.f * mm_scale;
         const float mm_cx = 18.f * scale + radius_px;
-        const float mm_cy = minimap_top() * scale + radius_px;
+        const float mm_cy = minimap_top(!data.deathmatch_cards.empty()) * scale + radius_px;
         dl->AddCircle({mm_cx, mm_cy}, 178.f * mm_scale, IM_COL32(255, 255, 255, 72), 96, scale);
         const auto highlight_rgb = [&]() -> std::array<int, 3> {
             if (data.enemy_highlight == 1) return {196, 112, 255};
@@ -1880,17 +1921,17 @@ void IngameHud::draw(ID3D11DeviceContext* ctx, ID3D11RenderTargetView* target,
         };
         const auto project = [&](float x, float z, bool clamp = true) {
             if (!data.minimap_centered) {
-                return project_minimap_fixed(x * scale_u_ + offset_u_, z * scale_v_ + offset_v_,
+                return project_minimap_fixed(x * minimap.scale_u + minimap.offset_u, z * minimap.scale_v + minimap.offset_v,
                     hud_scale, minimap_quarter_turns(data.map_id), clamp,
                     data.minimap_zoom, data.minimap_rotates, data.player_yaw);
             }
             return project_minimap(x, z, data.player_x, data.player_z, data.player_yaw,
-                scale_u_, scale_v_, data.minimap_zoom, data.minimap_rotates, hud_scale,
+                minimap.scale_u, minimap.scale_v, data.minimap_zoom, data.minimap_rotates, hud_scale,
                 minimap_quarter_turns(data.map_id), clamp);
         };
         const MinimapCallout* current_callout = nullptr;
         float nearest_distance = std::numeric_limits<float>::infinity();
-        for (const auto& callout : minimap_callouts_) {
+        for (const auto& callout : minimap.callouts) {
             const float distance = std::hypot(callout.x - data.player_x, callout.z - data.player_z);
             if (distance < nearest_distance) {
                 nearest_distance = distance;
@@ -1904,7 +1945,7 @@ void IngameHud::draw(ID3D11DeviceContext* ctx, ID3D11RenderTargetView* target,
                                IM_COL32(77, 79, 75, 255), callout.site.data());
         }
         if (current_callout) {
-            const ImVec2 at(mm_cx, (minimap_top() - 11.f) * scale);
+            const ImVec2 at(mm_cx, (minimap_top(!data.deathmatch_cards.empty()) - 11.f) * scale);
             draw_centered_text(dl, f_med, 16.f * scale, {at.x + scale, at.y + scale},
                                IM_COL32(12, 16, 22, 235), current_callout->name.c_str());
             draw_centered_text(dl, f_med, 16.f * scale, at,
@@ -1964,14 +2005,14 @@ void IngameHud::draw(ID3D11DeviceContext* ctx, ID3D11RenderTargetView* target,
         };
         // Self portrait + directional caret (LocalPlayerIcon: #FFFFA4 in ShooterCharacterMinimapWidget).
         {
-            const float u0 = static_cast<float>(data.player_x * scale_u_ + offset_u_);
-            const float v0 = static_cast<float>(data.player_z * scale_v_ + offset_v_);
+            const float u0 = static_cast<float>(data.player_x * minimap.scale_u + minimap.offset_u);
+            const float v0 = static_cast<float>(data.player_z * minimap.scale_v + minimap.offset_v);
             const auto self_point = data.minimap_centered ? MinimapPoint{}
                 : project_minimap_fixed(u0, v0, hud_scale, minimap_quarter_turns(data.map_id), false,
                                         data.minimap_zoom, data.minimap_rotates, data.player_yaw);
             const auto facing = project_minimap(data.player_x - std::sin(data.player_yaw),
                 data.player_z - std::cos(data.player_yaw), data.player_x, data.player_z,
-                data.player_yaw, scale_u_, scale_v_, data.minimap_zoom, data.minimap_rotates,
+                data.player_yaw, minimap.scale_u, minimap.scale_v, data.minimap_zoom, data.minimap_rotates,
                 hud_scale, minimap_quarter_turns(data.map_id), false);
             const float facing_angle = std::atan2(facing.y, facing.x);
             const ImVec2 self_at(mm_cx + self_point.x, mm_cy + self_point.y);
@@ -2020,7 +2061,7 @@ void IngameHud::draw(ID3D11DeviceContext* ctx, ID3D11RenderTargetView* target,
             if (p.radius_meters > 0.f) {
                 const float pixels_per_meter = data.minimap_centered
                     ? minimap_centered_pixels_per_meter * data.minimap_zoom * hud_scale
-                    : static_cast<float>(190.0 * minimap_fixed_fraction * hud_scale * data.minimap_zoom / 1.5 * scale_u_);
+                    : static_cast<float>(190.0 * minimap_fixed_fraction * hud_scale * data.minimap_zoom / 1.5 * minimap.scale_u);
                 const float area_px = p.radius_meters * pixels_per_meter;
                 dl->AddCircleFilled(pt, area_px, highlight_u32(36), 32);
                 dl->AddCircle(pt, area_px * (0.65f + 0.5f * phase), col, 32, 1.5f * scale);
@@ -2077,6 +2118,10 @@ void IngameHud::draw(ID3D11DeviceContext* ctx, ID3D11RenderTargetView* target,
         draw_cached_text(dl, f_med, 28.f * scale, {cx, top_center_y}, IM_COL32(250, 251, 252, 250),
                          false, timer_label_, total_sec,
                          [](int sec) { return std::format("{}:{:02d}", sec / 60, sec % 60); }, work_stats_);
+        if (data.deathmatch_phase_label) {
+            draw_centered_text(dl, f_med, 16.f * scale, {cx, 76.f * scale},
+                               IM_COL32(250, 251, 252, 250), data.deathmatch_phase_label);
+        }
     }
 
     draw_title(*dl);
@@ -2342,10 +2387,13 @@ void IngameHud::draw(ID3D11DeviceContext* ctx, ID3D11RenderTargetView* target,
         const ImU32 text = rgba(ink, 1.f);
         const ImU32 label = rgba(ink, .85f);
         const auto clipped_left = [&](ImFont* font, float size, float x, float cy, float x_end,
-                                      ImU32 color, const std::string& value) {
+                                      ImU32 color, const std::string& value, const NameGradient& gradient = {}) {
             if (value.empty()) return;
             dl->PushClipRect({x, cy - size * 1.5f}, {x_end, cy + size * 1.5f}, true);
-            dl->AddText(font, size, {x, cy - size * .55f}, color, value.c_str());
+            if (gradient[0])
+                draw_name(*dl, font, size, {x + unit, cy - size * .55f + unit},
+                          color & IM_COL32_A_MASK, value, {});
+            draw_name(*dl, font, size, {x, cy - size * .55f}, color, value, gradient, data.chat_view.settings.animate_names != 0, now);
             dl->PopClipRect();
         };
         const auto image = [](const Sprite& sprite) {
@@ -2380,10 +2428,10 @@ void IngameHud::draw(ID3D11DeviceContext* ctx, ID3D11RenderTargetView* target,
 
         for (std::size_t ti = 0; ti < board.teams.size(); ++ti) {
             const auto& team = board.teams[ti];
-            const std::uint32_t tint = team.tone == ScoreboardTeamTone::ally ? ally_tint
-                : team.tone == ScoreboardTeamTone::enemy ? enemy_tint : ink;
-            const float tint_alpha = team.tone == ScoreboardTeamTone::ally ? .7f
-                : team.tone == ScoreboardTeamTone::enemy ? .55f : .35f;
+            const auto team_tint = [&](ScoreboardTeamTone tone) {
+                return tone == ScoreboardTeamTone::ally ? ally_tint
+                    : tone == ScoreboardTeamTone::enemy ? enemy_tint : ink;
+            };
             if (!team.name.empty()) {
                 const float th = team_h * unit;
                 dl->AddRectFilled({left, y}, {right, y + th}, rgba(slate, .5f));
@@ -2392,11 +2440,15 @@ void IngameHud::draw(ID3D11DeviceContext* ctx, ID3D11RenderTargetView* target,
                 if (team.score >= 0) {
                     const auto score = std::to_string(team.score);
                     draw_centered_text(dl, medium, 13.f * pt * unit, {px(ping_cx), y + th * .5f},
-                                       rgba(tint, 1.f), score.c_str());
+                                       rgba(team_tint(team.tone), 1.f), score.c_str());
                 }
                 y += (team_h + row_gap) * unit;
             }
             for (const auto& row : team.rows) {
+                const auto tone = row.tone.value_or(team.tone);
+                const auto tint = team_tint(tone);
+                const float tint_alpha = tone == ScoreboardTeamTone::ally ? .7f
+                    : tone == ScoreboardTeamTone::enemy ? .55f : .35f;
                 const float rh = row_h * unit;
                 const float cy = y + rh * .5f;
                 // Dead players keep UI_ScoreboardBacker2 bands but switch to dark charcoal.
@@ -2417,22 +2469,22 @@ void IngameHud::draw(ID3D11DeviceContext* ctx, ID3D11RenderTargetView* target,
                     const int shade = row.alive ? 255 : 120;
                     dl->AddImage(image(*sprite), {left, y}, {left + rh, y + rh},
                                  {0.f, 0.f}, {1.f, 1.f}, IM_COL32(shade, shade, shade, 255));
-                    if (const auto* rank = player_rank_icon(row.rank)) {
-                        auto [badge, inserted] = scoreboard_rank_icons_.try_emplace(rank->texture);
-                        if (inserted)
-                            (void)load_sprite(std::format("ui/hud/player-ranks/TX_CompetitiveTier_Large_{}.png",
-                                                          rank->texture), badge->second);
-                        const auto& icon = badge->second;
-                        if (icon.view) {
-                            const auto box = player_rank_bounds(left + rh, cy, 34.f * unit, unit,
-                                                                icon.width, icon.height);
-                            dl->AddImage(image(icon), {box.x, box.y}, {box.x + box.width, box.y + box.height});
-                            if (board.pointer) {
-                                const float x = board.pointer->x - board.offset_x;
-                                const float y = board.pointer->y - board.offset_y;
-                                if (x >= box.x && x < box.x + box.width && y >= box.y && y < box.y + box.height)
-                                    rank_tooltip = rank->label;
-                            }
+                }
+                if (const auto* rank = player_rank_icon(row.rank)) {
+                    auto [badge, inserted] = scoreboard_rank_icons_.try_emplace(rank->texture);
+                    if (inserted)
+                        (void)load_sprite(std::format("ui/hud/player-ranks/TX_CompetitiveTier_Large_{}.png",
+                                                      rank->texture), badge->second);
+                    const auto& icon = badge->second;
+                    if (icon.view) {
+                        const auto box = player_rank_bounds(left + rh, cy, 34.f * unit, unit,
+                                                            icon.width, icon.height);
+                        dl->AddImage(image(icon), {box.x, box.y}, {box.x + box.width, box.y + box.height});
+                        if (board.pointer) {
+                            const float x = board.pointer->x - board.offset_x;
+                            const float y = board.pointer->y - board.offset_y;
+                            if (x >= box.x && x < box.x + box.width && y >= box.y && y < box.y + box.height)
+                                rank_tooltip = rank->label;
                         }
                     }
                 }
@@ -2446,7 +2498,10 @@ void IngameHud::draw(ID3D11DeviceContext* ctx, ID3D11RenderTargetView* target,
                 const float name_size = 11.5f * pt * unit;
                 if (board.hits && !row.self && row.session)
                     names.push_back({px(name_x), y, px(name_end), y + rh, row.session, row.name});
-                clipped_left(medium, name_size, px(name_x), cy, px(name_end), row_text, row.name);
+                const auto rank_color = board.mode == ScoreboardMode::arena ? player_rank_color(row.rank) : 0;
+                const auto name_color = rank_color ? rgba(rank_color, alpha) : row_text;
+                clipped_left(medium, name_size, px(name_x), cy, px(name_end), name_color,
+                             display_player_name(row.name, name_emoji_glyphs_), row.name_gradient);
                 if (!row.status.empty())
                     draw_centered_text(dl, regular, 9.5f * pt * unit, {px(status_cx), cy},
                                        rgba(ink, .75f * alpha), row.status.c_str());
@@ -2465,18 +2520,20 @@ void IngameHud::draw(ID3D11DeviceContext* ctx, ID3D11RenderTargetView* target,
                 std::ranges::transform(weapon_id, weapon_id.begin(),
                                        [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
                 const auto icon = weapon_icons_.find(weapon_id);
+                const float box_w = 104.f * unit, box_h = 26.f * unit;
+                const float wx = row.armor > 0 ? px(weapon_cx) : px(loadout_cx);
                 if (icon != weapon_icons_.end() && icon->second.view && icon->second.height) {
-                    const float box_w = 104.f * unit, box_h = 26.f * unit;
                     const float aspect = static_cast<float>(icon->second.width) /
                                          static_cast<float>(icon->second.height);
                     const float w = std::min(box_w, box_h * aspect);
                     const float h = w / aspect;
-                    const float wx = row.armor > 0 ? px(weapon_cx) : px(loadout_cx);
                     dl->AddImage(image(icon->second), {wx - w * .5f, cy - h * .5f},
                                  {wx + w * .5f, cy + h * .5f}, {0.f, 0.f}, {1.f, 1.f}, row_text);
-                } else {
-                    draw_centered_text(dl, regular, 10.f * pt * unit, {px(loadout_cx), cy}, row_text,
-                                       row.loadout.c_str());
+                } else if (!row.loadout.empty()) {
+                    const float size = 10.f * pt * unit;
+                    const float width = regular->CalcTextSizeA(size, FLT_MAX, 0.f, row.loadout.c_str()).x;
+                    const float fitted = width > box_w ? size * box_w / width : size;
+                    draw_centered_text(dl, regular, fitted, {wx, cy}, row_text, row.loadout.c_str());
                 }
                 if (row.armor > 0 && armor_shield_outline_.view) {
                     const float sw = 16.f * unit, sh = 18.f * unit;

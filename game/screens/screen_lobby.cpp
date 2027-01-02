@@ -1362,8 +1362,7 @@ void PlayerScreens::update_home_standings()
             home_standings_request_.valid() ? "Loading standings..." : "Standings unavailable.";
         cards = std::format("<span class='es-muted' role='status'>{}</span>", t(status));
     }
-    const auto scroll = list->GetScrollTop();
-    if (set_text_if_changed(*list, cards)) list->SetScrollTop(scroll);
+    set_text_if_changed(*list, cards);
 }
 
 void PlayerScreens::check_home_empty_shelves()
@@ -1467,6 +1466,8 @@ bool PlayerScreens::handle_home_action(const std::string& action, Rml::Element* 
     } else if (action == "home-playlist" && std::ranges::find(playlists_, value, &av::sim::Playlist::id) != playlists_.end()) {
         playlist_selected_ = value;
         return handle_playlist_action("pl-start", element);
+    } else {
+        return false; // Refresh, Join and the bot list are handled with the shared actions.
     }
     return true;
 }

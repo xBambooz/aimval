@@ -1,9 +1,11 @@
 #include "client.hpp"
+#include "player_screens.hpp"
 #include "av/render/scene_target.hpp"
 #include "map_offscreen.hpp"
 #include "smoke_capture.hpp"
 #include "startup_files.hpp"
 
+#include "av/core/buddies.hpp"
 #include "av/core/file_layers.hpp"
 #include "av/core/json.hpp"
 #include "av/core/log.hpp"
@@ -123,12 +125,25 @@ Options parse(int argc, wchar_t** argv)
             if (result.viewmodel.empty()) {
                 throw std::runtime_error("Expected a viewmodel id");
             }
+        } else if (flag == L"--gun-buddy") {
+            const auto id = arg();
+            const auto buddy = std::ranges::find_if(av::buddies, [&](const auto& entry) {
+                return entry.has_model() && std::ranges::equal(id, entry.id);
+            });
+            if (buddy == av::buddies.end()) throw std::runtime_error("Unknown or unavailable --gun-buddy id");
+            result.weapon_view.gun_buddy = buddy->id;
         } else if (flag == L"--state") {
             result.viewmodel_state = arg();
         } else if (flag == L"--view-seconds") {
             // Dev aid for captures: the viewmodel clock, so looping idle motion can be sampled.
             result.weapon_view.seconds = real(arg());
             view_seconds_set = true;
+        } else if (flag == L"--arms-agent") {
+            const auto agent = arg();
+            if (agent.empty() || agent.find_first_not_of(L"abcdefghijklmnopqrstuvwxyz0123456789-") != agent.npos) {
+                throw std::runtime_error("--arms-agent requires a valid agent ID");
+            }
+            result.weapon_view.arms_agent.assign(agent.begin(), agent.end());
         } else if (flag == L"--viewmodel-fov") {
             result.weapon_view.fov_horizontal = real(arg());
             if (result.weapon_view.fov_horizontal < 10 ||
@@ -277,7 +292,10 @@ Options parse(int argc, wchar_t** argv)
         } else if (flag == L"--menu-screen") {
             const auto value = arg();
             menu_screen_name = std::wstring(value);
-            if (value == L"drills" || value == L"lobby") {
+            if (value.starts_with(L"welcome-") || value == L"supporter-picker" || value == L"supporter-locked" ||
+                value == L"supporter-chat" || value == L"supporter-scoreboard") {
+                result.menu_capture = Screen::drills;
+            } else if (value == L"drills" || value == L"lobby") {
                 result.menu_capture = Screen::drills;
             } else if (value == L"lobby-picker" || value == L"lobby-stats" || value == L"lobby-weapon" ||
                        value == L"lobby-board" || value == L"lobby-board-full" ||
@@ -460,6 +478,10 @@ Options parse(int argc, wchar_t** argv)
     if (result.switch_test && !result.play_test) {
         throw std::runtime_error("--switch-test requires --play-test");
     }
+    if (!result.weapon_view.gun_buddy.empty() &&
+        (result.map_mode != MapMode::shot || result.viewmodel.empty())) {
+        throw std::runtime_error("--gun-buddy requires --shot and --viewmodel");
+    }
     if (result.sequence && (result.map_mode != MapMode::shot || result.viewmodel_state)) {
         throw std::runtime_error("--sequence requires --shot without --state");
     }
@@ -471,8 +493,8 @@ Options parse(int argc, wchar_t** argv)
     if (result.auto_fire && !result.auto_walk) {
         throw std::runtime_error("--auto-fire needs --auto-walk");
     }
-    if (result.agent_shot && result.map_mode != MapMode::shot) {
-        throw std::runtime_error("--agent-shot requires --shot");
+    if (result.agent_shot && result.map_mode != MapMode::shot && result.map_mode != MapMode::bench) {
+        throw std::runtime_error("--agent-shot requires --shot or --bench");
     }
     if (result.turn_check && (result.map_mode != MapMode::shot || !result.output ||
         result.sequence || result.agent_shot || result.crosshair || result.weapon_view.ads > 0)) {
@@ -484,9 +506,10 @@ Options parse(int argc, wchar_t** argv)
     if (result.deathmatch_barrier_test &&
         ((result.map_mode != MapMode::shot && result.map_mode != MapMode::bench) || result.sequence || result.turn_check))
         throw std::runtime_error("--deathmatch-barrier-test requires a single --shot or --bench");
+    const bool arena_capture = result.smoke && result.join_code && std::getenv("AIMVAL_TEST_ARENA_SHOT");
     if (result.shot_size && result.map_mode != MapMode::shot && result.map_mode != MapMode::bench &&
-        !result.death_shot && result.online.solo.map.empty()) {
-        throw std::runtime_error("--shot-size requires --shot, --bench, --death-shot or --solo-duel");
+        !result.death_shot && result.online.solo.map.empty() && !arena_capture) {
+        throw std::runtime_error("--shot-size requires a supported capture mode");
     }
     if (result.viewmodel_state) {
         const bool solo_capture = !result.online.solo.map.empty() && result.output.has_value();
@@ -670,6 +693,19 @@ Options parse(int argc, wchar_t** argv)
         aimval::Menus::configure_startup_import(menu_screen_name == L"import"
             ? aimval::StartupImport::capture : aimval::StartupImport::capture_preview);
     }
+    if (menu_screen_name.starts_with(L"welcome-")) {
+        if (!result.output) throw std::runtime_error("Welcome captures require --out");
+        const std::pair<std::wstring_view, aimval::StartupImport> steps[]{
+            {L"welcome-news", aimval::StartupImport::welcome_news},
+            {L"welcome-online", aimval::StartupImport::welcome_online},
+            {L"welcome-tips", aimval::StartupImport::welcome_tips},
+            {L"welcome-import", aimval::StartupImport::welcome_import}
+        };
+        const auto step = std::ranges::find(steps, menu_screen_name, [](const auto& entry) { return entry.first; });
+        if (step == std::end(steps)) throw std::runtime_error("Unknown welcome capture step");
+        result.rml_ui = true;
+        aimval::Menus::configure_startup_import(step->second);
+    }
     if (menu_size && (!result.menu_capture || result.smoke)) {
         throw std::runtime_error("--menu-size requires --menu-screen");
     }
@@ -682,7 +718,9 @@ Options parse(int argc, wchar_t** argv)
     const bool watch_test = result.smoke && result.play_test && replay_mode &&
         std::string_view(replay_mode) == "watch";
     const bool match_chat_capture = result.smoke && result.join_code && std::getenv("AIMVAL_TEST_MATCH_CHAT_SHOT");
-    if ((result.menu_capture && result.output) || watch_test || match_chat_capture) {
+    const bool match_collection_capture = solo && result.output && std::getenv("AIMVAL_TEST_MATCH_COLLECTION");
+    if (match_collection_capture) result.threaded = false;
+    if ((result.menu_capture && result.output) || watch_test || match_chat_capture || match_collection_capture || arena_capture) {
         result.window.hidden = true;
         result.window.no_activate = true;
     }
@@ -698,8 +736,10 @@ Options parse(int argc, wchar_t** argv)
     if (buddies_capture && !result.output) throw std::runtime_error("Buddies captures require --out");
     if (menu_screen_name.starts_with(L"pause-") && !result.output)
         throw std::runtime_error("Pause fixtures require --out");
+    if (menu_screen_name.starts_with(L"supporter-") && !result.output)
+        throw std::runtime_error("Supporter captures require --out");
     Menus::configure_lobby_capture(
-        (menu_screen_name == L"movement-result" || menu_screen_name == L"preaim-result" || menu_screen_name == L"openvaim-import" || menu_screen_name == L"standings" || menu_screen_name == L"profile" ||
+        (menu_screen_name.starts_with(L"supporter-") || menu_screen_name == L"movement-result" || menu_screen_name == L"preaim-result" || menu_screen_name == L"openvaim-import" || menu_screen_name == L"standings" || menu_screen_name == L"profile" ||
          menu_screen_name == L"lobby-picker" || menu_screen_name == L"lobby-stats" || menu_screen_name == L"lobby-weapon" ||
          menu_screen_name == L"lobby-board" || menu_screen_name == L"lobby-board-full" ||
          menu_screen_name == L"replay" ||
@@ -808,6 +848,7 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int)
         if (options.use_menus) {
             const bool solo = !options.online.solo.map.empty();
             aimval::PlayerSettings defaults;
+            defaults.chat.animate_names = !aimval::ui_reduced_motion();
             defaults.sensitivity = settings.sens;
             defaults.cap = static_cast<int>(settings.cap_fps);
             defaults.binds = binds;
@@ -836,6 +877,15 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int)
                 aimval::enforce_competitive_lighting(*options.player);
             } else {
                 options.settings_file = aimval::player_settings_path();
+                const auto profile = options.settings_file.parent_path();
+                const std::filesystem::path previous_files[]{
+                    options.settings_file, aimval::ui_preferences_path(options.settings_file),
+                    profile / "hours-played.json", profile / "drills.sqlite3"
+                };
+                const bool existing_profile = std::ranges::any_of(previous_files, [](const auto& file) {
+                    std::error_code error;
+                    return std::filesystem::exists(file, error) || error;
+                });
                 try {
                     // Runs before settings, history and Creator state open for this process.
                     const auto backup =
@@ -860,7 +910,8 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int)
                 options.apply_saved_video(*options.player, GetSystemMetrics(SM_CMONITORS));
                 if (!solo && !options.join_code && !options.duel_preview && !options.smoke &&
                     options.online.smoke_role.empty()) {
-                    aimval::Menus::configure_startup_import(aimval::StartupImport::launch);
+                    aimval::Menus::configure_startup_import(existing_profile
+                        ? aimval::StartupImport::returning_player : aimval::StartupImport::new_player);
                 }
             }
         }

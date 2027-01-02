@@ -3,13 +3,17 @@
 #include "buy_menu_view.hpp"
 #include "av/ui/rml_context.hpp"
 #include "collection_catalog.hpp"
+#include "collection_preview.hpp"
+#include "av/assets/pack.hpp"
 #include "combat_report.hpp"
 #include "crosshair.hpp"
 #include "equipment_icons.hpp"
 #include "duel_preview.hpp"
 #include "i18n.hpp"
+#include "welcome_news.hpp"
 #include "sens_tools.hpp"
 #include "title_brand.hpp"
+#include "title_bar_links.hpp"
 #include "menu_theme.hpp"
 #include "ui_preferences.hpp"
 #include "valorant_preview.hpp"
@@ -150,6 +154,94 @@ TEST_CASE("I18n loader resolves locale packs with English fallback and override 
     }
 }
 
+TEST_CASE("Welcome guide selects setup or current release news and localizes all five highlights")
+{
+    using namespace aimval;
+    const auto source = fs::path(AV_TEST_SOURCE_ROOT);
+    const auto news = load_welcome_news(source / "data/welcome-news.json");
+    REQUIRE(news.items.size() == 5);
+    const auto version = av::read_json(source / "vcpkg.json").at("version-string").get<std::string>();
+    if (!version.ends_with("-dev")) CHECK(news.version == version);
+    CHECK(welcome_display(true, true, news.version, "", news) == WelcomeDisplay::guide);
+    CHECK(welcome_display(true, false, news.version, "", news) == WelcomeDisplay::news);
+    CHECK(welcome_display(true, false, news.version, news.version, news) == WelcomeDisplay::none);
+    CHECK(welcome_display(false, false, news.version, news.version, news) == WelcomeDisplay::guide);
+    CHECK(welcome_display(true, true, "0.4.0-dev", "", news) == WelcomeDisplay::guide);
+    CHECK(welcome_display(true, false, "0.4.0-dev", "", news) == WelcomeDisplay::none);
+    CHECK(welcome_display(true, false, "", "", news) == WelcomeDisplay::none);
+
+    for (const auto* locale : {"es", "pt-BR", "ru"}) {
+        CAPTURE(locale);
+        const auto catalog = av::read_json(source / "data/i18n" / (std::string(locale) + ".json"));
+        for (const auto& item : news.items) CHECK(catalog.contains(item));
+        for (const auto* key : {"Welcome guide", "Play online", "Get ready to play", "Back", "Next", "Skip", "Done",
+                                "Training and settings", "During a match",
+                                "Choose a drill in Practice and select Start training.", "Scoreboard",
+                                "No VALORANT config files found.", "Settings imported.", "Previous settings restored."}) {
+            CAPTURE(key);
+            CHECK(catalog.contains(key));
+        }
+    }
+}
+
+TEST_CASE("Crosshair settings and Pro picker strings exist in every shipped locale")
+{
+    const auto data = fs::path(AV_TEST_SOURCE_ROOT) / "data";
+    const auto maps = av::read_json(data / "maps.json").at("maps");
+    constexpr std::string_view labels[]{
+        "Crosshair", "Previous background", "Preview background", "Next background", "Range", "Light",
+        "Dark", "Mid-gray", "Saved VALORANT crosshairs", "VALORANT settings not found.",
+        "No saved crosshairs for the last-used account.",
+        "Could not read the last-used account's crosshairs.", "Choose a crosshair",
+        "Active in VALORANT", "Error preview", "Pro crosshairs", "Undo", "Paste a crosshair code",
+        "Import code", "Copy code", "Close", "Search crosshairs", "Community", "Free agent", "In use",
+        "Use", "Popular", "Pros", "No matching crosshairs.", "Primary", "ADS", "Sniper", "General",
+        "Use advanced options", "Copy primary crosshair for ADS", "Use primary crosshair on shotguns",
+        "Fade crosshair with firing error", "Show spectated crosshair",
+        "Turn on Advanced options to preview your sniper settings.", "Center dot", "Color",
+        "Custom hex", "Center dot thickness", "Center dot opacity",
+        "Turn on Advanced options and turn off Copy primary crosshair to preview your ADS settings.",
+        "Crosshair color", "Outlines", "Outline thickness", "Outline opacity",
+        "Override firing error offset", "Show lines", "Opacity", "Line length",
+        "Independent vertical length", "Vertical length", "Line thickness", "Line offset",
+        "Movement error", "Movement error multiplier", "Firing error", "Firing error multiplier",
+        "Inner lines", "Outer lines", "White", "Green", "Yellow green", "Green yellow", "Yellow",
+        "Cyan", "Pink", "Red", "Custom", "Cancel", "On", "Off", "Crosshair restored.",
+        "Crosshair code copied.", "Crosshair imported.", "Enter a valid VALORANT crosshair code.",
+    };
+    for (const auto code : {"es", "pt-BR", "ru"}) {
+        CAPTURE(code);
+        const auto catalog = av::read_json(data / "i18n" / (std::string(code) + ".json"));
+        const auto check_label = [&](std::string_view label) {
+            CAPTURE(label);
+            CHECK_FALSE(catalog.value(std::string(label), std::string{}).empty());
+        };
+        for (const auto label : labels) check_label(label);
+        // Text saved in the wrong encoding turns letters into question marks.
+        for (const auto& [source, text] : catalog.items()) {
+            if (!text.is_string()) continue;
+            CAPTURE(source);
+            CHECK(std::ranges::count(text.get_ref<const std::string&>(), '?') <= std::ranges::count(source, '?'));
+        }
+        for (const auto& map : maps) check_label(map.at("name").get<std::string>());
+    }
+}
+
+TEST_CASE("Supporter gradient controls exist in the supported locales")
+{
+    const auto data = fs::path(AV_TEST_SOURCE_ROOT) / "data";
+    constexpr std::string_view labels[]{"Name gradient", "Animate gradient", "Animate name colors",
+        "Gradient speed", "Gradient width", "Direction", "Left", "Right", "Reset animation",
+        "Back to chat settings", "Save gradient", "Remove gradient", "Invalid gradient animation"};
+    for (const auto code : {"es", "pt-BR", "ru"}) {
+        const auto catalog = av::read_json(data / "i18n" / (std::string(code) + ".json"));
+        for (const auto label : labels) {
+            CAPTURE(code, label);
+            CHECK_FALSE(catalog.value(std::string(label), std::string{}).empty());
+        }
+    }
+}
+
 TEST_CASE("VALORANT import preview computes diff and automatic backup supports one-click undo")
 {
     const auto root = fs::path(AV_TEST_SCRATCH) / "import-undo-test";
@@ -208,107 +300,82 @@ TEST_CASE("VALORANT import preview computes diff and automatic backup supports o
     CHECK(reloaded.sensitivity == doctest::Approx(0.5));
 }
 
-TEST_CASE("Local VALORANT crosshair picker reads every saved profile per account without writing")
+TEST_CASE("Local VALORANT crosshairs follow only LastKnownUser in saved order")
 {
+    using aimval::LocalCrosshairStatus;
     const auto root = fs::path(AV_TEST_SCRATCH) / "local-crosshair-profiles";
     std::error_code ignored;
     fs::remove_all(root, ignored);
-    const auto account_a = root / "account-a" / "Windows";
-    const auto account_b = root / "account-b" / "Windows";
-    fs::create_directories(account_a);
-    fs::create_directories(account_b);
-    fs::create_directories(root / "account-empty" / "Windows");
-    const auto ini_a = account_a / "RiotUserSettings.ini";
-    const auto ini_b = account_b / "RiotUserSettings.ini";
-    {
-        std::ofstream out(ini_a, std::ios::binary);
-        out << "[Settings]\n"
-               "EAresStringSettingName::SavedCrosshairProfileData="
-               "{\"profiles\":["
-               "{\"profileName\":\"Alpha\",\"primary\":{\"bHasOutline\":true,"
-               "\"innerLines\":{\"bShowLines\":true,\"lineLength\":4}}},"
-               "{\"profileName\":\"Beta\",\"primary\":{\"innerLines\":"
-               "{\"bShowLines\":true,\"lineLength\":7}}}],"
-               "\"currentProfile\":1}\n";
-    }
-    {
-        std::ofstream out(ini_b, std::ios::binary);
-        out << "[Settings]\n"
-               "EAresStringSettingName::SavedCrosshairProfileData="
-               "{\"profiles\":[{\"profileName\":\"Gamma\",\"primary\":{\"color\":"
-               "{\"r\":18,\"g\":201,\"b\":255},\"innerLines\":{\"bShowLines\":true,"
-               "\"lineLength\":2}}}],\"currentProfile\":0}\n";
-    }
-    const auto read_a = [&] {
-        std::ifstream in(ini_a, std::ios::binary);
-        return std::string((std::istreambuf_iterator<char>(in)),
-                           std::istreambuf_iterator<char>());
+    REQUIRE(aimval::read_local_crosshair_profiles(root).status == LocalCrosshairStatus::missing_config);
+    const std::string first = "3875be5d-1111-2222-3333-444444444444";
+    const std::string second = "aaaaaaaa-1111-2222-3333-444444444444";
+    const auto write_profiles = [&](const std::string& user, std::string_view data) {
+        const auto folder = root / user / "Windows";
+        fs::create_directories(folder);
+        std::ofstream(folder / "RiotUserSettings.ini", std::ios::binary) << data;
     };
-    const auto before = read_a();
-    const auto profiles = aimval::read_local_crosshair_profiles(root);
-    REQUIRE(profiles.size() == 3);
-    std::vector<std::string> names;
-    std::vector<std::string> accounts;
-    for (const auto& entry : profiles) {
-        names.push_back(entry.profile.name);
-        accounts.push_back(entry.account);
-    }
-    CHECK(std::ranges::find(names, "Alpha") != names.end());
-    CHECK(std::ranges::find(names, "Beta") != names.end());
-    CHECK(std::ranges::find(names, "Gamma") != names.end());
-    CHECK(std::ranges::find(accounts, "account-a") != accounts.end());
-    CHECK(std::ranges::find(accounts, "account-b") != accounts.end());
-    for (const auto& entry : profiles) {
-        CAPTURE(entry.account);
-        CAPTURE(entry.profile.name);
-        if (entry.profile.name == "Alpha") {
-            CHECK(entry.account == "account-a");
-            CHECK_FALSE(entry.profile.active);
-            CHECK(entry.profile.crosshair.at("innerLength").get<int>() == 4);
-            CHECK(entry.profile.crosshair.at("outlines").get<bool>());
-        } else if (entry.profile.name == "Beta") {
-            CHECK(entry.account == "account-a");
-            CHECK(entry.profile.active);
-            CHECK(entry.profile.crosshair.at("innerLength").get<int>() == 7);
-        } else if (entry.profile.name == "Gamma") {
-            CHECK(entry.account == "account-b");
-            CHECK(entry.profile.active);
-            CHECK(entry.profile.crosshair.at("color").get<std::string>() == "#12c9ff");
-        }
-    }
-    CHECK(read_a() == before);
-    CHECK(aimval::read_local_crosshair_profiles(root / "missing").empty());
-    CHECK(aimval::read_local_crosshair_profiles({}).empty());
-}
-
-TEST_CASE("Local VALORANT crosshair picker only returns the current account")
-{
-    const auto root = fs::path(AV_TEST_SCRATCH) / "local-crosshair-current-account";
-    std::error_code ignored;
-    fs::remove_all(root, ignored);
-    const std::string current = "3875be5d-1111-2222-3333-444444444444";
-    const std::string other = "aaaaaaaa-1111-2222-3333-444444444444";
-    const auto write_profile = [&](const std::string& folder, const char* name) {
-        const auto windows = root / folder / "Windows";
-        fs::create_directories(windows);
-        std::ofstream(windows / "RiotUserSettings.ini", std::ios::binary)
-            << "[Settings]\n"
-               "EAresStringSettingName::SavedCrosshairProfileData="
-               "{\"profiles\":[{\"profileName\":\"" << name <<
-               "\",\"primary\":{\"innerLines\":{\"bShowLines\":true,\"lineLength\":5}}}],"
-               "\"currentProfile\":0}\n";
+    const auto set_user = [&](const std::string& user) {
+        fs::create_directories(root / "WindowsClient");
+        std::ofstream(root / "WindowsClient" / "RiotLocalMachine.ini", std::ios::binary)
+            << "\xef\xbb\xbf[UserInfo]\nLastKnownUser=" << user << "\n";
     };
-    write_profile(current + "-na", "Current");
-    write_profile(other + "-na", "Other");
-    write_profile("Ryan-PC-0123456789-na", "Machine");
-    fs::create_directories(root / "WindowsClient");
-    std::ofstream(root / "WindowsClient" / "RiotLocalMachine.ini", std::ios::binary)
-        << "[UserInfo]\nLastKnownUser=" << current << "\n";
+    const std::string first_ini = "[Settings]\nEAresStringSettingName::SavedCrosshairProfileData="
+        R"({"profiles":[{"profileName":"Zulu","primary":{"bHasOutline":true,"innerLines":{"lineLength":4}}},)"
+        R"({"profileName":"Alpha & Beta","primary":{"innerLines":{"lineLength":7}}}],"currentProfile":1})" "\n";
+    write_profiles(first + "-na", first_ini);
+    write_profiles(second + "-eu", "[Settings]\nEAresStringSettingName::SavedCrosshairProfileData="
+        R"({"profiles":[{"profileName":"Gamma","primary":{"color":{"r":18,"g":201,"b":255}}}],"currentProfile":0})" "\n");
+    auto result = aimval::read_local_crosshair_profiles(root);
+    CHECK(result.status == LocalCrosshairStatus::unreadable);
+    CHECK(result.profiles.empty());
 
-    const auto profiles = aimval::read_local_crosshair_profiles(root);
-    REQUIRE(profiles.size() == 1);
-    CHECK(profiles.front().profile.name == "Current");
-    CHECK(profiles.front().account == current + "-na");
+    set_user(first);
+    result = aimval::read_local_crosshair_profiles(root);
+    CHECK(result.status == LocalCrosshairStatus::ready);
+    REQUIRE(result.profiles.size() == 2);
+    CHECK(result.profiles[0].name == "Zulu");
+    CHECK_FALSE(result.profiles[0].active);
+    CHECK(result.profiles[0].crosshair.at("innerLength") == 4);
+    CHECK(result.profiles[1].name == "Alpha & Beta");
+    CHECK(result.profiles[1].active);
+    CHECK(result.profiles[1].crosshair.at("innerLength") == 7);
+    {
+        std::ifstream file(root / (first + "-na") / "Windows/RiotUserSettings.ini", std::ios::binary);
+        CHECK(std::string(std::istreambuf_iterator<char>(file), {}) == first_ini);
+    }
+
+    const nlohmann::json original{{"ads", {{"innerLength", 5}}}, {"sniperCenterDot", false}};
+    auto equipped = original;
+    aimval::CrosshairUndo undo;
+    CHECK(undo.apply(equipped, result.profiles[0].crosshair));
+    CHECK(undo.apply(equipped, result.profiles[1].crosshair));
+    CHECK_FALSE(undo.apply(equipped, result.profiles[1].crosshair));
+    CHECK(undo.restore(equipped));
+    CHECK(equipped == result.profiles[0].crosshair);
+    CHECK_FALSE(undo.restore(equipped));
+    CHECK(undo.apply(equipped, original));
+    CHECK(undo.apply(equipped, result.profiles[1].crosshair));
+    CHECK(undo.restore(equipped));
+    CHECK(equipped == original);
+
+    set_user(second);
+    result = aimval::read_local_crosshair_profiles(root);
+    REQUIRE(result.profiles.size() == 1);
+    CHECK(result.profiles.front().name == "Gamma");
+    CHECK(result.profiles.front().active);
+    CHECK(result.profiles.front().crosshair.at("color") == "#12c9ff");
+
+    write_profiles(second + "-eu", "[Settings]\nEAresStringSettingName::SavedCrosshairProfileData="
+        R"({"profiles":[],"currentProfile":-1})" "\n");
+    CHECK(aimval::read_local_crosshair_profiles(root).status == LocalCrosshairStatus::no_profiles);
+    write_profiles(second + "-eu", "[Settings]\nEAresStringSettingName::SavedCrosshairProfileData=bad\n");
+    result = aimval::read_local_crosshair_profiles(root);
+    CHECK(result.status == LocalCrosshairStatus::unreadable);
+    CHECK(result.profiles.empty());
+    fs::remove(root / (second + "-eu") / "Windows/RiotUserSettings.ini");
+    result = aimval::read_local_crosshair_profiles(root);
+    CHECK(result.status == LocalCrosshairStatus::unreadable);
+    CHECK(result.profiles.empty());
 }
 
 TEST_CASE("Collection catalog includes registry skins, melee, agents and UI prefs persist")
@@ -364,9 +431,11 @@ TEST_CASE("Collection catalog includes registry skins, melee, agents and UI pref
     prefs.agent = "chamber";
     prefs.equip_skin("vandal", "prelude-chaos-vandal-green");
     prefs.equip_skin("melee", "kuronami");
+    prefs.crosshair_background = "ascent";
     aimval::save_ui_preferences(prefs_path, prefs);
 
     const auto loaded = aimval::load_ui_preferences(prefs_path);
+    CHECK(loaded.crosshair_background == "ascent");
     CHECK(loaded.language == "ko");
     CHECK(loaded.sfx_volume == doctest::Approx(0.65f));
     CHECK(loaded.agent == "chamber");
@@ -401,11 +470,16 @@ TEST_CASE("Buddy selections persist and discard malformed entries")
     REQUIRE(av::workshop::equip_buddy(first, prefs.buddy_selections, "vandal", "immortal", false));
     REQUIRE(av::workshop::equip_buddy(second, prefs.buddy_selections, "phantom", "radiant", false));
     prefs.buddy_selections["123456789012345678"]["ghost"] = "none";
+    const av::workshop::WorkshopSession guest;
+    REQUIRE(av::workshop::equip_buddy(guest, prefs.buddy_selections, "vandal", "aimval", false));
+    prefs.buddy_selections["guest"]["phantom"] = "riot-fist";
     aimval::save_ui_preferences(path, prefs);
     auto loaded = aimval::load_ui_preferences(path);
     CHECK(loaded.language == "ko");
     CHECK(loaded.equipped_skin("vandal") == "example");
     CHECK(av::workshop::equipped_buddy(first, loaded.buddy_selections, "vandal") == "immortal");
+    CHECK(av::workshop::equipped_buddy(guest, loaded.buddy_selections, "vandal") == "aimval");
+    CHECK(av::workshop::equipped_buddy(guest, loaded.buddy_selections, "phantom") == "none");
     CHECK(av::workshop::equipped_buddy(second, loaded.buddy_selections, "vandal") == "none");
     CHECK(av::workshop::equipped_buddy(second, loaded.buddy_selections, "phantom") == "radiant");
     first.buddies.clear();
@@ -454,6 +528,105 @@ TEST_CASE("Auto restart eligibility follows outcome and preferences")
     }
 }
 
+TEST_CASE("Collection preview resolves the installed registry")
+{
+    const auto root = fs::path(AV_TEST_SOURCE_ROOT);
+    const auto data = root / "data";
+    if (aimval::collection_model_pack(data, "vandal", "default-vandal").empty()) {
+        MESSAGE("Collection asset check requires installed viewmodel packs");
+        return;
+    }
+    const auto catalog = aimval::CollectionCatalog::load(data);
+    for (const auto& group : av::sim::buy_groups())
+        for (const auto id : group.items)
+            if (av::sim::buy_is_gun(id)) CHECK(catalog.find_weapon(id));
+    for (const auto& weapon : catalog.weapons) {
+        CAPTURE(weapon.id);
+        for (const auto& skin : weapon.skins) {
+            CAPTURE(skin.id);
+            const auto& path = skin.preview_pack;
+            CHECK(path == aimval::collection_model_pack(data, weapon.id, skin.id));
+            if (!skin.picture_reason().empty()) {
+                CHECK(skin.picture_reason() == "Viewmodel pack is not installed");
+                CHECK_FALSE(skin.image_asset.empty());
+                continue;
+            }
+            CHECK_FALSE(path.empty());
+            if (path.empty()) continue;
+            const auto pack = av::assets::read_pack(path);
+            const auto stem = "aim-viewmodel/" + path.stem().string();
+            CHECK(std::ranges::find(pack.blobs, stem + ".json", &av::assets::PackedBlob::name) != pack.blobs.end());
+            CHECK(std::ranges::find(pack.blobs, stem + ".bin", &av::assets::PackedBlob::name) != pack.blobs.end());
+        }
+    }
+    const auto registry = av::read_json(data / "skins/registry.json");
+    for (const auto& entry : registry.at("skins")) {
+        const auto id = entry.at("weapon").get<std::string>();
+        const auto* weapon = catalog.find_weapon(id);
+        for (const auto& variant : entry.at("variants")) {
+            aimval::SkinItem authored;
+            authored.id = variant.at("id").get<std::string>();
+            CAPTURE(authored.id);
+            authored.preview_pack = aimval::collection_model_pack(data, id, authored.id);
+            if (authored.preview_pack.empty()) {
+                CHECK(authored.picture_reason() == "Viewmodel pack is not installed");
+            } else {
+                REQUIRE(weapon);
+                const auto found = std::ranges::find_if(weapon->skins,
+                    [&](const auto& item) { return item.matches(authored.id); });
+                REQUIRE(found != weapon->skins.end());
+                CHECK(found->preview_pack == authored.preview_pack);
+                CHECK(std::ranges::count(weapon->skins, authored.id, &aimval::SkinItem::id) == 1);
+                if (const auto alias = variant.value("collection_alias", ""); !alias.empty()) {
+                    CAPTURE(alias);
+                    CHECK(found->matches(alias));
+                    CHECK(std::ranges::count_if(weapon->skins,
+                        [&](const auto& item) { return item.matches(alias); }) == 1);
+                }
+            }
+        }
+    }
+}
+
+TEST_CASE("Collection preview drag, zoom and reset enforce the viewer limits")
+{
+    const auto panel = aimval::collection_preview_extent(1150, 890, 2);
+    CHECK(panel.width == 2300);
+    CHECK(panel.height == 1780);
+    const auto large = aimval::collection_preview_extent(3840, 2160, 2);
+    CHECK(large.width <= 4096);
+    CHECK(large.width * large.height <= 8 * 1024 * 1024);
+    aimval::CollectionPreviewMotion motion;
+    motion.default_fov = 30;
+    motion.min_fov = 15;
+    motion.max_fov = 45;
+    motion.reset();
+    motion.press(0, 20, 20);
+    motion.move(200, -200, 300, 300);
+    motion.tick(.125f);
+    CHECK(motion.yaw == -40);
+    CHECK(motion.roll == 40);
+    motion.release();
+    motion.tick(.25f);
+    CHECK(motion.yaw == 0);
+    CHECK(motion.roll == 0);
+    motion.zoom(20);
+    motion.tick(1.f / 6);
+    CHECK(motion.fov == 22.5f);
+    motion.press(1, 0, 0);
+    motion.move(500, 100, 200, 200);
+    motion.tick(1);
+    CHECK(motion.pan == 1);
+    CHECK(motion.fov == 15);
+    motion.zoom(-20);
+    motion.tick(1);
+    CHECK(motion.pan == 0);
+    CHECK(motion.fov == 45);
+    motion.reset();
+    CHECK(motion.fov == 30);
+    CHECK(motion.button == -1);
+}
+
 TEST_CASE("Collection catalog hides registry skins whose local pack is missing")
 {
     const auto temp_root = fs::path(AV_TEST_SCRATCH) / "collection-missing-pack";
@@ -473,6 +646,7 @@ TEST_CASE("Collection catalog hides registry skins whose local pack is missing")
     REQUIRE(_wputenv_s(L"AIMVAL_PACK_ROOT",
                        fs::absolute(temp_root / "content").c_str()) == 0);
     std::ofstream(temp_root / "content" / "viewmodels" / "recon-phantom-standard.pack") << "full";
+    CHECK(aimval::collection_model_pack(data_dir, "phantom", "../viewmodels/recon-phantom-standard").empty());
     std::ofstream(temp_root / "content" / "viewmodels" / "gaia-s-vengeance-vandal-standard.pack") << "full";
     std::ofstream(temp_root / "content" / "viewmodels" / "missing-skin.pack") << "family";
     std::ofstream(temp_root / "content" / "viewmodels" / "missing-skin-blue.pack") << "variant";
@@ -584,6 +758,8 @@ TEST_CASE("RmlUi loads Settings, Collection and Agent Picker documents and rende
     };
 
     verify_doc("ui/screens/settings.rml", {"settings-title", "st-tabs", "st-body", "nav-back"});
+    verify_doc("ui/screens/pause.rml", {"btn-change-skin"});
+    verify_doc("ui/screens/match_overlay.rml", {"btn-overlay-resume", "btn-overlay-collection"});
     verify_doc("ui/screens/collection.rml",
                {"col-title", "col-preview", "col-info", "collection-weapon", "col-tiles", "col-inspect"});
     verify_doc("ui/screens/agent_picker.rml", {"ap-title", "ap-close", "ap-confirm", "ap-list", "ap-preview-art", "ap-preview-name"});
@@ -942,7 +1118,7 @@ TEST_CASE("buy menu fits 16:9 and stretched 4:3 and animates open")
         std::string gun{"vandal"}, armor{"heavy"};
         av::sim::BuyOriginal original{"classic", "light"};
         std::string carry, notice;
-        bool deathmatch = false;
+        bool deathmatch = false, guns_only = false;
     };
     const auto root = fs::path(AV_TEST_SOURCE_ROOT);
     nlohmann::json data;
@@ -1014,6 +1190,11 @@ TEST_CASE("buy menu fits 16:9 and stretched 4:3 and animates open")
             }
         };
         State state;
+        state.guns_only = true;
+        const auto waiting = aimval::buy_menu_html(state, data, {}, icon);
+        CHECK(waiting.find("action='buy-armor'") == std::string::npos);
+        CHECK(waiting.find("item='vandal'") != std::string::npos);
+        state.guns_only = false;
         // Load the icons first, then reopen, so the frames measure the animation and not the loading.
         body->SetInnerRML(aimval::buy_menu_html(state, data, {}, icon));
         ui.render(static_cast<int>(width), static_cast<int>(height));
@@ -1100,7 +1281,7 @@ TEST_CASE("buy menu hover sounds once per tile, not on open or redraw")
         std::string gun{"vandal"}, armor{"heavy"};
         av::sim::BuyOriginal original{"classic", "light"};
         std::string carry, notice;
-        bool deathmatch = false;
+        bool deathmatch = false, guns_only = false;
     } state;
     auto rt = make_target(1920, 1080);
     const auto staged = stage_screens_data("buy-menu-hover");
@@ -1674,6 +1855,14 @@ TEST_CASE("menu themes resolve hover, pressed and focus styles")
 }
 
 
+TEST_CASE("Ko-fi title bar action resolves to the confirmed support page")
+{
+    const auto* url = aimval::title_bar_link("open-kofi");
+    REQUIRE(url);
+    CHECK(std::wstring_view(url) == L"https://ko-fi.com/bambooz");
+    CHECK(aimval::title_bar_link("nav-profile") == nullptr);
+}
+
 TEST_CASE("Lab Home offers the drill shelves and real navigation actions")
 {
     const auto staged = stage_screens_data("lab-home-actions");
@@ -1697,7 +1886,67 @@ TEST_CASE("Lab Home offers the drill shelves and real navigation actions")
     document->Close();
 }
 
-TEST_CASE("Home cards fit the viewport and standings scroll vertically")
+TEST_CASE("Standings fills the directory to the bottom margin and scrolls under its header")
+{
+    const auto staged = stage_screens_data("standings-directory-layout");
+    for (const auto [width, height] : {std::pair{1024, 720}, std::pair{1920, 1080}, std::pair{2560, 1440}}) {
+        CAPTURE(width);
+        auto target = make_target(width, height);
+        av::RmlContext ui(target.device.Get(), target.gpu.Get(), staged);
+        auto* doc = ui.context().LoadDocument("ui/screens/servers.rml");
+        REQUIRE(doc);
+        doc->SetClass("standings-page", true);
+        auto header = doc->CreateElement("div");
+        header->SetId("lab-header");
+        doc->InsertBefore(std::move(header), doc->GetChild(0));
+        doc->GetElementById("directory-tools")->SetProperty("display", "none");
+        auto* columns = doc->GetElementById("directory-head");
+        auto* list = doc->GetElementById("server-list");
+        REQUIRE(columns);
+        REQUIRE(list);
+        columns->SetInnerRML("<div class='directory-row standings-row'>"
+            "<button class='es-quiet directory-label'>Place</button>"
+            "<button class='es-quiet directory-label wide'>Player</button>"
+            "<button class='es-quiet directory-label'>Wins</button></div>");
+        std::string rows;
+        for (int i = 0; i < 40; ++i) {
+            rows += std::format("<div class='directory-row standings-row {}'><span>{}</span>"
+                "<span class='wide'>Player{}</span><span>42</span></div>",
+                i == 24 ? "standing-self es-red-wash" : "", i + 1, i == 24 ? " You" : "");
+        }
+        list->SetInnerRML(rows);
+        doc->Show();
+        ui.render(width, height);
+        const auto origin = list->GetAbsoluteOffset(Rml::BoxArea::Border);
+        const auto size = list->GetBox().GetSize(Rml::BoxArea::Border);
+        CHECK(origin.y + size.y == doctest::Approx(height - 24.f));
+        const auto right = [](Rml::Element* element) {
+            return element->GetAbsoluteOffset(Rml::BoxArea::Border).x + element->GetOffsetWidth();
+        };
+        auto* label_row = columns->GetChild(0);
+        auto* data_row = list->GetChild(0);
+        for (int i = 0; i < 3; ++i)
+            CHECK(right(label_row->GetChild(i)) == doctest::Approx(right(data_row->GetChild(i))).epsilon(0.001));
+        auto* number = data_row->GetChild(2);
+        CHECK(Rml::ElementUtilities::GetStringWidth(number, "111") == Rml::ElementUtilities::GetStringWidth(number, "888"));
+        REQUIRE(list->GetScrollHeight() > list->GetClientHeight());
+        list->SetScrollTop(100.f);
+        ui.render(width, height);
+        CHECK(list->GetScrollTop() == doctest::Approx(100.f));
+        CHECK(list->GetAbsoluteOffset(Rml::BoxArea::Border).y == doctest::Approx(origin.y));
+        auto* mine = list->QuerySelector(".standing-self");
+        REQUIRE(mine);
+        mine->ScrollIntoView({Rml::ScrollAlignment::Nearest, Rml::ScrollAlignment::Nearest,
+                              Rml::ScrollBehavior::Instant, Rml::ScrollParentage::Closest});
+        ui.render(width, height);
+        const float my_top = mine->GetAbsoluteOffset(Rml::BoxArea::Border).y;
+        CHECK(my_top >= origin.y);
+        CHECK(my_top + mine->GetOffsetHeight() <= origin.y + size.y);
+        doc->Close();
+    }
+}
+
+TEST_CASE("Home cards fit the viewport and the standings preview displays whole rows")
 {
     const auto staged = stage_screens_data("lab-home-layout");
     const char* shots = std::getenv("AIMVAL_HOME_SHOT");
@@ -1724,7 +1973,17 @@ TEST_CASE("Home cards fit the viewport and standings scroll vertically")
                             "<button class='lab-nav-button'><span>Collection</span></button><button class='lab-nav-button'><span>Creator</span></button>"
                             "<button class='lab-nav-button'><span>Workshop</span></button><button class='lab-nav-button'><span>Calibration</span></button></div>");
         auto* installed = doc->InsertBefore(std::move(header), doc->GetChild(0));
-        aimval::apply_title_brand(ui, installed->GetElementById("lab-brand"));
+        const std::string_view version = width == 1280 ? "0.3.2-dev.g012345678901" : "";
+        auto* brand = installed->GetElementById("lab-brand");
+        aimval::apply_title_brand(ui, brand, version);
+        auto* version_label = brand->QuerySelector(".brand-version");
+        installed->SetClass("has-build-version", !version.empty());
+        if (version.empty()) {
+            CHECK_FALSE(version_label);
+        } else {
+            REQUIRE(version_label);
+            CHECK(version_label->GetInnerRML() == version);
+        }
         auto backdrop = doc->CreateElement("div");
         backdrop->SetClass("lab-backdrop", true);
         backdrop->SetInnerRML("<div class='lab-backdrop-art' style='decorator: image(/ui/menu/lab-home-poster.jpg cover)'/>"
@@ -1809,16 +2068,11 @@ TEST_CASE("Home cards fit the viewport and standings scroll vertically")
         CHECK(tiles->GetOffsetHeight() > (height <= 800 ? 152.f : 192.f));
         CHECK(find("home-loadout-art")->GetOffsetHeight() >= (height <= 800 ? 70.f : 120.f));
         CHECK(y(list->GetChild(1)) >= bottom(list->GetChild(0)));
-        CHECK(list->GetClientHeight() == doctest::Approx((height <= 800 ? 3 : height >= 1250 ? 7 : 5) * 48.f));
-        CHECK(list->GetScrollHeight() > list->GetClientHeight());
-        const auto at = list->GetAbsoluteOffset(Rml::BoxArea::Border);
-        ui.context().ProcessMouseMove(int(at.x + 30), int(at.y + 30), 0);
-        ui.context().ProcessMouseWheel(Rml::Vector2f(0, 3), 0);
-        for (int frame = 0; frame < 5 && list->GetScrollTop() == 0.f; ++frame) {
-            std::this_thread::sleep_for(std::chrono::milliseconds(16));
-            ui.render(width, height);
-        }
-        CHECK(list->GetScrollTop() > 0.f);
+        const int shown = height <= 800 ? 3 : height >= 1250 ? 7 : 5;
+        CHECK(list->GetClientHeight() == doctest::Approx(shown * 48.f));
+        CHECK(list->GetScrollHeight() == list->GetClientHeight());
+        CHECK(bottom(list->GetChild(shown - 1)) == doctest::Approx(bottom(list)));
+        CHECK_FALSE(list->GetChild(shown)->IsVisible(true));
         CHECK(find("home-rooms")->QuerySelector("button[action=join-server]"));
         auto* workshop_card = doc->QuerySelector("#home-workshop [action=home-workshop-play][code='0123456789abcdef'][ranked='1']");
         REQUIRE(workshop_card);
@@ -1836,11 +2090,68 @@ TEST_CASE("Home cards fit the viewport and standings scroll vertically")
             auto* chat = find("home-chat-body");
             chat->SetClass("hidden", false);
             ui.render(width, height);
-            auto* rail = doc->QuerySelector(".home-duels");
-            CHECK(bottom(rail) <= y(chat));
-            CHECK(rail->GetScrollHeight() > rail->GetClientHeight());
-            rail->SetScrollTop(rail->GetScrollHeight());
-            CHECK(bottom(list) <= bottom(rail));
+            CHECK(bottom(list) <= y(chat));
+            CHECK(list->GetScrollHeight() == list->GetClientHeight());
+        }
+        doc->Close();
+    }
+}
+
+TEST_CASE("Lab title version leaves localized navigation and account controls inside 1280x720")
+{
+    const auto staged = stage_screens_data("lab-title-version");
+    const auto source = fs::path(AV_TEST_SOURCE_ROOT);
+    const auto assets = source / "private/data/ui/brand";
+    if (fs::is_directory(assets)) fs::copy(assets, staged / "ui/brand", fs::copy_options::recursive);
+    auto rt = make_target(1280, 720);
+    av::RmlContext ui(rt.device.Get(), rt.gpu.Get(), staged);
+    constexpr std::string_view version = "0.3.2-dev.g012345678901";
+    for (const auto& locale : aimval::supported_locales) {
+        CAPTURE(locale.id);
+        const auto catalog = aimval::I18nCatalog::load(source / "data", locale.id);
+        std::string nav;
+        for (const auto* label : {"Home", "Drills", "Practice", "Playlists", "Collection", "Creator", "Workshop", "Calibration"}) {
+            nav += "<button class='lab-nav-button'><span>" +
+                   Rml::StringUtilities::EncodeRml(catalog.translate(label)) + "</span></button>";
+        }
+        auto* doc = ui.context().LoadDocumentFromMemory(
+            "<rml><head><link type='text/rcss' href='/ui/theme.rcss'/></head><body>"
+            "<div id='lab-header' class='has-build-version'><div class='lab-brand'>AimVal</div><div class='lab-nav'>" + nav +
+            "</div><div class='lab-utility'><button class='lab-utility-button lab-kofi'>"
+            "<span class='lab-kofi-cup'/><span>Ko-fi</span></button>"
+            "<button id='lab-profile' class='lab-utility-button'><span class='lab-account-icon'/>"
+            "<span id='lab-profile-label'/></button><button class='lab-utility-button lab-icon-button'/>"
+            "<button class='lab-utility-button lab-icon-button'/></div></div></body></rml>");
+        REQUIRE(doc);
+        auto* brand = doc->QuerySelector(".lab-brand");
+        REQUIRE(brand);
+        aimval::apply_title_brand(ui, brand, version);
+        doc->Show();
+        for (const auto& name : {catalog.translate("Discord sign in"),
+                                  std::string("A very long Discord display name for the title bar")}) {
+            CAPTURE(name);
+            doc->GetElementById("lab-profile-label")->SetInnerRML(Rml::StringUtilities::EncodeRml(name));
+            ui.render(1280, 720);
+            auto* version_label = brand->QuerySelector(".brand-version");
+            REQUIRE(version_label);
+            CHECK(version_label->GetInnerRML() == version);
+            Rml::ElementList controls;
+            doc->QuerySelectorAll(controls, "#lab-header button");
+            REQUIRE(controls.size() == 12);
+            const auto nav_y = controls.front()->GetAbsoluteOffset(Rml::BoxArea::Border).y;
+            const auto brand_pos = brand->GetAbsoluteOffset(Rml::BoxArea::Border);
+            CHECK(nav_y < brand_pos.y + brand->GetOffsetHeight());
+            for (auto* button : controls) {
+                const auto pos = button->GetAbsoluteOffset(Rml::BoxArea::Border);
+                CHECK(pos.x >= 24.f);
+                CHECK(pos.x + button->GetOffsetWidth() <= 1256.5f);
+                if (button->IsClassSet("lab-nav-button")) {
+                    CHECK(pos.y == doctest::Approx(nav_y));
+                    auto* label = button->GetChild(0);
+                    REQUIRE(label);
+                    CHECK(label->GetOffsetWidth() <= button->GetClientWidth());
+                }
+            }
         }
         doc->Close();
     }
@@ -1885,6 +2196,9 @@ TEST_CASE("Home presence and chat dock are Home-only and chat fits a small windo
     log->SetInnerRML(rows);
     ui.render(640, 480);
     CHECK(body->IsVisible(true));
+    auto* home = document->GetElementById("home-screen");
+    home->SetScrollTop(home->GetScrollHeight());
+    ui.render(640, 480);
     const auto at = body->GetAbsoluteOffset(Rml::BoxArea::Border);
     CHECK(at.x >= 0.f);
     CHECK(at.y >= 0.f);
@@ -1898,9 +2212,8 @@ TEST_CASE("Home presence and chat dock are Home-only and chat fits a small windo
     body->SetClass("hidden", true);
     for (const auto [width, height] : {std::pair{1280, 720}, std::pair{1920, 1080}}) {
         ui.render(width, height);
-        auto* label = toggle->GetFirstChild();
-        REQUIRE(label);
-        CHECK(label->GetOffsetWidth() > 20.f);
+        CHECK(toggle->GetAttribute<Rml::String>("aria-label", "") == "Expand chat");
+        CHECK(toggle->GetOffsetWidth() == doctest::Approx(toggle->GetOffsetHeight()));
         auto* main = document->QuerySelector(".home-main");
         REQUIRE(main);
         CHECK(dock->GetAbsoluteOffset(Rml::BoxArea::Border).x >=

@@ -172,3 +172,42 @@ float4 decode_ps(ScreenVertex input) : SV_Target {
     return screenTexture.Load(int3(input.position.xy, 0));
 }
 float4 sky_ps(ScreenVertex input) : SV_Target { return float4(.2, .24, .3, 1); }
+
+struct ScoreboardVertex {
+    float3 world : POSITION;
+    float2 uv : TEXCOORD0;
+    float2 atlas : TEXCOORD1;
+};
+
+struct ScoreboardPixel {
+    float4 position : SV_Position;
+    float3 world : POSITION;
+    float2 uv : TEXCOORD0;
+    float2 atlas : TEXCOORD1;
+    float depth : TEXCOORD2;
+};
+
+ScoreboardPixel range_scoreboard_vs(ScoreboardVertex input) {
+    ScoreboardPixel output;
+    output.position = clip_position(input.world);
+    output.world = input.world;
+    output.uv = input.uv;
+    output.atlas = input.atlas;
+    output.depth = output.position.w;
+    return output;
+}
+
+float4 range_scoreboard_lcd_ps(ScoreboardPixel input) : SV_Target {
+    return float4(encode_color(albedo.Sample(colorSampler, input.uv).rgb), 1.0);
+}
+
+float4 range_scoreboard_label_ps(ScoreboardPixel input) : SV_Target {
+    float mask = albedo.Sample(linearClamp, input.atlas).r;
+    return float4(encode_color(float3(0.397, 0.827, 0.827)), saturate(1.975548 * saturate(0.8 * mask - 0.4)));
+}
+
+float4 range_scoreboard_digit_ps(ScoreboardPixel input) : SV_Target {
+    float sdf = albedo.Sample(linearClamp, input.atlas).r;
+    float core = saturate(100.0 * sdf - 50.0);
+    return float4(encode_color(float3(0.28, 0.8, 0.8) * core), 1.0);
+}

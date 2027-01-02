@@ -558,8 +558,11 @@ TEST_CASE("RmlUi open selects fit the viewport and commit keyboard choices on En
             if (name == "lobby.rml") {
                 const bool practice = select->GetId() == "practice-visibility";
                 document->SetClass("practice-active", practice);
-                document->SetClass("lab-drills", !practice);
-                document->SetClass("drills-duels-open", !practice);
+                const bool home = select->GetId() == "home-bot-rank";
+                const bool drills = !practice && !home;
+                document->SetClass("home-active", home);
+                document->SetClass("lab-drills", drills);
+                document->SetClass("drills-duels-open", drills);
             }
             // The line height already centers the text, so top padding pushes it down.
             CHECK(select->GetComputedValues().padding_top().value == 0.0f);

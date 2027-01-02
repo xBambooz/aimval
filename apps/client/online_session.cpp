@@ -446,6 +446,8 @@ void OnlineSession::sync_duel(const std::optional<av::net::DuelState>& duel)
                     connection_.token = token;
                     staged_map_.reset();
                     client_.reconnect(token);
+                    kill_actors_.clear();
+                    opponent_found_ = {};
                     duel_sync_ = DuelSync::admitting;
                 }
             } else if (response.contains("rows")) {
@@ -498,6 +500,23 @@ void OnlineSession::sync_duel(const std::optional<av::net::DuelState>& duel)
         duel_request_ = std::async(std::launch::async, duel_lobby_request, root_,
                                    std::move(command), connection_.lobby);
     }
+}
+
+av::net::DeathmatchPhaseState OnlineSession::deathmatch_phase_state() const
+{
+    using namespace av::net;
+    const auto& snapshot = client_.latest();
+    const auto& duel = snapshot.duel;
+    if (!snapshot.deathmatchActive || !duel || !duel->anyLoadout) return {};
+    if (duel->phase == DuelPhase::fight) return deathmatch_phase(snapshot.tick, duel->deadline);
+    if (duel->phase == DuelPhase::death && deathmatch_rotation_.first == duel->mapGeneration)
+        return deathmatch_phase(snapshot.tick, deathmatch_rotation_.second);
+    return {};
+}
+
+bool OnlineSession::can_equip_slot(int slot) const
+{
+    return slot >= 0 && av::net::deathmatch_can_equip(deathmatch_phase_state().phase, slot_weapon(slot));
 }
 
 std::string_view OnlineSession::slot_weapon(int slot) const
@@ -567,14 +586,20 @@ void OnlineSession::reconcile_weapon(const av::net::Snapshot& snapshot,
         tour_de_force_ = {};
         hand_tracker_ = {};
         weapon_history_ = {};
-        if (snapshot.duel && !snapshot.duel->weapon.empty())
+        if (snapshot.duel && !snapshot.duel->weapon.empty() &&
+            (waiting_purchase_.empty() || !waiting_to_buy()))
             scene_equip_ |= loadout_.rearm(snapshot.duel->weapon);
     } else if (snapshot.duel && !snapshot.duel->weapon.empty() &&
+               (waiting_purchase_.empty() || !waiting_to_buy()) &&
                snapshot.duel->weapon != loadout_.start_weapon()) {
         weapon_history_ = {};
-        loadout_.reset(snapshot.duel->weapon);
-        // A confirmed purchase equips the replacement even when the slot number stays the same.
-        ++swaps_;
+        if (state.weapon.slot == 3 && loadout_.weapon().id == "melee") {
+            loadout_.rearm(snapshot.duel->weapon, true);
+        } else {
+            loadout_.reset(snapshot.duel->weapon);
+            // A confirmed purchase equips the replacement even when the slot number stays the same.
+            ++swaps_;
+        }
     } else if (entry && entry->tick == snapshot.tick) {
         loadout_ = entry->loadout;
     }
@@ -583,7 +608,7 @@ void OnlineSession::reconcile_weapon(const av::net::Snapshot& snapshot,
     } else {
         remote_primary_weapon_ = std::string(loadout_.start_weapon());
     }
-    loadout_.restore(state.weapon);
+    if (waiting_purchase_.empty() || !waiting_to_buy()) loadout_.restore(state.weapon);
     const auto& previous = client_.predicted().weapon;
     // Health can only rise on respawn in PvP.
     const bool respawn = !snapshot.duel && previous.slot && state.weapon.health > previous.health;
@@ -629,7 +654,7 @@ av::net::PlayerState OnlineSession::predict(av::net::PlayerState state,
     const bool frozen = snapshot.duel && snapshot.duel->phase == DuelPhase::freeze;
     bool neonBlocked = false, neonSliding = false;
     auto weaponInput = input;
-    loadout_.select(requested_slot(input.buttons));
+    if (const auto slot = requested_slot(input.buttons); can_equip_slot(slot)) loadout_.select(slot);
     const bool neon = !frozen && connection_.terrain && client_.neon_slide_accuracy_supported() &&
         neon_prediction_.enabled && neon_prediction_.agent == av::sim::AgentId::neon;
     if (!neon) loadout_.aim(input.buttons);
@@ -771,6 +796,9 @@ bool OnlineSession::step(const av::InputSample& sample, const PlayerSettings& pl
         });
     };
     if (client_.watching()) active = false;
+    if (active && (sample.dx || sample.dy || std::ranges::any_of(sample.events, [](const auto& event) {
+            return event.kind == av::InputEvent::Kind::motion && (event.dx || event.dy);
+        }))) note_arena_activity();
     const bool roster_jump = std::exchange(roster_jump_, false);
     if (!active) {
         held_.reset();
@@ -858,7 +886,7 @@ bool OnlineSession::step(const av::InputSample& sample, const PlayerSettings& pl
                 constexpr std::array actions{"equipPrimary", "equipSecondary", "equipMelee"};
                 for (int i = 0; i < static_cast<int>(actions.size()); ++i) {
                     const int effective_slot = desired_slot_ ? desired_slot_->slot : active_slot();
-                    if (bound(actions[i], edge.key) && !slot_weapon(i).empty() && i != effective_slot) {
+                    if (bound(actions[i], edge.key) && can_equip_slot(i) && i != effective_slot) {
                         desired_slot_ = SlotRequest{i, std::nullopt};
                         desired_zoom_ = 0;
                     }
@@ -929,7 +957,7 @@ bool OnlineSession::step(const av::InputSample& sample, const PlayerSettings& pl
             if (scroll.cycle == 0) return;
             const int from = desired_slot_ ? desired_slot_->slot : active_slot();
             const int to = cycle_slot(from, scroll.cycle, 3,
-                [&](int slot) { return !slot_weapon(slot).empty(); });
+                [&](int slot) { return can_equip_slot(slot); });
             if (to != from) {
                 desired_slot_ = SlotRequest{to, std::nullopt};
                 desired_zoom_ = 0;
@@ -976,7 +1004,7 @@ bool OnlineSession::step(const av::InputSample& sample, const PlayerSettings& pl
         const auto packet = socket_->receive(buffer, sender);
         if (!packet) break;
         // Packets received before ticks_.advance belong to the upcoming tick_ + 1 step.
-        if (sender == connection_.server) client_.receive(*packet, tick_ + 1);
+        if (sender == connection_.server) receive_packet(*packet, tick_ + 1);
     }
     const auto& snapshot = client_.latest();
     const auto& duel = snapshot.duel;
@@ -985,6 +1013,7 @@ bool OnlineSession::step(const av::InputSample& sample, const PlayerSettings& pl
         deathmatch_rotation_ = {duel->mapGeneration, duel->deadline};
     else if (!snapshot.deathmatchActive || !duel || duel->phase != DuelPhase::death)
         deathmatch_rotation_ = {};
+    if (desired_slot_ && !can_equip_slot(desired_slot_->slot)) desired_slot_.reset();
     if (socket_ && !connection_.server_agent.empty() && tick_ >= next_server_agent_request_ &&
         snapshot.tick && allowed_agents()) {
         const auto agent = av::sim::agent_from_string(connection_.server_agent);
@@ -1021,6 +1050,10 @@ bool OnlineSession::step(const av::InputSample& sample, const PlayerSettings& pl
         }
     }
     sync_duel(duel);
+    if (!waiting_purchase_.empty() && duel && !snapshot.arenaWaiting &&
+        !snapshot.deathmatchActive && !client_.watching() && av::net::duel_buy_phase(duel->phase)) {
+        client_.buy_weapon(std::exchange(waiting_purchase_, {}));
+    }
     poll_history(player.profile_directory);
     if (duel && duel->phase == av::net::DuelPhase::loading) {
         if (!duel->loadingMap.empty() && duel->loadingMap != duel->map) {
@@ -1223,7 +1256,7 @@ bool OnlineSession::step(const av::InputSample& sample, const PlayerSettings& pl
     for (int n = tick_count; n > 0; --n) {
         const bool combat = combat_tick();
         auto input = frame_input;
-        if (n != tick_count) input.buttons &= stance_buttons;
+        if (n != tick_count) input.buttons &= stance_buttons | static_cast<std::uint32_t>(MoveButton::use);
         if (std::exchange(ultimate_pressed_, false))
             input.buttons |= 1u << (16 + static_cast<unsigned>(av::sim::AbilitySlot::x));
         auto zoom = desired_zoom_;
@@ -1445,6 +1478,13 @@ bool OnlineSession::step(const av::InputSample& sample, const PlayerSettings& pl
         }
         if (socket_ && !packet.empty()) {
             (void)socket_->send(connection_.server, packet);
+            if (arena_activity_ && (client_.arena_afk(client_.id()) ||
+                    tick_ - arena_activity_sent_ >= av::net::tickRate / 4)) {
+                const auto activity = client_.arena_choice(ArenaChoice::activity);
+                if (!activity.empty()) (void)socket_->send(connection_.server, activity);
+                arena_activity_ = false;
+                arena_activity_sent_ = tick_;
+            }
             if (pending_choice_) {
                 auto& pending = *pending_choice_;
                 if (pending.generation != client_.latest().generation || pending.retries >= 4) {
@@ -1474,6 +1514,7 @@ bool OnlineSession::step(const av::InputSample& sample, const PlayerSettings& pl
         audio->map_doors(map_doors_, door_audio_round_ != door_round);
         door_audio_round_ = door_round;
     }
+    if (!client_.latest().arenaWaiting) waiting_range_roam_ = false;
     combat_feedback(audio, player.streak_announcements);
     shot_effects_.expire(seconds());
     if (!client_.watching()) {
@@ -1592,6 +1633,51 @@ void OnlineSession::sync_map_doors()
         map_doors_.write_collision(*door_collision_, &*door_projectiles_, wall_solids_);
 }
 
+void OnlineSession::receive_packet(std::string_view packet, av::net::Tick tick)
+{
+    const auto snapshots = client_.snapshot_count();
+    const auto kits = client_.kits_revision();
+    client_.receive(packet, tick);
+    if (client_.snapshot_count() != snapshots || client_.kits_revision() != kits)
+        remember_kill_actors();
+}
+
+void OnlineSession::remember_kill_actors()
+{
+    const auto& snapshot = client_.latest();
+    const auto seat = client_.seat();
+    if (snapshot.deathmatchActive || !client_.id() || snapshot.players[seat].id != client_.id()) return;
+
+    KillActors actors;
+    actors.generation = snapshot.generation;
+    actors.seat = seat;
+    actors.watching = client_.watching() != 0;
+    const auto& roster = client_.roster();
+    for (std::size_t i = 0; i < actors.sessions.size(); ++i) {
+        const bool opponent = i != seat;
+        const auto session = !opponent && actors.watching ? client_.watching() : snapshot.players[i].id;
+        actors.sessions[i] = session;
+        actors.looks[i] = portrait_look(opponent);
+        const auto row = std::ranges::find(roster, session, &av::net::ArenaRow::session);
+        if (actors.looks[i].agent.empty() && row != roster.end() && row->look)
+            actors.looks[i] = scoreboard_look(session);
+        if (const auto name = client_.player_name(session); !name.empty()) actors.names[i] = name;
+        else if (actors.watching) actors.names[i] = std::format("Player {:04X}", session & 0xffff);
+        else if (!opponent) actors.names[i] = own_name_.empty() ? "Player" : own_name_;
+        else {
+            actors.names[i] = opponent_label();
+            if (actors.names[i].empty()) actors.names[i] = "Opponent";
+        }
+    }
+    if (!kill_actors_.empty() && kill_actors_.back().generation == actors.generation) {
+        kill_actors_.back() = std::move(actors);
+    } else {
+        // A single receive drain can deliver a kill and then the next pod's snapshot.
+        if (kill_actors_.size() == av::net::eventHistory) kill_actors_.erase(kill_actors_.begin());
+        kill_actors_.push_back(std::move(actors));
+    }
+}
+
 void OnlineSession::combat_feedback(DrillAudio* audio, bool streak_announcements)
 {
     using namespace av::net;
@@ -1599,6 +1685,21 @@ void OnlineSession::combat_feedback(DrillAudio* audio, bool streak_announcements
     const auto self = std::ranges::find(snapshot.players, client_.id(), &PlayerState::id);
     if (!client_.id() || self == snapshot.players.end()) return;
     const auto seat = static_cast<std::size_t>(self - snapshot.players.begin());
+    const auto& roster = client_.roster();
+    const auto own_row = std::ranges::find(roster, client_.id(), &ArenaRow::session);
+    // Lobby matches have their own start cue.
+    if (!client_.in_arena() || !connection_.ticket.empty() || client_.watching() ||
+        (own_row != roster.end() && own_row->spectator) || snapshot.deathmatchActive) {
+        opponent_found_ = {};
+    } else {
+        const bool waiting = snapshot.arenaWaiting;
+        if (opponent_found_.update(waiting, !waiting && snapshot.duel && snapshot.players[1 - seat].id,
+                                   seconds())) {
+            announcer_.skip_start(); // The barrier cue replaces the voice line.
+            if (audio) (void)audio->ui_sound("duel_start");
+        }
+    }
+    remember_kill_actors();
     if (!material_round_start_ && !snapshot.duel) material_round_start_ = seconds();
     if (combat_generation_ != snapshot.generation) {
         if (dead_since_[0] || dead_since_[1] || scene_fade_hold_) reveal_tick_ = snapshot.tick;
@@ -1673,10 +1774,7 @@ void OnlineSession::combat_feedback(DrillAudio* audio, bool streak_announcements
             if (!dead_since_[i]) {
                 dead_since_[i] = snapshot.tick;
                 if (i == seat && audio && !client_.watching()) {
-                    const auto id = agent();
-                    audio->bank().play_agent_death(audio->mixer,
-                        id == av::sim::AgentId::none ? std::string_view(*duel_own_agent_) : av::sim::agent_name(id),
-                        snapshot.tick);
+                    audio->bank().play_agent_death(audio->mixer, portrait_look().agent, snapshot.tick);
                 }
             }
         } else if (dead_since_[i]) {
@@ -1774,7 +1872,7 @@ void OnlineSession::combat_feedback(DrillAudio* audio, bool streak_announcements
                          snapshot.duel->round, hit->shooter, event.tick, hit->shot,
                          hit->damage / 100.0, hit->absorbed / 100.0);
         }
-        if (event.generation != snapshot.generation) continue;
+        if (event.generation != snapshot.generation && !std::holds_alternative<KillEvent>(event.payload)) continue;
         if (const auto* shot = std::get_if<ShotEvent>(&event.payload)) {
             const std::string_view sound = shot->fireSound;
             const auto* dm_actor = snapshot.deathmatchActive && shot->shooter != seat
@@ -2106,25 +2204,32 @@ void OnlineSession::combat_feedback(DrillAudio* audio, bool streak_announcements
                 if (!kill->weapon.empty()) ++pvp_stats_[kill->killer].kills;
             }
             const auto* dm = kill->deathmatch ? &*kill->deathmatch : nullptr;
-            const bool own_kill = dm ? dm->killer == client_.id() : kill->killer == seat;
-            const bool own_death = dm ? dm->victim == client_.id() : kill->victim == seat;
-            if ((!dm || own_death) && dead_since_[kill->victim]) dead_since_[kill->victim] = event.tick;
-            if (own_death && dead_since_[seat]) death_kill_ = *kill;
-            if (!client_.watching() && own_kill && !kill->weapon.empty()) {
-                if (!snapshot.deathmatchActive && !own_death && event.tick > combat_life_ended_)
-                    combat_participant_.eliminated = true;
-                const auto effect_streak = std::min(++kill_streak_, 5u);
-                const auto victim = agent(true);
-                const auto victim_agent = dm ? deathmatch_actor_look(dm->victimModel).agent :
-                    std::string(victim == av::sim::AgentId::none ? std::string_view(*duel_enemy_agent_)
-                                                                 : av::sim::agent_name(victim));
-                kills_.push_back({seconds(), kill->headshot, effect_streak, kill->skin, victim_agent});
-                if (audio) audio->confirm_kill(kill->weapon, kill->skin, kill_streak_, kill->headshot);
+            const auto context = std::ranges::find(kill_actors_, event.generation, &KillActors::generation);
+            const auto* actors = context == kill_actors_.end() ? nullptr : &*context;
+            if (!dm && !snapshot.deathmatchActive && !actors) continue;
+            const auto event_seat = !dm && actors ? actors->seat : seat;
+            const bool own_kill = dm ? dm->killer == client_.id() : kill->killer == event_seat;
+            const bool own_death = dm ? dm->victim == client_.id() : kill->victim == event_seat;
+            const bool current_scene = event.generation == snapshot.generation;
+            if (current_scene) {
+                if ((!dm || own_death) && dead_since_[kill->victim]) dead_since_[kill->victim] = event.tick;
+                if (own_death && dead_since_[seat]) death_kill_ = *kill;
             }
-            if (own_death) kill_streak_ = 0;
             // Duel scenes reset the banner, but the killfeed counts across scenes until death.
-            const auto count = note_kill(*kill, seat);
-            if (audio && count && !client_.watching() && own_kill && !bot_practice_)
+            const auto count = note_kill(*kill, event_seat, actors);
+            const bool local_view = !client_.watching() && (!actors || !actors->watching);
+            if (local_view && own_kill && !kill->weapon.empty()) {
+                if (current_scene && !snapshot.deathmatchActive && !own_death && event.tick > combat_life_ended_)
+                    combat_participant_.eliminated = true;
+                const auto streak = current_scene ? ++kill_streak_ : 1u;
+                auto victim_agent = count ? killfeed_.back().victim_agent
+                    : dm ? deathmatch_actor_look(dm->victimModel).agent
+                    : actors ? actors->looks[kill->victim].agent : portrait_look(!own_death).agent;
+                kills_.push_back({seconds(), kill->headshot, std::min(streak, 5u), kill->skin, std::move(victim_agent)});
+                if (audio) audio->confirm_kill(kill->weapon, kill->skin, streak, kill->headshot);
+            }
+            if (own_death && current_scene) kill_streak_ = 0;
+            if (audio && count && local_view && own_kill && !bot_practice_)
                 announcer_.kill(mode(), snapshot.deathmatchActive ? kill_streak_ : count,
                                 streak_announcements, *audio);
         }
@@ -2297,10 +2402,89 @@ void OnlineSession::select_match_agent(std::string_view id)
     }
 }
 
+bool OnlineSession::waiting_to_buy() const
+{
+    const auto& snapshot = client_.latest();
+    if (!client_.snapshot_count() || client_.status() != av::net::Client::Status::connected ||
+        snapshot.deathmatchActive || client_.watching()) return false;
+    if (snapshot.duel) return snapshot.duel->phase == av::net::DuelPhase::waiting;
+    if (!client_.in_arena() || !snapshot.arenaWaiting) return false;
+    const auto& roster = client_.roster();
+    const auto self = std::ranges::find(roster, client_.id(), &av::net::ArenaRow::session);
+    return self == roster.end() || !self->spectator;
+}
+
+void OnlineSession::buy_weapon(std::string_view weapon)
+{
+    if (!waiting_to_buy()) {
+        if (can_buy()) {
+            if (av::sim::buy_is_gun(weapon)) note_arena_activity();
+            waiting_purchase_.clear();
+            client_.buy_weapon(weapon);
+        }
+        return;
+    }
+    if (!av::sim::buy_is_gun(weapon)) return;
+    note_arena_activity();
+    waiting_purchase_ = weapon;
+    weapon_history_ = {};
+    desired_slot_.reset();
+    loadout_.reset(weapon);
+    gun_ = previous_gun_ = loadout_.gun();
+    ++swaps_;
+}
+
+void OnlineSession::note_range_activity(const av::InputSample& sample, const PlayerSettings& player)
+{
+    if (sample.dx || sample.dy || sample.wheel || std::ranges::any_of(sample.events, [](const auto& event) {
+            return event.kind == av::InputEvent::Kind::motion && (event.dx || event.dy);
+        })) {
+        note_arena_activity();
+        return;
+    }
+    constexpr std::array actions{"moveForward", "moveBack", "moveLeft", "moveRight", "jump", "crouch",
+        "walk", "fire", "ads", "adsZoom2", "reload", "equipPrimary", "equipSecondary", "equipMelee",
+        "equipLast", "ability1", "ability2", "ability3", "ultimate"};
+    if (std::ranges::any_of(sample.edges, [&](const auto& edge) {
+            return edge.key && std::ranges::any_of(actions, [&](const char* action) {
+                const auto binding = player.binds.find(action);
+                return binding != player.binds.end() && std::ranges::any_of(*binding, [&](const auto& key) {
+                    return key == edge.key;
+                });
+            });
+        })) note_arena_activity();
+}
+
+bool OnlineSession::has_waiting_range(std::string_view mode)
+{
+    return mode == "duels" || mode == "arena" || mode == "duelpool";
+}
+
+OnlineSession::WaitingRangeView OnlineSession::waiting_range_view(bool prepared) const
+{
+    const auto& snapshot = client_.latest();
+    if (!has_waiting_range(mode()) || !client_.snapshot_count()
+        || client_.status() != av::net::Client::Status::connected || !snapshot.arenaWaiting
+        || snapshot.duel || snapshot.deathmatchActive || client_.watching()
+        || (waiting_range_roam_ && !client_.arena_afk(client_.id())))
+        return WaitingRangeView::match;
+
+    const auto& roster = client_.roster();
+    const auto self = std::ranges::find(roster, client_.id(), &av::net::ArenaRow::session);
+    if (self == roster.end()) return WaitingRangeView::loading;
+    if (self->spectator) return WaitingRangeView::match;
+    return prepared ? WaitingRangeView::range : WaitingRangeView::loading;
+}
+
 void OnlineSession::arena_choice(av::net::ArenaChoice choice, std::uint64_t target)
 {
     const auto packet = client_.arena_choice(choice, target);
     if (socket_ && !packet.empty()) {
+        if (choice == av::net::ArenaChoice::watch || choice == av::net::ArenaChoice::spectate)
+            opponent_found_ = {};
+        if (choice == av::net::ArenaChoice::roam || choice == av::net::ArenaChoice::practice)
+            waiting_range_roam_ = choice == av::net::ArenaChoice::roam;
+        if (choice == av::net::ArenaChoice::play) waiting_range_roam_ = false;
         // A retry after a decline would send a fresh invitation.
         if (choice == av::net::ArenaChoice::challenge || choice == av::net::ArenaChoice::accept
             || choice == av::net::ArenaChoice::unpair)
@@ -2427,8 +2611,7 @@ std::string_view OnlineSession::duel_body_look(bool opponent) const
     }
     const auto& snapshot = client_.latest();
     const bool own_selection = !opponent && !client_.watching();
-    const bool waiting = snapshot.arenaWaiting || !snapshot.duel ||
-        snapshot.duel->phase == av::net::DuelPhase::waiting;
+    const bool waiting = waiting_for_opponent();
     const auto selected = own_selection ? selected_agent() : AgentId::none;
     const auto pending = own_selection && !connection_.server_agent.empty()
         ? av::sim::agent_from_string(connection_.server_agent) : AgentId::none;
@@ -2477,7 +2660,6 @@ av::ViewmodelInput OnlineSession::weapon_view(double a) const
         model.arms_agent = duel_body_look();
         model.kayo_arms_enabled = model.arms_agent == "vulcan";
         model.tint_enabled = false;
-        model.gun_buddy = "none";
         model.gun_kill_count = gun_kill_count(client_.watching());
         if (model.kayo_arms_enabled && client_.observed_appearance_valid()) {
             if (const auto look = av::net::parse_duel_look(client_.observed_skins()[av::net::playerModelSlot]);
@@ -2582,14 +2764,15 @@ av::ViewmodelInput OnlineSession::weapon_view(double a) const
     av::ViewmodelInput model;
     model.kayo_arms_enabled = force_default_model() || (kayo_arms_ && agent() == av::sim::AgentId::none);
     if (mode() == "duels" || mode() == "duelpool" || mode() == "arena" ||
-        mode() == "practice" || client_.latest().duel) {
+        mode() == "practice" || client_.latest().duel || !agent_look_.empty()) {
         model.arms_agent = duel_body_look();
         model.kayo_arms_enabled = model.arms_agent == "vulcan" &&
             (force_default_model() || kayo_arms_);
     }
     const double prev_sec = previous_gun_.tick * av::sim::tick_seconds;
     const double cur_sec = gun_.tick * av::sim::tick_seconds;
-    model.seconds = model.equip_seconds = static_cast<float>(std::lerp(prev_sec, cur_sec, interp));
+    model.buddy_seconds = std::lerp(prev_sec, cur_sec, interp);
+    model.seconds = model.equip_seconds = static_cast<float>(model.buddy_seconds);
     tour_de_force_.observe(definition.id, swaps_);
     model.tourdeforce_initial_equip = tour_de_force_.initial(definition.id, swaps_);
     if (inspect_start_) model.inspect_seconds = static_cast<float>(seconds() - *inspect_start_);
@@ -2675,7 +2858,7 @@ av::ViewmodelInput OnlineSession::weapon_view(double a) const
     return model;
 }
 
-unsigned OnlineSession::note_kill(const av::net::KillEvent& kill, std::size_t seat)
+unsigned OnlineSession::note_kill(const av::net::KillEvent& kill, std::size_t seat, const KillActors* actors)
 {
     if (kill.weapon.empty() || kill.killer > 1 || kill.victim > 1 || kill.killer == kill.victim) return 0;
     const auto& snapshot = client_.latest();
@@ -2696,20 +2879,14 @@ unsigned OnlineSession::note_kill(const av::net::KillEvent& kill, std::size_t se
                 return std::format("Player {:04X}", dm->player.id & 0xffff);
             }
         }
-        if (client_.in_arena()) {
-            const auto id = who == seat && client_.watching() ? client_.watching() :
-                snapshot.players[who].id;
-            const auto& rows = client_.roster();
-            const auto row = std::ranges::find(rows, id, &av::net::ArenaRow::session);
-            if (row != rows.end() && !row->name.empty()) return row->name;
-            if (client_.watching()) return std::format("Player {:04X}", id & 0xffff);
-        }
         if (who == seat) return own_name_.empty() ? "Player" : own_name_;
         const auto label = opponent_label();
         return label.empty() ? std::string("Opponent") : label;
     };
     KillFeedEntry entry;
     if (const auto& dm = kill.deathmatch) {
+        entry.killer_session = dm->killer;
+        entry.victim_session = dm->victim;
         const auto participant = [&](std::uint64_t id, bool bot, std::string_view model,
                                      std::string& label, std::string& agent_id, int& color, KillFeedSide& side) {
             const bool self = id == client_.id();
@@ -2717,7 +2894,8 @@ unsigned OnlineSession::note_kill(const av::net::KillEvent& kill, std::size_t se
             if (!self) {
                 const auto found = std::ranges::find(snapshot.deathmatch, id,
                     [](const auto& row) { return row.player.id; });
-                if (found != snapshot.deathmatch.end() && found->presentation)
+                server_name = client_.player_name(id);
+                if (server_name.empty() && found != snapshot.deathmatch.end() && found->presentation)
                     server_name = found->presentation->name;
             }
             label = self ? own_label() : deathmatch_actor_name(id, bot, server_name);
@@ -2741,28 +2919,37 @@ unsigned OnlineSession::note_kill(const av::net::KillEvent& kill, std::size_t se
         entry.round_kill_number = ++round_kill_counts_[dm->killer];
         round_kill_counts_.erase(dm->victim);
     } else {
-        entry.killer_name = name(kill.killer);
-        entry.victim_name = name(kill.victim);
-        const auto look = [&](std::size_t who) {
-            const auto id = agent(who != seat);
-            return id == av::sim::AgentId::none ? duel_agent_id : av::sim::agent_name(id);
+        const auto id = [&](std::size_t who) {
+            if (actors) return actors->sessions[who];
+            if (who == seat && client_.watching()) return client_.watching();
+            if (const auto* dm = dm_row_for(who)) return dm->player.id;
+            return snapshot.players[who].id;
         };
-        entry.killer_agent = look(kill.killer);
-        entry.victim_agent = look(kill.victim);
+        entry.killer_session = id(kill.killer);
+        entry.victim_session = id(kill.victim);
+        entry.killer_name = actors ? actors->names[kill.killer] : name(kill.killer);
+        entry.victim_name = actors ? actors->names[kill.victim] : name(kill.victim);
+        const auto look = [&](std::size_t who) {
+            if (actors) return actors->looks[who];
+            if (const auto* dm = dm_row_for(who)) return deathmatch_actor_look(dm->model());
+            return portrait_look(who != seat);
+        };
+        const auto killer = look(kill.killer), victim = look(kill.victim);
+        entry.killer_agent = killer.agent;
+        entry.killer_color = killer.color;
+        entry.victim_agent = victim.agent;
+        entry.victim_color = victim.color;
         entry.killer_side = kill.killer == seat ? KillFeedSide::self : KillFeedSide::enemy;
         entry.victim_side = kill.victim == seat ? KillFeedSide::self : KillFeedSide::enemy;
-        if (const auto& hit = last_hit_[kill.victim]) {
+        if (const auto& hit = last_hit_[kill.victim];
+            hit && (!actors || actors->generation == snapshot.generation)) {
             const auto& holes = shot_holes_[hit->shot % shot_holes_.size()];
             if (holes.shot == hit->shot) {
                 entry.wallbang = killfeed::through_wall(hit->origin, hit->point, holes.points);
             }
         }
-        // The presentation copy gives a watched player the viewer's id, so its kills stay apart.
-        const auto id = [&](std::size_t who) {
-            return who == seat && client_.watching() ? client_.watching() : client_.latest().players[who].id;
-        };
-        entry.round_kill_number = ++round_kill_counts_[id(kill.killer)];
-        if (client_.latest().duel) round_kill_counts_.erase(id(kill.victim));
+        entry.round_kill_number = ++round_kill_counts_[entry.killer_session];
+        if (client_.latest().duel) round_kill_counts_.erase(entry.victim_session);
     }
     entry.weapon = kill.weapon;
     entry.headshot = kill.headshot;
@@ -2796,6 +2983,12 @@ SessionPresentation OnlineSession::presentation(
     out.crosshair.hit = seconds() < confirmed_hit_until_;
     out.kills = kills_;
     out.hud.killfeed = killfeed::rows(killfeed_, seconds());
+    for (auto& row : out.hud.killfeed) {
+        const auto killer = client_.player_name(row.killer_session);
+        const auto victim = client_.player_name(row.victim_session);
+        if (!killer.empty()) row.killer_name = killer;
+        if (!victim.empty()) row.victim_name = victim;
+    }
     // Dev aid for captures: AIMVAL_TEST_KILLFEED fills the feed with rows of staggered ages.
     if (static const bool synthetic = std::getenv("AIMVAL_TEST_KILLFEED") != nullptr; synthetic) {
         struct Sample {
@@ -3055,6 +3248,12 @@ SessionPresentation OnlineSession::presentation(
             if (duel.phase == av::net::DuelPhase::fight) hud_deadline = duel.deadline;
             else if (duel.phase == av::net::DuelPhase::death && deathmatch_rotation_.first == duel.mapGeneration)
                 hud_deadline = deathmatch_rotation_.second;
+            if (const auto phase = deathmatch_phase_state(); phase.deadline) {
+                constexpr std::array labels{"Any weapon", "Pistols only", "Secondary buys",
+                                            "Headshots only", "Any weapon"};
+                h.deathmatch_phase_label = labels[static_cast<std::size_t>(phase.phase)];
+                hud_deadline = phase.deadline;
+            }
             h.hide_round_timer = hud_deadline == 0;
             h.deathmatch_mode = true;
             h.deathmatch_goal = 40;
@@ -3179,23 +3378,28 @@ av::net::DuelLook OnlineSession::portrait_look(bool opponent) const
 
 av::net::DuelLook OnlineSession::scoreboard_look(std::uint64_t session) const
 {
-    if (client_.watching()) {
-        if (session && session == client_.observed_actor()) return portrait_look();
-        if (session && session == client_.latest().players[1 - client_.seat()].id)
-            return portrait_look(true);
-        return {"", -1};
+    if (!session) return {"", -1};
+    const auto& snapshot = client_.latest();
+    const auto viewed = client_.watching() ? client_.observed_actor() : client_.id();
+    if (session == viewed) {
+        auto look = portrait_look();
+        if (!look.agent.empty()) return look;
     }
-    if (session && session == client_.id()) return portrait_look();
-    if (client_.latest().deathmatchActive) {
-        const auto& roster = client_.latest().deathmatch;
+    if (snapshot.deathmatchActive) {
+        const auto& roster = snapshot.deathmatch;
         const auto actor = std::ranges::find(roster, session,
             [](const auto& row) { return row.player.id; });
         if (actor == roster.end()) return {"", -1};
         return deathmatch_actor_look(actor->model());
     }
-    if (session && session == client_.latest().players[1 - client_.seat()].id)
-        return portrait_look(true);
-    return {"", -1};
+    if (session == snapshot.players[1 - client_.seat()].id) {
+        auto look = portrait_look(true);
+        if (!look.agent.empty()) return look;
+    }
+    const auto row = std::ranges::find(client_.roster(), session, &av::net::ArenaRow::session);
+    if (row == client_.roster().end() || !row->look) return {"", -1};
+    if (av::net::is_player_model(*row->look)) return {*row->look, -1};
+    return deathmatch_actor_look(*row->look);
 }
 
 int OnlineSession::scoreboard_assists(std::uint64_t session) const
@@ -3228,7 +3432,7 @@ ScoreboardHud OnlineSession::scoreboard_hud(const PlayerRankPoll& ranks) const
         return !(weapon.slot && weapon.health == 0);
     };
     const auto display_weapon = [](std::string_view id) {
-        return id.empty() ? std::string("-") : combat_display_name(id);
+        return id.empty() ? std::string("-") : scoreboard_weapon_name(id);
     };
     const auto own_weapon = [&] {
         const auto id = slot_weapon(active_slot());
@@ -3259,6 +3463,7 @@ ScoreboardHud OnlineSession::scoreboard_hud(const PlayerRankPoll& ranks) const
         team.name = "Deathmatch";
         auto me = make_scoreboard_row(client_.id(), own_label(), own.agent, own.color, own_ping, ranks);
         me.self = true;
+        me.tone = free_for_all_scoreboard_tone(me.self);
         me.alive = alive(local_seat);
         me.kills = static_cast<int>(snapshot.duel->score[0]);
         me.deaths = static_cast<int>(snapshot.duel->score[1]);
@@ -3267,23 +3472,21 @@ ScoreboardHud OnlineSession::scoreboard_hud(const PlayerRankPoll& ranks) const
         team.rows.push_back(std::move(me));
         for (const auto& player : snapshot.deathmatch) {
             const auto look = deathmatch_actor_look(player.model());
+            auto name = client_.player_name(player.player.id);
+            if (name.empty() && player.presentation) name = player.presentation->name;
             auto row = make_scoreboard_row(player.bot ? 0 : player.player.id,
-                deathmatch_actor_name(player.player.id, player.bot,
-                    player.presentation ? std::string_view(player.presentation->name) : std::string_view{}),
+                deathmatch_actor_name(player.player.id, player.bot, name),
                 look.agent, look.color, player.bot ? std::optional(0.) : std::optional<double>(player.pingMs), ranks);
             if (!player.presentation) row.rank = no_player_rank;
             row.alive = player.player.weapon.health > 0;
             row.kills = player.kills;
             row.deaths = player.deaths;
             row.assists = player.assists;
-            row.loadout = display_weapon(player.presentation ? player.presentation->weapon : std::string_view{});
+            row.loadout = scoreboard_weapon_name(client_.deathmatch_held_weapon(player.player.id));
+            row.tone = free_for_all_scoreboard_tone(row.self);
             team.rows.push_back(std::move(row));
         }
-        std::ranges::sort(team.rows, [](const auto& a, const auto& b) {
-            if (a.kills != b.kills) return a.kills > b.kills;
-            if (a.deaths != b.deaths) return a.deaths < b.deaths;
-            return a.name < b.name;
-        });
+        std::ranges::sort(team.rows, scoreboard_row_precedes);
         return board;
     }
     const auto remote_ping = connection_.bot ? std::optional(0.) : pings[1 - local_seat];
@@ -3418,10 +3621,12 @@ MatchTitle OnlineSession::match_title() const
         return {Kind::reconnecting, "Reconnecting"};
     }
     if (duel_sync_ == DuelSync::finishing) return {Kind::loading_results, "Loading results"};
+    if (client_.arena_afk_kicked()) return {Kind::connection_lost, "Disconnected for inactivity"};
     if (duel_sync_ == DuelSync::expired || client_.status() == av::net::Client::Status::timedOut) {
         return {Kind::connection_lost, "Connection lost"};
     }
     if (!client_.snapshot_count()) return {Kind::connecting, "Connecting"};
+    if (snapshot.arenaWaiting && client_.arena_afk(client_.id())) return {Kind::afk, "AFK Detected"};
     if (client_.watching()) {
         const auto& rows = client_.roster();
         const auto target = std::ranges::find(rows, client_.watching(), &av::net::ArenaRow::session);

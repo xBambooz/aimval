@@ -55,6 +55,7 @@ target_sources(aimval PRIVATE
     ../../game/screens/sens_tools.cpp
     ../../game/screens/valorant_preview.cpp
     ../../game/screens/collection_catalog.cpp
+    ../../game/screens/collection_preview.cpp
 )
 target_include_directories(aimval PRIVATE ../../game/screens .)
 target_link_libraries(aimval PRIVATE av_ui)

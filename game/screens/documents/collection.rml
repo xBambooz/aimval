@@ -3,6 +3,7 @@
     <title>Collection</title>
     <link type="text/rcss" href="/ui/theme.rcss"/>
     <link type="text/rcss" href="screens.rcss"/>
+    <style>.collection-in-match .col-stage { background-color: rgba(12, 14, 19, 0.90); }</style>
 </head>
 <body class="tb-page lab-collection es-bg es-text es-head">
     <!-- port: app/lobby-bar.js and app/theme-esports.css .hall-tabs @ e2f5531 -->
@@ -46,7 +47,7 @@
         </div>
     </div>
     <div id="col-inspect" class="col-inspect menu-dialog hidden">
-        <button action="col-inspect-close" class="es-control">Close</button>
+        <button action="col-inspect-close" class="es-control es-icon-control" aria-label="Close"><svg class="lab-icon" src="/ui/screens/chrome/x.svg" aria-hidden="true"/></button>
         <div id="col-inspect-content"></div>
     </div>
 </body>

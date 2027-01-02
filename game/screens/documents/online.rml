@@ -55,13 +55,13 @@
     <div class="round-panel es-panel es-line es-red-top">
         <div class="panel-head">
             <h1>Host server</h1>
-            <button action="online-home" class="es-control">Back</button>
+            <button action="online-home" class="es-control es-icon-control" aria-label="Back"><span class="menu-chevron menu-chevron-left" aria-hidden="true"></span></button>
         </div>
         <div class="room-columns">
         <div class="room-fields">
             <div id="room-location" class="room-location" role="group" aria-label="Host location">
-                <button id="room-nae" class="es-control" action="room-location" value="nae">Official (NAE)</button>
-                <button id="room-pc" class="es-control" action="room-location" value="pc">This PC</button>
+                <button id="room-nae" class="es-control" action="room-location" value="nae" icon="globe">Official (NAE)</button>
+                <button id="room-pc" class="es-control" action="room-location" value="pc" icon="monitor">This PC</button>
             </div>
             <div class="room-options">
                 <div class="room-option">
@@ -69,7 +69,7 @@
                     <select id="room-mode" class="es-control">
                         <option value="duels" selected="selected">Duels</option>
                         <option value="deathmatch">Deathmatch</option>
-                        <option value="solo">Solo Duels</option>
+                        <option value="solo">1v1 vs bot</option>
                     </select>
                 </div>
                 <div id="room-format-field" class="room-option">
@@ -85,6 +85,7 @@
                         <option value="private" selected="selected">Invite only</option>
                         <option value="public">Public</option>
                     </select>
+                    <div class="es-muted">Players see your country on public servers.</div>
                 </div>
                 <div id="room-rank-field" class="room-option hidden">
                     <label for="room-rank">Bot rank</label>
@@ -121,7 +122,7 @@
             <label for="room-code">Code or invite</label>
             <input id="room-code" class="es-input" type="text" maxlength="96"/>
             <div class="room-actions">
-                <button action="join-room" class="es-control">Join room</button>
+                <button id="room-join-submit" action="join-room" class="es-control">Join room</button>
                 <button action="servers" class="es-control">Browse all</button>
             </div>
             <div id="room-join-error" class="error-banner es-red-2" role="status"></div>

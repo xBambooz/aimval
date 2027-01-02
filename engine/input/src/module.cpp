@@ -29,12 +29,13 @@ constexpr std::pair<unsigned, unsigned> typing_keys[]{
     {0x56, VK_OEM_102}, {0x73, 0xC1}, {0x7D, 0xC2},
 };
 
-bool register_devices(HWND window)
+bool register_devices(HWND window, bool capture)
 {
-    const DWORD flags = window ? 0 : RIDEV_REMOVE;
+    const DWORD mouse_flags = !window ? RIDEV_REMOVE : capture ? RIDEV_NOLEGACY : 0;
+    const DWORD keyboard_flags = capture ? 0 : RIDEV_REMOVE;
     const RAWINPUTDEVICE devices[] = {
-        {0x01, 0x02, window ? RIDEV_NOLEGACY : flags, window},
-        {0x01, 0x06, flags, window},
+        {0x01, 0x02, mouse_flags, window},
+        {0x01, 0x06, keyboard_flags, capture ? window : nullptr},
     };
     return RegisterRawInputDevices(devices, ARRAYSIZE(devices), sizeof(RAWINPUTDEVICE)) != FALSE;
 }
@@ -158,30 +159,53 @@ RawInput::RawInput(const Window* window) : window_(window)
                                       reinterpret_cast<DWORD_PTR>(this))) {
         throw std::runtime_error("Could not register raw input window notifications");
     }
+    if (window_ && !register_devices(window_->handle(), false)) {
+        RemoveWindowSubclass(window_->handle(), window_message, 0);
+        input_error("RegisterRawInputDevices");
+    }
 }
 
 LRESULT CALLBACK RawInput::window_message(HWND window, UINT message, WPARAM state,
                                           LPARAM data, UINT_PTR, DWORD_PTR self)
 {
     auto& input = *reinterpret_cast<RawInput*>(self);
-    if (input.clip_.on_window_message(message, state) && input.captured_) {
+    if (input.clip_.on_window_message(message, state) &&
+        (input.captured_ || message != WM_CAPTURECHANGED)) {
         // Losing and regaining focus can both happen between two frame drains.
         input.capture_interrupted_ = true;
+        input.side_held_.reset();
     }
-    if (const auto button = detail::window_side_button(message, state);
-        button && input.captured_ && !input.capture_interrupted_ && input.window_->focused()) {
-        input.window_side_edges_.push_back({button, message != WM_XBUTTONUP, qpc_now()});
+    if (const auto button = detail::window_side_button(message, state)) {
+        const bool down = message != WM_XBUTTONUP;
+        if (!down) input.side_held_.reset(button - VK_XBUTTON1);
+        if (input.captured_ && !input.capture_interrupted_ && input.window_->focused()) {
+            input.window_side_edges_.push_back({button, down, qpc_now()});
+        } else if (!input.captured_ && down) {
+            input.passive_window_presses_.set(button - VK_XBUTTON1);
+        }
         return TRUE;
+    }
+    if (const auto key = detail::browser_command_key(message, data)) {
+        if (input.captured_ && !input.capture_interrupted_ && input.window_->focused()) {
+            input.browser_commands_.push_back({key, true, qpc_now()});
+            return TRUE;
+        }
+        if (!input.captured_ && detail::is_side_button(key)) {
+            input.passive_window_presses_.set(key - VK_XBUTTON1);
+            return TRUE;
+        }
     }
     return DefSubclassProc(window, message, state, data);
 }
 
 RawInput::~RawInput()
 {
-    if (window_) RemoveWindowSubclass(window_->handle(), window_message, 0);
+    if (window_) {
+        RemoveWindowSubclass(window_->handle(), window_message, 0);
+        register_devices(nullptr, false);
+    }
     clip_.update(nullptr);
     if (captured_) {
-        register_devices(nullptr);
         while (hidden_ != 0) {
             ShowCursor(TRUE);
             --hidden_;
@@ -198,11 +222,11 @@ void RawInput::set_capture(bool capture)
             // start an action with a key that was already held outside capture.
             std::bitset<256> held;
             for (unsigned key = 1; key < 255; ++key) {
-                if (physical_key_down(key)) held.set(key);
+                if (key_down(key)) held.set(key);
             }
             block_held_keys(held);
         }
-        if (!register_devices(capture ? window_->handle() : nullptr)) {
+        if (!register_devices(window_->handle(), capture)) {
             input_error("RegisterRawInputDevices");
         }
         captured_ = capture;
@@ -231,12 +255,11 @@ void RawInput::set_capture(bool capture)
     }
 }
 
-bool RawInput::drain_buffered()
+bool RawInput::drain_buffered(bool discard, decltype(&GetRawInputBuffer) read)
 {
     for (unsigned pass = 0; pass < max_batches_per_drain; ++pass) {
         UINT size = static_cast<UINT>(buffer_.size() * sizeof(std::uint64_t));
-        const UINT count = GetRawInputBuffer(reinterpret_cast<PRAWINPUT>(buffer_.data()),
-                                             &size, sizeof(RAWINPUTHEADER));
+        const UINT count = read(reinterpret_cast<PRAWINPUT>(buffer_.data()), &size, sizeof(RAWINPUTHEADER));
         if (count == UINT(-1)) {
             const DWORD error = GetLastError();
             if (error == ERROR_INSUFFICIENT_BUFFER && buffer_.size() < max_buffer_words) {
@@ -254,8 +277,8 @@ bool RawInput::drain_buffered()
             return true;
         }
         note_batch(count);
-        if (captured_ && !capture_interrupted_) {
-            consume(std::as_bytes(std::span{buffer_}), count, qpc_now());
+        if (!discard && !capture_interrupted_) {
+            consume(std::as_bytes(std::span{buffer_}), count, qpc_now(), !captured_);
         } else {
             stats_.discarded_reports += count;
         }
@@ -263,7 +286,7 @@ bool RawInput::drain_buffered()
     return true;
 }
 
-void RawInput::drain_messages()
+void RawInput::drain_messages(bool discard)
 {
     // The window pump leaves WM_INPUT in the queue, so this is the only place it is read.
     MSG message{};
@@ -297,12 +320,12 @@ void RawInput::drain_messages()
             continue;
         }
         ++batch;
-        if (!captured_ || capture_interrupted_) {
+        if (discard || capture_interrupted_) {
             ++stats_.discarded_reports;
             continue;
         }
         consume(std::span<const std::byte>(reinterpret_cast<const std::byte*>(buffer_.data()), bytes),
-                1, qpc_now());
+                1, qpc_now(), !captured_);
     }
     if (batch) note_batch(batch);
 }
@@ -344,11 +367,12 @@ const InputSample& RawInput::drain(bool capture)
     if (!captured_) std::swap(sample_, late_sample_);
     const bool interrupted = std::exchange(capture_interrupted_, false);
     const bool acquire = !interrupted && capture && window_ && window_->focused();
+    const bool relinquish = captured_ && !acquire;
     // Queued reports from before capture belong to the previous input owner.
-    if (acquire && !captured_) read_queued_reports();
+    if (acquire && !captured_) read_queued_reports(false, false);
     if (!acquire && !captured_ && held_.any()) release_state(qpc_now());
     set_capture(acquire && window_->focused());
-    read_queued_reports();
+    read_queued_reports(interrupted, !relinquish);
     if (captured_) finish_sample();
     return sample_;
 }
@@ -365,34 +389,69 @@ const InputSample* RawInput::drain_late()
     return captured_ ? &late_sample_ : nullptr;
 }
 
-void RawInput::read_queued_reports()
+void RawInput::read_queued_reports(bool discard, bool dispatch_passive)
 {
-    if (standard_ || !drain_buffered()) {
+    if (standard_ || !drain_buffered(discard)) {
         if (!standard_) ++stats_.fallback_drains;
-        drain_messages();
+        drain_messages(discard);
     }
     // PeekMessageW can deliver a sent focus change while draining WM_INPUT.
     // Cancel this sample before any of it reaches smoothing or the simulation.
     const bool interrupted = std::exchange(capture_interrupted_, false);
-    if (captured_ && (interrupted || !window_->focused())) {
+    const bool focused = window_ && window_->focused();
+    if (!focused || interrupted) side_held_.reset();
+    if (captured_ && (interrupted || !focused)) {
         set_capture(false);
     }
-    if (captured_) finish_side_buttons(window_side_edges_);
+    if (captured_) {
+        finish_side_buttons(window_side_edges_);
+        const auto paired_edges = sample_.edges.size();
+        for (const auto& command : browser_commands_) {
+            if (!held_[command.key] && !std::ranges::any_of(std::span{sample_.edges}.first(paired_edges), [&](const auto& event) {
+                    return event.key == command.key;
+                })) {
+                edge(command.key, true, command.qpc);
+                if (held_[command.key]) edge(command.key, false, command.qpc);
+            }
+        }
+    }
     window_side_edges_.clear();
+    browser_commands_.clear();
+    finish_passive_side_buttons(!captured_ && dispatch_passive && !discard && !interrupted && focused);
+}
+
+void RawInput::finish_passive_side_buttons(bool dispatch)
+{
+    if (dispatch) {
+        // The menu already handled the window messages pumped before this drain.
+        const auto raw_only = passive_presses_ & ~passive_window_presses_;
+        for (unsigned index = 0; index < raw_only.size(); ++index) {
+            if (raw_only[index])
+                SendMessageW(window_->handle(), WM_XBUTTONDOWN, MAKEWPARAM(0, index + XBUTTON1), 0);
+        }
+    }
+    passive_presses_.reset();
+    passive_window_presses_.reset();
 }
 
 void RawInput::finish_side_buttons(std::span<const KeyEdge> window_edges)
 {
     if (window_edges.empty()) return;
-    unsigned raw_buttons = 0;
+    std::bitset<4> raw_edges;
+    const auto index = [](const KeyEdge& event) {
+        return 2 * (event.key - VK_XBUTTON1) + unsigned(event.down);
+    };
     for (const auto& event : sample_.edges) {
-        if (event.key == VK_XBUTTON1 || event.key == VK_XBUTTON2)
-            raw_buttons |= 1u << (event.key - VK_XBUTTON1);
+        if (detail::is_side_button(event.key)) raw_edges.set(index(event));
     }
+    std::bitset<2> fallback_down;
     for (const auto& event : window_edges) {
-        if ((event.key == VK_XBUTTON1 || event.key == VK_XBUTTON2) &&
-            !(raw_buttons & (1u << (event.key - VK_XBUTTON1))))
-            edge(event.key, event.down, event.qpc);
+        if (!detail::is_side_button(event.key)) continue;
+        const auto side = event.key - VK_XBUTTON1;
+        if (raw_edges[index(event)] && (event.down || !fallback_down[side])) continue;
+        fallback_down.set(side, event.down);
+        if (!event.down) side_held_.reset(side);
+        edge(event.key, event.down, event.qpc);
     }
 }
 
@@ -515,7 +574,8 @@ void RawInput::motion(std::int64_t dx, std::int64_t dy, std::int64_t qpc)
     ++stats_.events;
 }
 
-void RawInput::consume(std::span<const std::byte> bytes, unsigned count, std::int64_t qpc)
+void RawInput::consume(std::span<const std::byte> bytes, unsigned count, std::int64_t qpc,
+                       bool side_buttons_only)
 {
     constexpr auto payload_offset = offsetof(RAWINPUT, data);
     for (unsigned i = 0; i < count; ++i) {
@@ -533,7 +593,7 @@ void RawInput::consume(std::span<const std::byte> bytes, unsigned count, std::in
 
         if (GET_RAWINPUT_CODE_WPARAM(header.wParam) != RIM_INPUT) {
             ++stats_.discarded_reports;
-        } else if (header.dwType == RIM_TYPEKEYBOARD && payload_size >= sizeof(RAWKEYBOARD)) {
+        } else if (!side_buttons_only && header.dwType == RIM_TYPEKEYBOARD && payload_size >= sizeof(RAWKEYBOARD)) {
             RAWKEYBOARD key{};
             std::memcpy(&key, data, sizeof(key));
             unsigned code = key.VKey;
@@ -553,26 +613,33 @@ void RawInput::consume(std::span<const std::byte> bytes, unsigned count, std::in
             RAWMOUSE mouse{};
             std::memcpy(&mouse, data, sizeof(mouse));
             ++stats_.mouse_reports;
-            // Absolute reports (remote desktop, tablets, some synthetic input) carry a screen
-            // position, not a delta. They never turn the camera.
-            if ((mouse.usFlags & MOUSE_MOVE_ABSOLUTE) == 0) {
-                motion(mouse.lLastX, mouse.lLastY, qpc);
-            } else {
-                ++stats_.absolute_ignored;
+            if (!side_buttons_only) {
+                // Absolute reports carry a screen position, so they never turn the camera.
+                if ((mouse.usFlags & MOUSE_MOVE_ABSOLUTE) == 0)
+                    motion(mouse.lLastX, mouse.lLastY, qpc);
+                else
+                    ++stats_.absolute_ignored;
             }
             constexpr unsigned buttons[] = {
                 VK_LBUTTON, VK_RBUTTON, VK_MBUTTON, VK_XBUTTON1, VK_XBUTTON2
             };
-            for (unsigned index = 0; index < std::size(buttons); ++index) {
+            for (unsigned index = side_buttons_only ? 3 : 0; index < std::size(buttons); ++index) {
+                const auto key = buttons[index];
                 const unsigned down = RI_MOUSE_LEFT_BUTTON_DOWN << (2 * index);
                 if (mouse.usButtonFlags & down) {
-                    edge(buttons[index], true, qpc);
+                    if (detail::is_side_button(key)) {
+                        const auto side = key - VK_XBUTTON1;
+                        if (side_buttons_only && !side_held_[side]) passive_presses_.set(side);
+                        side_held_.set(side);
+                    }
+                    if (!side_buttons_only) edge(key, true, qpc);
                 }
                 if (mouse.usButtonFlags & (down << 1)) {
-                    edge(buttons[index], false, qpc);
+                    if (detail::is_side_button(key)) side_held_.reset(key - VK_XBUTTON1);
+                    if (!side_buttons_only) edge(key, false, qpc);
                 }
             }
-            if (mouse.usButtonFlags & RI_MOUSE_WHEEL) {
+            if (!side_buttons_only && (mouse.usButtonFlags & RI_MOUSE_WHEEL)) {
                 // High resolution wheels report partial notches, so they add up to whole
                 // notches and a turn the other way drops the partial remainder.
                 const int delta = static_cast<short>(mouse.usButtonData);
@@ -584,7 +651,7 @@ void RawInput::consume(std::span<const std::byte> bytes, unsigned count, std::in
                 }
                 wheel_rest_ %= WHEEL_DELTA;
             }
-            if (mouse.usButtonFlags & RI_MOUSE_HWHEEL) {
+            if (!side_buttons_only && (mouse.usButtonFlags & RI_MOUSE_HWHEEL)) {
                 const int delta = static_cast<short>(mouse.usButtonData);
                 if ((delta > 0) != (hwheel_rest_ > 0)) hwheel_rest_ = 0;
                 hwheel_rest_ += delta;

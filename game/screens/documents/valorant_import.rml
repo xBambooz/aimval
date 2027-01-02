@@ -5,12 +5,16 @@
     <link type="text/rcss" href="screens.rcss"/>
 </head>
 <body class="vi-shade es-scrim es-text es-head">
-    <div id="vi-panel" class="vi-panel es-panel es-line">
-        <div class="vi-head">
-            <h2 id="vi-title"></h2>
-            <button id="vi-close" action="vi-close" class="vi-x es-control">&#215;</button>
+    <div id="vi-slot" class="vi-slot">
+        <div id="vi-panel" class="vi-panel es-panel es-line">
+            <div id="vi-steps" class="welcome-steps" role="navigation"></div>
+            <div class="vi-head">
+                <h2 id="vi-title"></h2>
+                <button id="vi-close" action="vi-close" class="vi-x es-control" aria-label="Close">&#215;</button>
+            </div>
+            <div id="vi-body" class="vi-body"></div>
+            <div id="vi-footer" class="vi-footer hidden"></div>
         </div>
-        <div id="vi-body" class="vi-body"></div>
     </div>
 </body>
 </rml>

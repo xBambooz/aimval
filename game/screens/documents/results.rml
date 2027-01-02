@@ -32,7 +32,7 @@
                     <button id="replay-speed" action="replay-speed" class="es-control">1x</button>
                     <span id="replay-time" class="es-muted">0:00</span>
                     <input type="range" id="replay-seek" min="0" max="1000" value="0" />
-                    <button action="replay-close" class="es-control">Close</button>
+                    <button action="replay-close" class="es-control es-icon-control" aria-label="Close"><svg class="lab-icon" src="/ui/screens/chrome/x.svg" aria-hidden="true"/></button>
                 </div>
             </div>
         </div>

@@ -411,7 +411,8 @@ json benchmark(const Offscreen& output, av::StaticMap& map, const std::vector<Ma
                av::AllocDelta* out_warmup_alloc = nullptr,
                std::vector<av::AllocDelta>* out_run_allocs = nullptr,
                DrillDraw* barrier_draw = nullptr, const av::net::DeathmatchBoundary* boundary = nullptr,
-               const av::net::DeathmatchWallState* walls = nullptr)
+               const av::net::DeathmatchWallState* walls = nullptr,
+               av::agents::Renderer* agents = nullptr, std::span<const av::agents::Instance> actors = {})
 {
     using Milliseconds = std::chrono::duration<double, std::milli>;
     constexpr unsigned frames = 240;
@@ -434,6 +435,11 @@ json benchmark(const Offscreen& output, av::StaticMap& map, const std::vector<Ma
                 if (boundary || walls) barrier_draw->draw_deathmatch_barrier(context, target, depth, w, h,
                     pose.camera, boundary, walls, barrier_time(video));
                 barrier_cpu_ms = Milliseconds(Clock::now() - begin).count();
+            };
+        } else if (agents) {
+            barrier_pass = [&](auto* target, auto* depth, unsigned w, unsigned h) {
+                agents->draw(context, target, depth, w, h, pose.camera, pose.environment,
+                             true, i / 60., actors, video.anisotropy, nullptr, true);
             };
         }
         return map.draw(context, output.target.Get(), width, height, pose.camera,
@@ -636,6 +642,17 @@ void render_sequence(Offscreen& output, av::StaticMap& map, Pose& pose,
     const double yaw_rate = motion.value("yaw_rate", 0.0);
     const double tick_hz = motion.value("tick_hz", 0.0);
     if (tick_hz < 0 || tick_hz > 1000) throw std::runtime_error("--sequence tick_hz must be 0 to 1000");
+    struct CameraKey { double time; std::array<float, 3> offset; };
+    std::vector<CameraKey> camera_keys;
+    for (const auto& key : motion.value("offsets", json::array())) {
+        const auto at = key.at("t").get<double>();
+        const auto offset = key.at("offset").get<std::array<float, 3>>();
+        if (at < 0 || !std::isfinite(at) || !std::ranges::all_of(offset, [](auto n) { return std::isfinite(n); }) ||
+            (!camera_keys.empty() && at <= camera_keys.back().time)) {
+            throw std::runtime_error("Sequence camera offsets must have increasing finite times and finite positions");
+        }
+        camera_keys.push_back({at, offset});
+    }
     const auto start = pose.camera;
     // Explicit frame indices keep simulated recoil runs small without skipping weapon ticks.
     const auto frame_samples = script.value("frame_samples", std::vector<unsigned>{});
@@ -749,6 +766,16 @@ void render_sequence(Offscreen& output, av::StaticMap& map, Pose& pose,
                 ability_at = at;
                 ++ability_serial;
             }
+            view.forward_speed = e.value("forward_speed", view.forward_speed);
+            view.right_speed = e.value("right_speed", view.right_speed);
+            if (e.contains("forward_speed") || e.contains("right_speed")) {
+                const auto speed = std::hypot(view.forward_speed, view.right_speed);
+                view.moving = speed / view.run_speed;
+            }
+            view.vertical_speed = e.value("vertical_speed", view.vertical_speed);
+            view.grounded = e.value("grounded", view.grounded);
+            view.land_speed = e.value("land_speed", view.land_speed);
+            view.spawn_protected = e.value("spawn_protected", view.spawn_protected);
             if (e.contains("stability")) view.stability_index = e.at("stability").get<float>();
             if (e.contains("ads")) view.ads = e.at("ads").get<float>();
             if (e.contains("kills")) view.gun_kill_count = e.at("kills").get<std::uint32_t>();
@@ -759,7 +786,8 @@ void render_sequence(Offscreen& output, av::StaticMap& map, Pose& pose,
             }
         }
         // Drills start their clock well before the first input; keep looping clips off zero.
-        view.seconds = static_cast<float>(t + 5);
+        view.buddy_seconds = t + 5;
+        view.seconds = static_cast<float>(view.buddy_seconds);
         view.equip_seconds = static_cast<float>(t - equip_start);
         actions.advance(t);
         view.inspect_seconds = actions.inspect_age(t);
@@ -777,10 +805,23 @@ void render_sequence(Offscreen& output, av::StaticMap& map, Pose& pose,
         view.zoomable = !melee;
         video.vfx_seconds = static_cast<float>(t + 5);
         const double moved = tick_hz > 0 ? std::floor(t * tick_hz + 1e-6) / tick_hz : t;
+        std::array<float, 3> camera_offset{};
+        if (!camera_keys.empty()) {
+            const auto next_key = std::ranges::upper_bound(camera_keys, t, {}, &CameraKey::time);
+            if (next_key == camera_keys.begin()) camera_offset = next_key->offset;
+            else if (next_key == camera_keys.end()) camera_offset = camera_keys.back().offset;
+            else {
+                const auto& from = *(next_key - 1);
+                const auto blend = static_cast<float>((t - from.time) / (next_key->time - from.time));
+                for (std::size_t axis = 0; axis < camera_offset.size(); ++axis)
+                    camera_offset[axis] = std::lerp(from.offset[axis], next_key->offset[axis], blend);
+            }
+        }
         for (int axis = 0; axis < 3; ++axis) {
-            pose.camera.eye[axis] = static_cast<float>(start.eye[axis] + velocity[axis] * moved);
+            pose.camera.eye[axis] = static_cast<float>(start.eye[axis] + velocity[axis] * moved) + camera_offset[axis];
         }
         pose.camera.yaw = static_cast<float>(start.yaw + yaw_rate * std::numbers::pi / 180 * moved);
+        view.world_camera = pose.camera;
         bool scope = false;
         if (definition) {
             const auto next_tick = std::llround(t * av::sim::tick_rate);
@@ -817,7 +858,6 @@ void render_sequence(Offscreen& output, av::StaticMap& map, Pose& pose,
             pose.camera.yaw += static_cast<float>(gun.cameraRecoil.yaw);
             pose.camera.pitch = start.pitch + static_cast<float>(gun.cameraRecoil.pitch);
             pose.camera.fov_16_9 = static_cast<float>(zoomed_world_fov(start.fov_16_9, gun.zoomFovScale));
-            view.world_camera = pose.camera;
             view.fov_horizontal = base.fov_horizontal;
             if (!definition->levels.empty()) {
                 const auto& level = definition->levels[gun.zoomLevel > 0 ? gun.zoomLevel - 1 : 0];
@@ -827,6 +867,7 @@ void render_sequence(Offscreen& output, av::StaticMap& map, Pose& pose,
                 scope = level.scoped && gun.zoomLevel > 0 && gun.adsLinear >= open;
             }
         }
+        view.world_camera = pose.camera;
         if (!frame_samples.empty() && std::ranges::find(frame_samples, frame) == frame_samples.end()) {
             if (model && !scope) model->prepare(view);
             continue;
@@ -835,6 +876,9 @@ void render_sequence(Offscreen& output, av::StaticMap& map, Pose& pose,
             agent_shadows->prepare(output.context.Get(),
                 options.agent_shadows.value_or(av::AgentShadowMode::blob), {agent, 1},
                 pose.camera.eye);
+        }
+        if (const auto* range_score = _wgetenv(L"AIMVAL_RANGE_SCORE"); range_score && *range_score) {
+            map.set_range_scoreboard(std::max(0, std::stoi(range_score)), 0);
         }
         (void)map.draw(output.context.Get(), scene.target(), width, height, pose.camera,
                        pose.environment, video, options.pvs, -1, draw_agent, agent_shadows);
@@ -926,13 +970,40 @@ void run_map_offscreen(const Options& options, const Settings& settings, const f
                 throw std::runtime_error("The benchmark camera must be near the Deathmatch barrier");
             poses.resize(1);
         }
+        std::optional<av::agents::Renderer> agents;
+        json specs;
+        std::vector<av::agents::Instance> actors;
+        if (options.agent_shot) {
+            if (barrier_draw) throw std::runtime_error("Agent and barrier benchmarks are separate");
+            agents.emplace(output.device.Get(), root);
+            if (!agents->available()) throw std::runtime_error("Import agent packs before benchmarking");
+            agents->set_map(fs::path(options.map).string());
+            specs = av::read_json(*options.agent_shot);
+            if (!specs.is_array() || specs.empty())
+                throw std::runtime_error("Agent benchmark requires an array of actors");
+            for (const auto& spec : specs) {
+                const auto p = spec.at("position").get<std::array<float, 3>>();
+                actors.push_back({static_cast<unsigned>(actors.size() + 1), 0, {p[0], p[1], p[2]},
+                    spec.at("yaw"), 1.f, 0.f, spec.contains("look") ? spec.at("look").get_ref<const std::string&>() : std::string_view{},
+                    "stand", spec.at("weapon").get_ref<const std::string&>(), false, false});
+                actors.back().skin = spec.value("skin", std::string{});
+                actors.back().face_vfx = false;
+            }
+        }
         auto report = benchmark(output, map, poses, video, options.pvs,
                                 options.hold_bench_poses, width, height,
                                 av::alloc_probe_enabled() ? &warmup_alloc : nullptr,
                                 av::alloc_probe_enabled() ? &run_allocs : nullptr,
                                 barrier_draw ? &*barrier_draw : nullptr,
                                 options.deathmatch_barrier_test ? &*options.deathmatch_barrier_test : nullptr,
-                                options.deathmatch_wall_test ? &*options.deathmatch_wall_test : nullptr);
+                                options.deathmatch_wall_test ? &*options.deathmatch_wall_test : nullptr,
+                                agents ? &*agents : nullptr, actors);
+        if (agents) {
+            report["agents"] = actors.size();
+            report["visible_weapon_muzzles"] = std::ranges::count_if(actors, [&](const auto& actor) {
+                return agents->muzzle(actor.id).has_value();
+            });
+        }
         if (barrier_draw)
             report["barrier_off"] = benchmark(output, map, poses, video, options.pvs,
                 options.hold_bench_poses, width, height, nullptr, nullptr, &*barrier_draw);
@@ -1024,6 +1095,12 @@ void run_map_offscreen(const Options& options, const Settings& settings, const f
                 agent.at("yaw"), agent.value("scale", 1.f), agent.value("crouch", 0.f),
                 look, motion, weapon, agent.value("ads", false), agent.value("outline", true)};
             skin = agent.value("skin", std::string{});
+            const bool exact_held_skin = agent.value("require_held_skin", false);
+            if (exact_held_skin) {
+                if (skin.empty() || weapon.empty() || agent.value("dead", false))
+                    throw std::runtime_error("A strict held-skin capture needs a living armed agent and a skin ID");
+                agents->require_held_skin();
+            }
             instance->skin = skin;
             instance->stock_weapon = weapon;
             instance->firing = agent.value("firing", false);
@@ -1046,11 +1123,13 @@ void run_map_offscreen(const Options& options, const Settings& settings, const f
             agent_shadows->prepare(output.context.Get(),
                 options.agent_shadows.value_or(av::AgentShadowMode::blob), {&*instance, 1},
                 pose.camera.eye);
-            draw_agent = [&](ID3D11RenderTargetView* target, ID3D11DepthStencilView* depth,
+            draw_agent = [&, exact_held_skin](ID3D11RenderTargetView* target, ID3D11DepthStencilView* depth,
                              unsigned w, unsigned h) {
                 agents->draw(output.context.Get(), target, depth, w, h, pose.camera,
                              pose.environment, true, agent_seconds, {&*instance, 1},
                              options.map_video.anisotropy, &*agent_shadows, true);
+                if (exact_held_skin && !agents->posed_rig(instance->id))
+                    throw std::runtime_error("Strict held-skin capture did not draw the agent");
             };
         }
         if (options.sequence) {
@@ -1072,6 +1151,9 @@ void run_map_offscreen(const Options& options, const Settings& settings, const f
                     options.deathmatch_wall_test ? &*options.deathmatch_wall_test : nullptr,
                     barrier_time(video));
             };
+        }
+        if (const auto* range_score = _wgetenv(L"AIMVAL_RANGE_SCORE"); range_score && *range_score) {
+            map.set_range_scoreboard(std::max(0, std::stoi(range_score)), 0);
         }
         (void)map.draw(output.context.Get(), scene.target(), width, height, pose.camera,
                        pose.environment, video, options.pvs, -1, draw_opaque,

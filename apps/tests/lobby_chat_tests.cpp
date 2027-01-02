@@ -21,6 +21,44 @@
 using namespace aimval;
 using nlohmann::json;
 
+TEST_CASE("Standings sorting retains real places and identifies the signed-in row by Discord ID")
+{
+    const nlohmann::json rows = nlohmann::json::array({
+        {{"name", "Same name"}, {"discordId", "101"}, {"wins", 8}, {"hits", 0}, {"headshots", 0}},
+        {{"name", "Same name"}, {"discordId", "102"}, {"wins", 4}, {"hits", 5}, {"headshots", 1}},
+        {{"name", "Third"}, {"discordId", "103"}, {"wins", 2}, {"hits", 9}, {"headshots", 4}},
+    });
+    CHECK(aimval::standings_order(rows, "place", true) == std::vector<int>{2, 1, 0});
+    CHECK(aimval::standings_order(rows, "wins", true) == std::vector<int>{0, 1, 2});
+    CHECK(aimval::standings_order(rows, "headshots", true) == std::vector<int>{2, 1, 0});
+    CHECK(aimval::standings_order(rows, "headshots", false) == std::vector<int>{1, 2, 0});
+    CHECK_FALSE(aimval::is_own_standing(rows[0], "102"));
+    CHECK(aimval::is_own_standing(rows[1], "102"));
+    CHECK_FALSE(aimval::is_own_standing(rows[1], ""));
+}
+
+TEST_CASE("Supporter name gradients read legacy colors and loop with motion enabled")
+{
+    auto response = json::parse(R"({"chatNameStyles":{"fan":[16751004,16761235,16772508],"bad":[16751004,0,16772508]}})");
+    auto styles = read_name_gradients(response, "chatNameStyles", "chatNameMotion");
+    REQUIRE(styles.size() == 1);
+    CHECK_FALSE(styles.at("fan").animated);
+    response["chatNameMotion"] = {{"fan", {{"speed", 125}, {"scale", 75}, {"direction", "right"}}}};
+    styles = read_name_gradients(response, "chatNameStyles", "chatNameMotion");
+    const auto& style = styles.at("fan");
+    REQUIRE(style.animated);
+    const float width = 100.f / style.motion.scale;
+    const auto sample = [&](double t) { return moving_gradient_position(.41f, width, name_gradient_phase(style, t)); };
+    CHECK(sample(0.) == doctest::Approx(sample(4.8)));
+    CHECK(sample(4.7999) == doctest::Approx(sample(4.8001)).epsilon(.001));
+    CHECK(sample(0.) != doctest::Approx(sample(1.)));
+    CHECK(moving_gradient_position(.25f, width, 2.0 + .01) ==
+          doctest::Approx(moving_gradient_position(.25f, width, .01)));
+    for (int i = 0; i < 100; ++i) CHECK(readable_chat_color(gradient_rgb(style, sample(i * .1))));
+    response["chatNameMotion"]["fan"]["speed"] = 0;
+    CHECK_FALSE(read_name_gradients(response, "chatNameStyles", "chatNameMotion").at("fan").animated);
+}
+
 TEST_CASE("Match chat scroll stays on the same scoped line as new messages arrive")
 {
     MatchChatHistoryScroll scroll;
@@ -159,6 +197,12 @@ TEST_CASE("In-game chat options wrap choices and clamp numeric values")
     step_chat_option(settings, get("volume"), 1);
     CHECK(settings.volume == 100);
     CHECK(chat_option_text(get("focus"), 2) == "All chat");
+    step_chat_option(settings, get("animateNames"), 1);
+    CHECK(settings.animate_names == 0);
+    CHECK(settings.name_colors == 1);
+    step_chat_option(settings, get("nameColors"), 1);
+    CHECK(settings.name_colors == 0);
+    CHECK(settings.animate_names == 0);
 }
 
 TEST_CASE("Deathmatch directory keeps the mode, rotation and real capacity")
@@ -229,6 +273,8 @@ TEST_CASE("Duel directory accepts only valid open Quick Host listings")
     const std::string code = "Abcdefghijklmnopqrst-_Z1";
     json quick{{"code", code}, {"name", "Host"}, {"map", "ascent"}, {"quickHost", true},
                {"count", 1}, {"capacity", 2}, {"address", "example.org"}, {"port", 1234}};
+    quick["country"] = "DE";
+    quick["ping"] = 23;
     auto invalid = quick;
     invalid["code"] = "Abcdefghijklmnopqrst'_Z1";
     auto full = quick;
@@ -240,6 +286,7 @@ TEST_CASE("Duel directory accepts only valid open Quick Host listings")
     auto midgame = quick;
     midgame["code"] = "Bbcdefghijklmnopqrst-_Z1";
     midgame["count"] = 7;
+    midgame["country"] = "127.0.0.1";
     midgame["capacity"] = 8;
     const auto rows = directory::rooms(json::array({invalid, full, oversized, empty, quick, quick, midgame}));
     REQUIRE(rows.size() == 2);
@@ -248,6 +295,9 @@ TEST_CASE("Duel directory accepts only valid open Quick Host listings")
     CHECK(rows[0].at("capacity") == 2);
     CHECK_FALSE(rows[0].contains("address"));
     CHECK_FALSE(rows[0].contains("port"));
+    CHECK(rows[0].at("country") == "DE");
+    CHECK(directory::ping_text(rows[0], "Unknown") == "Unknown");
+    CHECK_FALSE(rows[1].contains("country"));
     CHECK(rows[1].at("code") == midgame.at("code"));
     CHECK(rows[1].at("count") == 7);
     CHECK(rows[1].at("capacity") == 8);

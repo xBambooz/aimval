@@ -341,6 +341,7 @@ struct DrillOptions {
     const ProjectileWorld* botGround = nullptr; // Optional pawn-surface ray scene.
     std::optional<AgentId> agent; // Player preference; a scene agent overrides it.
     int replayRules = 0;
+    std::optional<PlayerSpawn> waitingRange;
     std::optional<bool> neonUnlimited; // Explicit trainer override for finite High Gear drills.
 };
 
@@ -369,6 +370,8 @@ public:
     // Buy menu: fill a fresh armor kind from combat.armor.
     void set_armor(std::string_view kind);
     [[nodiscard]] std::uint64_t tick() const;
+    void reset_waiting_range(std::string_view weapon);
+    [[nodiscard]] int waiting_range_score() const;
     void set_timer_paused(bool paused);
     [[nodiscard]] double paused_seconds() const;
     [[nodiscard]] bool is_iso_duel() const;

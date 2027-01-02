@@ -21,7 +21,7 @@ public:
     RmlContext& operator=(const RmlContext&) = delete;
 
     Rml::Context& context() const;
-    void render(int width, int height);
+    void render(int width, int height, const std::function<void()>& before_draw = {});
     void suspend_clips();
     bool has_asset(std::string_view relative_path) const;
     // Rewrites .rcss and .svg files as they load. Also drops RmlUi's cached style sheets.

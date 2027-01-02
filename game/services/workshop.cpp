@@ -1,4 +1,5 @@
 #include "workshop.hpp"
+#include "av/core/buddies.hpp"
 #include "workshop_replay.hpp"
 #include "player_settings.hpp"
 #include "av/sim/scene_doc.hpp"
@@ -22,10 +23,9 @@
 namespace av::workshop {
 
 namespace {
-constexpr std::string_view buddy_weapons[] = {"ghost", "sheriff", "vandal", "phantom", "guardian", "operator"};
-bool valid_buddy(const WorkshopSession& session, std::string_view id) {
-    return id == "none" || ((id == "immortal" || id == "radiant") &&
-        std::any_of(session.buddies.begin(), session.buddies.end(), [id](const auto& award) { return award.id == id; }));
+constexpr std::string_view guest_key = "guest";
+bool has_account(const WorkshopSession& session) {
+    return session.account_id && !session.account_id->empty();
 }
 bool valid_weapon(std::string_view weapon) {
     return std::find(std::begin(buddy_weapons), std::end(buddy_weapons), weapon) != std::end(buddy_weapons);
@@ -40,14 +40,24 @@ std::string account_key(std::string_view id) {
 }
 }
 
+bool can_equip_buddy(const WorkshopSession& session, std::string_view id) {
+    const auto* buddy = find_buddy(id);
+    return buddy && buddy->selectable() && (buddy->season_place == 0 || (has_account(session) &&
+        std::ranges::any_of(session.buddies, [id](const auto& award) { return award.id == id; })));
+}
+
 nlohmann::json clean_buddy_selections(const nlohmann::json& input) {
     auto result = nlohmann::json::object();
     if (!input.is_object()) return result;
     for (const auto& [key, weapons] : input.items()) {
-        if (key.size() != 43 || key.find_first_not_of("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_") != std::string::npos ||
-            std::string_view("AEIMQUYcgkosw048").find(key.back()) == std::string_view::npos || !weapons.is_object()) continue;
+        if (!weapons.is_object()) continue;
+        if (key != guest_key && (key.size() != 43 ||
+            key.find_first_not_of("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_") != std::string::npos ||
+            std::string_view("AEIMQUYcgkosw048").find(key.back()) == std::string_view::npos)) continue;
         for (const auto& [weapon, id] : weapons.items()) {
-            if (valid_weapon(weapon) && id.is_string() && (id == "none" || id == "immortal" || id == "radiant"))
+            if (!valid_weapon(weapon) || !id.is_string()) continue;
+            const auto* buddy = find_buddy(id.get_ref<const std::string&>());
+            if (buddy && buddy->selectable() && (key != guest_key || buddy->season_place == 0))
                 result[key][weapon] = id;
         }
     }
@@ -55,19 +65,20 @@ nlohmann::json clean_buddy_selections(const nlohmann::json& input) {
 }
 
 std::string equipped_buddy(const WorkshopSession& session, const nlohmann::json& preferences, std::string_view weapon) {
-    if (!session.account_id || session.account_id->empty() || !valid_weapon(weapon) || !preferences.is_object()) return "none";
-    const auto account = preferences.find(account_key(*session.account_id));
+    if (!valid_weapon(weapon) || !preferences.is_object()) return "none";
+    const auto key = has_account(session) ? account_key(*session.account_id) : std::string(guest_key);
+    const auto account = preferences.find(key);
     if (account == preferences.end() || !account->is_object()) return "none";
     const auto value = account->find(std::string(weapon));
     if (value == account->end() || !value->is_string()) return "none";
     const auto id = value->get<std::string>();
-    return valid_buddy(session, id) ? id : "none";
+    return can_equip_buddy(session, id) ? id : "none";
 }
 
 bool equip_buddy(const WorkshopSession& session, nlohmann::json& preferences, std::string_view weapon, std::string_view id, bool all) {
-    if (!session.account_id || session.account_id->empty() || !valid_weapon(weapon) || !valid_buddy(session, id) ||
+    if (!valid_weapon(weapon) || !can_equip_buddy(session, id) ||
         (!preferences.is_null() && !preferences.is_object())) return false;
-    const auto key = account_key(*session.account_id);
+    const auto key = has_account(session) ? account_key(*session.account_id) : std::string(guest_key);
     if (preferences.contains(key) && !preferences[key].is_object()) return false;
     auto& account = preferences[key];
     if (all) for (const auto target : buddy_weapons) account[std::string(target)] = std::string(id);
@@ -261,8 +272,9 @@ bool apply_identity(WorkshopSession& current, std::string_view requested_token, 
                 !buddy.contains("place") || !buddy["place"].is_number_integer() ||
                 !buddy.contains("season") || !buddy["season"].is_number_integer()) continue;
             const auto& id = buddy["id"].get_ref<const std::string&>();
-            if ((id != "immortal" && id != "radiant") || buddy["place"] < 1 ||
-                buddy["place"] > (id == "radiant" ? 1 : 10) || buddy["season"] < 0 ||
+            const auto* definition = find_buddy(id);
+            if (!definition || definition->season_place <= 0 || buddy["place"] < 1 ||
+                buddy["place"] > definition->season_place || buddy["season"] < 0 ||
                 buddy["season"] > (std::numeric_limits<int>::max)()) continue;
             current.buddies.push_back({id, buddy["place"].get<int>(), buddy["season"].get<int>()});
         }

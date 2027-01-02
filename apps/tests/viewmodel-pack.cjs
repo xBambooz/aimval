@@ -210,6 +210,36 @@ function validatePlayerArms(manifest, bin, id = '') {
   return problems;
 }
 
+function validateArmPoseMapping(manifest, bin, sourceNames, id) {
+  const errors = validatePlayerArms(manifest, bin, id);
+  if (errors.length) return errors;
+  const normalized = normalizePlayerArms(id, manifest, bin);
+  const { verts, skeleton } = normalized.arms;
+  const [offset] = normalized.offsets['arms.mesh'];
+  const animated = new Set(sourceNames);
+  // Accessory bones can keep their local pose and inherit their animated parent's world pose.
+  const posed = new Array(skeleton.names.length);
+  for (const [index, name] of skeleton.names.entries()) {
+    posed[index] = animated.has(name) || posed[skeleton.parents[index]] === true;
+  }
+  for (let vertex = 0; vertex < verts; vertex++) {
+    for (let axis = 0; axis < 3; axis++) {
+      if (!Number.isFinite(bin.readFloatLE(offset + vertex * 12 + axis * 4))) {
+        return [`arms: vertex ${vertex} has a non-finite bind position`];
+      }
+    }
+    let weighted = false;
+    for (let slot = 0; slot < 4; slot++) {
+      if (bin[offset + verts * 36 + vertex * 4 + slot] === 0) continue;
+      weighted = true;
+      const bone = bin[offset + verts * 32 + vertex * 4 + slot];
+      if (!posed[bone]) return [`arms: vertex ${vertex} uses unposed bone ${skeleton.names[bone]}`];
+    }
+    if (!weighted) return [`arms: vertex ${vertex} has no skin weights`];
+  }
+  return [];
+}
+
 // Equip uses read_packed_clip (engine/render/viewmodel/fpgraph.cpp), unlike
 // the primary manifest's read_clip. Non-trs32 tracks are name-indexed int16
 // animated transforms, separate float32 held transforms and optional vec3
@@ -688,4 +718,4 @@ function sharedStem(id) {
   return id;
 }
 
-module.exports = { validatePair, validateEquip, validatePack, readPackBlobs, validateSourcePair, sharedStem, isPlayerArms, validatePlayerArms, isAbilityPack, validateAbilityPack, isKnownAuxiliary, validateKnownAuxiliary };
+module.exports = { validatePair, validateEquip, validatePack, readPackBlobs, validateSourcePair, sharedStem, isPlayerArms, validatePlayerArms, validateArmPoseMapping, isAbilityPack, validateAbilityPack, isKnownAuxiliary, validateKnownAuxiliary };

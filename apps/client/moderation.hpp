@@ -221,7 +221,8 @@ public:
                     first_choice = av::net::ArenaChoice::unpair;
                     view.rows.insert(view.rows.begin(), me->partner ? "End pairing" : "Cancel challenge");
                     duel_rows = 1;
-                } else if (!me->partner && !other->partner && !me->spectator && !other->spectator) {
+                } else if (!me->partner && !other->partner && !me->spectator && !other->spectator
+                           && !client.arena_afk(client.id()) && !client.arena_afk(session)) {
                     if (other->challenge == client.id()) {
                         first_choice = av::net::ArenaChoice::accept;
                         view.rows.insert(view.rows.begin(), {"Accept duel", "Decline duel"});

@@ -18,6 +18,7 @@
 #include "theme.hpp"
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 // gdiplus.h calls unqualified min and max, which NOMINMAX removes.
 namespace Gdiplus {
@@ -32,6 +33,7 @@ using std::min;
 #include <memory>
 #include <stdexcept>
 #include <thread>
+#include <utility>
 #include <vector>
 
 namespace av::installer {
@@ -43,6 +45,7 @@ constexpr UINT_PTR copy_feedback = 2;
 constexpr UINT_PTR progress_frame = 3;
 constexpr UINT_PTR account_tick = 4;
 constexpr UINT_PTR play_after_compression = 5;
+constexpr UINT_PTR glide_frame = 6;
 
 bool motion_enabled() {
     BOOL enabled = FALSE;
@@ -90,7 +93,7 @@ struct LauncherFonts {
         for (const auto font : fonts) if (font) RemoveFontMemResourceEx(font);
     }
 };
-enum Id { channel = 101, primary, repair, folder, browse, desktop, notes, version, status, check_on_play,
+enum Id { channel = 101, primary, repair, folder, browse, desktop, notes, status = 109, check_on_play,
           discord_icon = 111, dev_hide, dev_cancel, dev_continue, copy_logs, account_button };
 constexpr wchar_t discord_url[] = L"https://discord.bambooz.dev";
 constexpr wchar_t notes_class[] = L"AimValNotes";
@@ -283,8 +286,8 @@ void draw_discord(HDC dc, const RECT& box, COLORREF color) {
 
 // Draws the red reticle with white V mark at (x, y), size px square, then the white wordmark
 // beside it with letters letter px tall. Returns the right edge of the wordmark.
-void draw_logo(HDC dc, int x, int y, int size, int letter, int gap,
-               const theme::LauncherPalette& palette) {
+int draw_logo(HDC dc, int x, int y, int size, int letter, int gap,
+              const theme::LauncherPalette& palette) {
     Gdiplus::Graphics graphics(dc);
     graphics.SetSmoothingMode(Gdiplus::SmoothingModeAntiAlias);
     graphics.SetPixelOffsetMode(Gdiplus::PixelOffsetModeHalf);
@@ -337,6 +340,9 @@ void draw_logo(HDC dc, int x, int y, int size, int letter, int gap,
     }
     const Gdiplus::SolidBrush white(gdi_color(palette.text));
     graphics.FillPath(&white, &word);
+    Gdiplus::RectF bounds;
+    word.GetBounds(&bounds);
+    return static_cast<int>(std::ceil(bounds.GetRight()));
 }
 
 // Focus rings follow the keyboard: Windows hides them after mouse input until Tab is used.
@@ -389,12 +395,21 @@ struct Window {
     bool error{};
     bool remove_confirmed{};
     std::wstring last_error;
+    // The notes give way to the status area only while there is something to show in it.
+    Glide status_reveal;
+    bool status_ready{};
+    bool status_open{};
+    std::wstring shown_status;
+    bool shown_error{};
+    bool shown_bar{};
+    std::chrono::steady_clock::time_point glide_time;
     bool pending_join{};
     bool shortcut{true};
     bool play_check{true};
     HFONT strong{};
     // Patch notes view: scroll offset in pixels and scrollbar thumb interaction.
     int notes_scroll{};
+    Glide notes_glide;
     int notes_drag{-1};
     bool notes_thumb_hot{};
     static constexpr std::size_t notes_page = 2;
@@ -454,12 +469,89 @@ struct Window {
         fill_round(dc, box, radius - (focused ? px(3) : 0), color);
     }
 
+    // The launcher is taller than Setup so more patch notes fit.
+    int extra_height() const { return setup ? 0 : 56; }
+    int footer_y() const { return footer_top + extra_height(); }
+    // How far the divider sits below its open position, in pixels.
+    int status_drop() const {
+        return setup ? 0 : static_cast<int>(std::lround(px(57) * (1 - status_reveal.value)));
+    }
+
+    void place_notes() const {
+        // Without an immediate repaint, step_glides can draw the window first and leave no stale strip.
+        MoveWindow(control(notes), px(24 - notes_pad), px(117), px(482 + 2 * notes_pad),
+                   px(133 + extra_height()) + status_drop(), FALSE);
+        InvalidateRect(control(notes), nullptr, FALSE);
+    }
+
+    void start_glide() {
+        glide_time = std::chrono::steady_clock::now();
+        SetTimer(hwnd, glide_frame, 16, nullptr);
+    }
+
+    void show_reveal() {
+        if (control(notes)) place_notes();
+        const RECT area{0, px(250), px(530), px(footer_y())};
+        InvalidateRect(hwnd, &area, FALSE);
+    }
+
+    bool bar_active() const { return busy && !waiting && !waiting_for_aimval; }
+
+    void sync_status() {
+        if (setup) return;
+        auto message = current_status();
+        const bool open = bar_active() || !message.empty();
+        if (open) {
+            // Closing keeps the last content, so the notes cover it instead of it blinking out.
+            shown_status = std::move(message);
+            shown_error = error;
+            shown_bar = bar_active();
+        }
+        if (status_ready && open == status_open) return;
+        status_open = open;
+        if (std::exchange(status_ready, true) && animate) {
+            const bool running = status_reveal.moving() || notes_glide.moving();
+            status_reveal.target = open;
+            if (!running) start_glide();
+        } else {
+            status_reveal.set(open);
+            show_reveal();
+        }
+    }
+
+    void step_glides() {
+        const auto now = std::chrono::steady_clock::now();
+        const double seconds = std::min(std::chrono::duration<double>(now - glide_time).count(), .05);
+        glide_time = now;
+        if (status_reveal.moving()) {
+            if (animate) status_reveal.step(seconds, .35, .004);
+            else status_reveal.set(status_reveal.target);
+            show_reveal();
+        }
+        if (notes_glide.moving()) {
+            if (animate) notes_glide.step(seconds, .25, .5);
+            else notes_glide.set(notes_glide.target);
+            notes_scroll = static_cast<int>(std::lround(notes_glide.value));
+            InvalidateRect(control(notes), nullptr, FALSE);
+        }
+        if (!status_reveal.moving() && !notes_glide.moving()) KillTimer(hwnd, glide_frame);
+        UpdateWindow(hwnd);
+        if (control(notes)) UpdateWindow(control(notes));
+    }
+
     bool channel_picker() const {
         return dev_available || (!setup && options.channel == "dev");
     }
 
     LauncherHeaderLayout header_layout() const {
-        return launcher_header_layout(channel_picker(), !setup && !options.uninstall && startup_error.empty());
+        const bool player = !setup && !options.uninstall && startup_error.empty();
+        return launcher_header_layout(channel_picker(), player, player && !installed_version.empty());
+    }
+
+    void layout_header_actions() const {
+        const auto header = header_layout();
+        place(copy_logs, header.logs_left, header.logs_top, 96, field_height);
+        place(account_button, header.account_left, header.account_top, header.account_width, field_height);
     }
 
     void layout() {
@@ -483,16 +575,13 @@ struct Window {
             size_launcher_combo(combo, px(field_height));
         }
         const auto header = header_layout();
-        place(copy_logs, header.logs_left, 20, 96, field_height);
-        const int account_width = channel_picker() ? 80 : 160;
-        const int account_right = (setup || channel_picker() ? header.logs_left : header.discord_left) - 8;
-        place(account_button, account_right - account_width, 20, account_width, field_height);
+        layout_header_actions();
         if (!startup_error.empty()) {
-            place(dev_cancel, 374, footer_top, 132, field_height);
+            place(dev_cancel, 374, footer_y(), 132, field_height);
             return;
         }
         if (options.uninstall_complete) {
-            place(dev_cancel, 374, footer_top, 132, field_height);
+            place(dev_cancel, 374, footer_y(), 132, field_height);
             return;
         }
         if (!options.uninstall && setup) {
@@ -507,18 +596,17 @@ struct Window {
                        metrics.tmHeight, TRUE);
             place(browse, 398, folder_top, 108, field_height);
             place(desktop, 24, 169, 180, field_height);
-            place(primary, 374, footer_top, 132, field_height);
+            place(primary, 374, footer_y(), 132, field_height);
         } else if (!options.uninstall) {
-            place(version, 230, 91, 276, 20);
-            place(notes, 24 - notes_pad, 117, 482 + 2 * notes_pad, 133);
-            place(check_on_play, 24, footer_top, 218, field_height);
-            place(repair, 254, footer_top, 108, field_height);
-            place(primary, 374, footer_top, 132, field_height);
+            place_notes();
+            place(check_on_play, 24, footer_y(), 218, field_height);
+            place(repair, 254, footer_y(), 108, field_height);
+            place(primary, 374, footer_y(), 132, field_height);
             place(discord_icon, header.discord_left, 20, field_height, field_height);
         }
-        place(dev_hide, 24, footer_top, 218, field_height);
-        place(dev_cancel, 254, footer_top, 108, field_height);
-        place(dev_continue, 374, footer_top, 132, field_height);
+        place(dev_hide, 24, footer_y(), 218, field_height);
+        place(dev_cancel, 254, footer_y(), 108, field_height);
+        place(dev_continue, 374, footer_y(), 132, field_height);
         InvalidateRect(hwnd, nullptr, TRUE);
     }
 
@@ -616,13 +704,16 @@ struct Window {
         } catch (const std::exception& problem) {
             show_error(wide(problem.what()));
         }
+        if (installed_version != state.version) {
+            installed_version = state.version;
+            layout_header_actions();
+            InvalidateRect(hwnd, nullptr, FALSE);
+        }
         if (!setup) {
             load_play_check();
             auto shown = state.version;
             if (options.notes_requested && !options.updates.empty()) shown = options.updates;
             auto primary = saved_notes(options, options.notes_requested ? options.updates : shown);
-            SetWindowTextW(control(version), shown.empty() ? L"No installed version" :
-                           (L"Version " + wide(shown)).c_str());
             notes_history.clear();
             if (!shown.empty() && primary.empty() && options.notes_requested &&
                 !options.updates.empty()) {
@@ -631,9 +722,9 @@ struct Window {
             if (!shown.empty() && !primary.empty()) notes_history.push_back({shown, primary});
             remaining_notes = pending_notes(options.root / L"notes", shown);
             notes_scroll = 0;
+            notes_glide.set(0);
             load_more_notes(control(notes), notes_page);
         }
-        installed_version = state.version;
         playable = !state.slot.empty() && state.channel == options.channel;
         if (setup) EnableWindow(control(primary), !busy || waiting);
         else enable_play();
@@ -890,7 +981,6 @@ struct Window {
             add(folder, L"EDIT", options.root.c_str(), WS_TABSTOP | ES_AUTOHSCROLL);
             add(desktop, L"BUTTON", L"Desktop shortcut", WS_TABSTOP | BS_OWNERDRAW);
         } else {
-            add(version, L"STATIC", L"", SS_RIGHT);
             add(notes, notes_class, L"", WS_TABSTOP);
             SetWindowLongPtrW(control(notes), GWLP_USERDATA, reinterpret_cast<LONG_PTR>(this));
             add(repair, L"BUTTON", L"Repair", WS_TABSTOP | BS_OWNERDRAW);
@@ -986,11 +1076,16 @@ struct Window {
 
     void load_more_notes(HWND item, std::size_t limit) {
         load_notes_page(options.root / L"notes", remaining_notes, notes_history, limit);
-        notes_text = wide(notes_history_text(notes_history));
+        notes_text = wide(notes_history_text(notes_history, 0, notes_history.size(), installed_version));
         InvalidateRect(item, nullptr, FALSE);
     }
 
-    void scroll_notes(HWND item, int to) {
+    // Where the notes are heading, so quick wheel turns add up.
+    int notes_heading() const {
+        return notes_glide.moving() ? static_cast<int>(notes_glide.target) : notes_scroll;
+    }
+
+    void scroll_notes(HWND item, int to, bool glide = true) {
         auto bar = notes_bar(item);
         int clamped = std::clamp(to, 0, bar.max_scroll);
         if (!remaining_notes.empty() &&
@@ -999,8 +1094,16 @@ struct Window {
             bar = notes_bar(item);
             clamped = std::clamp(to, 0, bar.max_scroll);
         }
-        if (clamped == notes_scroll) return;
+        if (clamped == notes_heading()) return;
+        if (glide && animate) {
+            const bool running = status_reveal.moving() || notes_glide.moving();
+            if (!notes_glide.moving()) notes_glide.set(notes_scroll);
+            notes_glide.target = clamped;
+            if (!running) start_glide();
+            return;
+        }
         notes_scroll = clamped;
+        notes_glide.set(clamped);
         InvalidateRect(item, nullptr, FALSE);
     }
 
@@ -1008,12 +1111,28 @@ struct Window {
         RECT client{};
         GetClientRect(item, &client);
         const auto bar = notes_bar(item);
-        notes_scroll = std::clamp(notes_scroll, 0, bar.max_scroll);
+        // The notes area can grow past the end of the text while it is scrolled down.
+        if (notes_scroll > bar.max_scroll) notes_scroll = bar.max_scroll;
+        if (notes_glide.target > bar.max_scroll) notes_glide.set(bar.max_scroll);
         const auto buffer = CreateCompatibleDC(target);
         const auto bitmap = CreateCompatibleBitmap(target, client.right, client.bottom);
         const auto old = SelectObject(buffer, bitmap);
         fill(buffer, client, palette.background);
         render_notes(buffer, client.right, notes_scroll, true);
+        // Lines dissolve at an edge only while more notes continue past it.
+        const auto fade = [&](int top, bool downward, int hidden) {
+            if (hidden <= 0) return;
+            const int height = px(18);
+            const auto strong_alpha = static_cast<BYTE>(std::min(255, 255 * hidden / px(18)));
+            const auto ground = palette.background;
+            const Gdiplus::Color solid(strong_alpha, GetRValue(ground), GetGValue(ground), GetBValue(ground));
+            const Gdiplus::Color clear(0, GetRValue(ground), GetGValue(ground), GetBValue(ground));
+            Gdiplus::LinearGradientBrush brush(Gdiplus::Point(0, top - 1), Gdiplus::Point(0, top + height),
+                                               downward ? solid : clear, downward ? clear : solid);
+            Gdiplus::Graphics(buffer).FillRectangle(&brush, 0, top, static_cast<int>(client.right), height);
+        };
+        fade(0, true, notes_scroll);
+        fade(client.bottom - px(18), false, bar.max_scroll - notes_scroll);
         if (bar.max_scroll) {
             fill_round(buffer, bar.track, px(2), palette.raised);
             const auto thumb_fill = notes_drag >= 0 ? palette.active_text :
@@ -1156,7 +1275,7 @@ struct Window {
     void show_dev_warning(bool shown) {
         dev_warning = shown;
         const auto covered = setup ? std::initializer_list<Id>{folder, browse, desktop, primary} :
-                                     std::initializer_list<Id>{notes, version, check_on_play, repair, primary};
+                                     std::initializer_list<Id>{notes, check_on_play, repair, primary};
         for (const auto id : covered) ShowWindow(control(id), shown ? SW_HIDE : SW_SHOW);
         for (const auto id : {dev_cancel, dev_continue}) {
             ShowWindow(control(id), shown ? SW_SHOW : SW_HIDE);
@@ -1255,7 +1374,7 @@ struct Window {
     }
 
     void invalidate_progress(bool with_status) const {
-        const RECT area{px(24), px(263), px(506), px(with_status ? 326 : 281)};
+        const RECT area{px(24), px(263 + extra_height()), px(506), px((with_status ? 326 : 281) + extra_height())};
         InvalidateRect(hwnd, &area, FALSE);
     }
 
@@ -1270,7 +1389,14 @@ struct Window {
             TextOutW(dc, px(x), px(y), text, lstrlenW(text));
         };
         if (palette.light) fill_round(dc, {px(24), px(22), px(57), px(55)}, px(4), theme::launcher_palettes[0].panel);
-        draw_logo(dc, px(24), px(22), px(33), px(17), px(8), palette);
+        const int wordmark_right = draw_logo(dc, px(24), px(22), px(33), px(17), px(8), palette);
+        if (!setup && !installed_version.empty()) {
+            const auto text = wide(installed_version);
+            RECT version_bounds{wordmark_right + px(8), px(22), px(header_layout().discord_left - 8), px(55)};
+            SelectObject(dc, body);
+            SetTextColor(dc, palette.muted);
+            DrawTextW(dc, text.c_str(), -1, &version_bounds, DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX | DT_END_ELLIPSIS);
+        }
         fill(dc, {px(24), px(71), px(506), px(72)}, palette.border);
         if (!startup_error.empty()) {
             label(24, 87, L"AimVal could not continue", heading, palette.text);
@@ -1299,12 +1425,16 @@ struct Window {
         } else {
             label(24, 87, L"Patch notes", heading, palette.text);
         }
-        fill(dc, {px(24), px(258), px(506), px(259)}, palette.border);
+        const int divider = px(258 + extra_height()) + status_drop();
+        fill(dc, {px(24), divider, px(506), divider + px(1)}, palette.border);
+        if (!setup && !status_open && !status_reveal.moving()) return;
+        const int saved = SaveDC(dc);
+        IntersectClipRect(dc, 0, divider + px(1), rect.right, px(footer_y()));
         SelectObject(dc, body);
-        if (busy && !waiting && !waiting_for_aimval) {
+        if (setup ? bar_active() : shown_bar) {
             const auto now = GetTickCount64();
             const int amount = progress.sample(now);
-            const RECT track{px(24), px(274), px(506), px(280)};
+            const RECT track{px(24), px(274 + extra_height()), px(506), px(280 + extra_height())};
             fill_round(dc, track, px(3), palette.button);
             if (amount < 0) {
                 const int phase = animate ? static_cast<int>((now / 6) % 772) : 0;
@@ -1315,11 +1445,12 @@ struct Window {
                 fill_round(dc, {track.left, track.top, track.left + width, track.bottom}, px(3), palette.accent);
             }
         }
-        const auto message = current_status();
+        const auto message = setup ? current_status() : shown_status;
+        const bool failed = setup ? error : shown_error;
         if (!message.empty()) {
-            RECT line{px(24), px(error ? 264 : 287), px(506), px(326)};
-            SetTextColor(dc, error ? palette.danger : palette.text);
-            if (error && message.find(L'\n') != message.npos) {
+            RECT line{px(24), px((failed ? 264 : 287) + extra_height()), px(506), px(326 + extra_height())};
+            SetTextColor(dc, failed ? palette.danger : palette.text);
+            if (failed && message.find(L'\n') != message.npos) {
                 // Keep the action and log visible even when Windows includes a long file path.
                 const auto split = message.find(L'\n');
                 RECT cause = line;
@@ -1332,6 +1463,7 @@ struct Window {
                 DrawTextW(dc, message.c_str(), -1, &line, DT_WORDBREAK | DT_NOPREFIX);
             }
         }
+        RestoreDC(dc, saved);
     }
 
     std::wstring current_status() const {
@@ -1665,6 +1797,7 @@ LRESULT CALLBACK notes_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     case WM_SETTEXT: {
         const auto result = DefWindowProcW(hwnd, msg, wp, lp);
         window->notes_scroll = 0;
+        window->notes_glide.set(0);
         InvalidateRect(hwnd, nullptr, FALSE);
         return result;
     }
@@ -1672,7 +1805,7 @@ LRESULT CALLBACK notes_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         InvalidateRect(hwnd, nullptr, FALSE);
         return 0;
     case WM_MOUSEWHEEL:
-        window->scroll_notes(hwnd, window->notes_scroll -
+        window->scroll_notes(hwnd, window->notes_heading() -
             GET_WHEEL_DELTA_WPARAM(wp) * window->px(54) / WHEEL_DELTA);
         return 0;
     case WM_GETDLGCODE:
@@ -1684,7 +1817,7 @@ LRESULT CALLBACK notes_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         const int step = wp == VK_UP ? -window->px(24) : wp == VK_DOWN ? window->px(24) :
                          wp == VK_PRIOR ? -page : wp == VK_NEXT ? page :
                          wp == VK_HOME ? -(1 << 24) : wp == VK_END ? (1 << 24) : 0;
-        if (step) window->scroll_notes(hwnd, window->notes_scroll + step);
+        if (step) window->scroll_notes(hwnd, window->notes_heading() + step);
         return 0;
     }
     case WM_LBUTTONDOWN: {
@@ -1716,7 +1849,7 @@ LRESULT CALLBACK notes_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             const int thumb = bar.thumb.bottom - bar.thumb.top;
             const int top = at.y - window->notes_drag - bar.track.top;
             window->scroll_notes(hwnd, length > thumb ?
-                top * bar.max_scroll / (length - thumb) : 0);
+                top * bar.max_scroll / (length - thumb) : 0, false);
             return 0;
         }
         const bool hot = bar.max_scroll && at.x >= bar.track.left - window->px(5) &&
@@ -1760,6 +1893,7 @@ LRESULT CALLBACK dispatch(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     }
     switch (msg) {
     case WM_PAINT: {
+        window->sync_status();
         PAINTSTRUCT paint{};
         const auto dc = BeginPaint(hwnd, &paint);
         RECT rect{};
@@ -1810,7 +1944,7 @@ LRESULT CALLBACK dispatch(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             return reinterpret_cast<LRESULT>(window->folder_brush());
         }
         SetBkColor(dc, window->palette.background);
-        SetTextColor(dc, item == window->control(version) ? window->palette.muted : window->palette.text);
+        SetTextColor(dc, window->palette.text);
         return reinterpret_cast<LRESULT>(window->background);
     }
     case WM_COMMAND:
@@ -1942,6 +2076,10 @@ LRESULT CALLBACK dispatch(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             window->poll_account();
             return 0;
         }
+        if (wp == glide_frame) {
+            window->step_glides();
+            return 0;
+        }
         if (wp == copy_feedback) {
             SetWindowTextW(window->control(copy_logs), L"Copy logs");
             KillTimer(hwnd, copy_feedback);
@@ -2068,7 +2206,7 @@ bool run_window(Options& options, bool setup, std::string_view verification_key,
     DwmSetWindowAttribute(hwnd, DWMWA_TEXT_COLOR, &window.palette.text, sizeof(COLORREF));
     window.dpi = window.options.test && window.options.capture_dpi ?
         window.options.capture_dpi : GetDpiForWindow(hwnd);
-    RECT size{0, 0, window.px(530), window.px(378)};
+    RECT size{0, 0, window.px(530), window.px(378 + window.extra_height())};
     AdjustWindowRectExForDpi(&size, flags, FALSE, 0, GetDpiForWindow(hwnd));
     SetWindowPos(hwnd, nullptr, 0, 0, size.right - size.left, size.bottom - size.top,
                  SWP_NOMOVE | SWP_NOACTIVATE | SWP_NOZORDER);

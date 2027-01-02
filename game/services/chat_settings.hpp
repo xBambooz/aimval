@@ -20,7 +20,7 @@ struct ChatSettings {
     int seconds{15}, focus{}, fold{5}, timestamps{}, mentions{1}, replies{}, filter_mode{},
         watch_substring{}, counter{1}, keep_failed{1};
     int sound{1}, volume{100}, sound_global{1}, sound_match{1}, sound_private{1}, sound_mention{1};
-    int text_size{15}, width{440}, lines{8}, open_lines{14}, opacity{35}, name_colors{1};
+    int text_size{15}, width{440}, lines{8}, open_lines{14}, opacity{35}, name_colors{1}, animate_names{1};
     int private_from{}, listed{1}, block_after_report{};
 
     std::vector<ChatBlocked> blocked;
@@ -75,6 +75,7 @@ inline constexpr auto chat_options = std::to_array<ChatOption>({
     {"openLines", "Lines while typing", ChatGroup::look, &ChatSettings::open_lines, 6, 24},
     {"opacity", "Background", ChatGroup::look, &ChatSettings::opacity, 0, 100, 5, "%"},
     {"nameColors", "Name colors", ChatGroup::look, &ChatSettings::name_colors},
+    {"animateNames", "Animate name colors", ChatGroup::look, &ChatSettings::animate_names},
     {"privateFrom", "Who can message me", ChatGroup::privacy, &ChatSettings::private_from, 0, 2, 1, "", {"Everyone", "Replies", "Nobody"}},
     {"listed", "Show me as online", ChatGroup::privacy, &ChatSettings::listed},
     {"blockAfterReport", "Block after a report", ChatGroup::privacy, &ChatSettings::block_after_report},

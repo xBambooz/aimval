@@ -14,7 +14,7 @@
 namespace aimval {
 
 ChatEmojiGlyphs build_chat_emoji_atlas(ImFontAtlas& atlas, ImFont& font, float size,
-                                      const std::filesystem::path& emoji_font)
+                                      const std::filesystem::path& emoji_font, ImFont* name_font)
 {
     std::ifstream file(emoji_font, std::ios::binary);
     const std::vector<unsigned char> bytes{std::istreambuf_iterator<char>(file), {}};
@@ -22,7 +22,7 @@ ChatEmojiGlyphs build_chat_emoji_atlas(ImFontAtlas& atlas, ImFont& font, float s
     if (bytes.empty() || !stbtt_InitFont(&face, bytes.data(), 0)) return {};
 
     struct Bitmap {
-        int rect{-1};
+        std::array<int, 2> rects{-1, -1};
         std::vector<unsigned char> pixels;
     };
     std::array<Bitmap, chat_emoji_codepoints.size()> bitmaps;
@@ -39,8 +39,12 @@ ChatEmojiGlyphs build_chat_emoji_atlas(ImFontAtlas& atlas, ImFont& font, float s
         bitmap.pixels.resize(static_cast<std::size_t>(width) * height);
         stbtt_MakeGlyphBitmap(&face, bitmap.pixels.data(), width, height, width, scale, scale, glyph);
         if (std::ranges::none_of(bitmap.pixels, [](auto alpha) { return alpha != 0; })) continue;
-        bitmap.rect = atlas.AddCustomRectFontGlyph(&font, static_cast<ImWchar>(chat_emoji_slot + i),
-            width, height, width + 2.f, {1.f, (size - height) * 0.5f});
+        const auto add_glyph = [&](ImFont& target) {
+            return atlas.AddCustomRectFontGlyph(&target, static_cast<ImWchar>(chat_emoji_slot + i),
+                width, height, width + 2.f, {1.f, (size - height) * 0.5f});
+        };
+        bitmap.rects[0] = add_glyph(font);
+        if (name_font) bitmap.rects[1] = add_glyph(*name_font);
         glyphs.set(i);
     }
     if (glyphs.none() || !atlas.Build()) return {};
@@ -50,11 +54,13 @@ ChatEmojiGlyphs build_chat_emoji_atlas(ImFontAtlas& atlas, ImFont& font, float s
     int stride{}, height{};
     atlas.GetTexDataAsAlpha8(&pixels, &stride, &height);
     for (const auto& bitmap : bitmaps) {
-        if (bitmap.rect < 0) continue;
-        const auto& rect = *atlas.GetCustomRectByIndex(bitmap.rect);
-        for (int y = 0; y < rect.Height; ++y)
-            std::copy_n(bitmap.pixels.data() + y * rect.Width, rect.Width,
-                        pixels + (rect.Y + y) * stride + rect.X);
+        for (const auto slot : bitmap.rects) {
+            if (slot < 0) continue;
+            const auto& rect = *atlas.GetCustomRectByIndex(slot);
+            for (int y = 0; y < rect.Height; ++y)
+                std::copy_n(bitmap.pixels.data() + y * rect.Width, rect.Width,
+                            pixels + (rect.Y + y) * stride + rect.X);
+        }
     }
     return glyphs;
 }

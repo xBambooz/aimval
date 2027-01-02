@@ -347,11 +347,16 @@ struct Renderer::Data {
 
     fs::path folder;
     fs::path root;
+    bool exact_held_skin{};
     fs::path local_kayo_pack;
     fs::path local_standard_kayo_pack;
     // Optional custom third-person body (look "tung"). A client without the pack draws the default agent.
     fs::path local_tung_pack;
-    map_detail::Lighting light = default_lighting();
+    struct MapLighting {
+        map_detail::Lighting light = default_lighting();
+    };
+    std::array<MapLighting, 2> map_lighting;
+    bool alternate_map{};
     std::optional<KayoTintTable> tints;
     std::optional<KayoFaceConfig> face_config;
     bool yellow_outline_hdr{};
@@ -628,11 +633,12 @@ std::span<const Model> Renderer::Data::gun(ID3D11DeviceContext* context, std::st
         }
         candidates.push_back({id, from_vm});
     };
+    constexpr bool prefers_stock_viewmodel = false;
     const bool matching_skin = skin_matches_slot(skin, weapon, stock_weapon);
     const auto alias = av::skin::pack_alias(skin);
     if (matching_skin) {
         for (const auto id : {skin, alias}) {
-            if (weapons.contains(id)) add_unique(id, false);
+            if (weapons.contains(id) && !(prefers_stock_viewmodel && id == slot)) add_unique(id, false);
         }
         // The legacy Kuronami selection shares the Standard third-person mesh and grip.
         if (skin == "kuronami" && weapons.contains("kuronami-no-yaiba-standard")) {
@@ -642,6 +648,7 @@ std::span<const Model> Renderer::Data::gun(ID3D11DeviceContext* context, std::st
             if (viewmodel_weapons.contains(id)) add_unique(id, true);
         }
     }
+    if (prefers_stock_viewmodel) add_unique(slot, true);
     // The bundled Vandal mesh omits the magazine. The default viewmodel carries both parts.
     if (slot == "vandal" && viewmodel_weapons.contains("default-vandal")) {
         add_unique("default-vandal", true);
@@ -682,10 +689,13 @@ std::span<const Model> Renderer::Data::gun(ID3D11DeviceContext* context, std::st
             }
         }
         if (!entry->second.empty()) {
+            if (exact_held_skin && candidate.id != skin)
+                throw std::runtime_error("Held skin " + std::string(skin) + " fell back to " + key);
             if (muzzle) *muzzle = gun_muzzles[key];
             return entry->second;
         }
     }
+    if (exact_held_skin) throw std::runtime_error("No held model for skin " + std::string(skin));
     return {};
 }
 
@@ -798,6 +808,11 @@ Renderer::Renderer(ID3D11Device* device, const fs::path& root)
 
 Renderer::~Renderer() = default;
 
+void Renderer::require_held_skin()
+{
+    if (data_) data_->exact_held_skin = true;
+}
+
 const Locomotion* Renderer::locomotion() const
 {
     return data_ ? data_->rig.locomotion() : nullptr;
@@ -838,6 +853,20 @@ const PosedRig* Renderer::posed_rig(unsigned id) const
 std::span<const std::string> Renderer::bone_names() const
 {
     return data_ ? data_->rig.bone_names() : std::span<const std::string>{};
+}
+
+void Renderer::warm_model(std::string_view look, std::string_view weapon)
+{
+    if (!data_) return;
+    ComPtr<ID3D11DeviceContext> context;
+    data_->device->GetImmediateContext(&context);
+    (void)data_->model(context.Get(), look);
+    (void)data_->gun(context.Get(), weapon, weapon, {});
+}
+
+void Renderer::use_alternate_map(bool alternate)
+{
+    if (data_) data_->alternate_map = alternate;
 }
 
 #include <engine/render/agents/agent_map_lighting.inc>
@@ -886,7 +915,8 @@ void Renderer::draw(ID3D11DeviceContext* context, ID3D11RenderTargetView* target
     local.Transform(frustum, XMMatrixInverse(nullptr, view));
     // port: app/site/next/js/BiMsX6Xn.js (beautified 37000-37030) @f74986c
     const float gain = mapped ? .32f : .48f;
-    const auto& light = d.light;
+    const auto& map_lighting = d.map_lighting[d.alternate_map];
+    const auto& light = map_lighting.light;
     const auto shadow = ground_shadows ? ground_shadows->parameters() : GroundShadowParams{};
     const auto contact = shadow.count && shadow.mode == static_cast<unsigned>(AgentShadowMode::blob)
         ? shadow.contact_strength : 0.f;
@@ -916,6 +946,20 @@ void Renderer::draw(ID3D11DeviceContext* context, ID3D11RenderTargetView* target
     ID3D11Buffer* constants[]{d.scene_cb.Get(), d.actor_cb.Get()};
     context->VSSetConstantBuffers(0, 2, constants);
     context->PSSetConstantBuffers(0, 2, constants);
+    const auto draw_weapon_part = [&](const Model& part) {
+        // Weapon draws use contact.xy for material channels and t2 for separate AO.
+        d.actor.contact = {float(part.weapon_mrs), float(part.weapon_separate_ao), 0, 0};
+        d.actor.options = {0, 1.f, part.alpha_cutoff > 0 ? 1.f : 0.f,
+                           part.alpha_cutoff};
+        context->UpdateSubresource(d.actor_cb.Get(), 0, nullptr, &d.actor, 0, 0);
+        if (part.double_sided) {
+            context->RSSetState(d.gun_raster.Get());
+        }
+        draw_model(context, part);
+        if (part.double_sided) {
+            context->RSSetState(d.raster.Get());
+        }
+    };
     const auto draw_body = [&](const Model& model, const Model::Lod* lod, const Animation& animation) {
         (void)animation;
         draw_model(context, model, lod);
@@ -1337,18 +1381,7 @@ void Renderer::draw(ID3D11DeviceContext* context, ID3D11RenderTargetView* target
             d.actor.team_tint = {0, 0, 0, 0};
             context->PSSetSamplers(0, 1, d.gun_sampler.GetAddressOf());
             for (const auto& part : gun) {
-                // Weapon draws use contact.xy for material channels and t2 for separate AO.
-                d.actor.contact = {float(part.weapon_mrs), float(part.weapon_separate_ao), 0, 0};
-                d.actor.options = {0, 1.f, part.alpha_cutoff > 0 ? 1.f : 0.f,
-                                   part.alpha_cutoff};
-                context->UpdateSubresource(d.actor_cb.Get(), 0, nullptr, &d.actor, 0, 0);
-                if (part.double_sided) {
-                    context->RSSetState(d.gun_raster.Get());
-                }
-                draw_model(context, part);
-                if (part.double_sided) {
-                    context->RSSetState(d.raster.Get());
-                }
+                draw_weapon_part(part);
             }
         }
     }

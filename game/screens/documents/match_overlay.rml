@@ -20,6 +20,7 @@
             <div id="overlay-main" class="pause-actions pause-row">
                 <button id="btn-overlay-resume" action="overlay-resume" class="es-primary">Resume</button>
                 <button id="btn-overlay-spectate" action="overlay-spectate" class="es-control">Spectate</button>
+                <button id="btn-overlay-collection" action="overlay-collection" class="es-control">Collection</button>
                 <button id="btn-overlay-settings" action="overlay-settings" class="es-control">Settings</button>
                 <button action="open-discord" class="es-control pause-discord"><svg src="/ui/screens/chrome/discord.svg" aria-hidden="true"/>Discord</button>
                 <button id="btn-overlay-leave" action="overlay-leave" class="es-exit">Leave</button>

@@ -618,12 +618,21 @@ button:disabled { opacity: 0.45; cursor: default; }
 .lab-room #room-map { height: 84px; line-height: 82px; padding: 0 30px 0 15px; }
 .room-map-shade { display: none; position: absolute; top: 0; left: 0; width: 100%; height: 100%; border-radius: 8px; pointer-events: none; decorator: horizontal-gradient(#000000aa #00000022); }
 .room-map-photo.has-art + .room-map-shade { display: block; }
+.lab-directory .directory { display: flex; flex-direction: column; flex: 1; min-height: 0; }
+.lab-directory .directory > :not(.server-list) { flex-shrink: 0; }
 .lab-directory .panel-head { margin-bottom: 16px; }
 .lab-directory .directory-tools { margin: 0 0 14px; }
 .lab-directory .directory-row { min-height: 52px; gap: 18px; padding: 12px 0; border-top: 1px #272d39; }
 .lab-directory .directory-row, .lab-directory .directory-tools label { font-size: 14px; }
 .lab-directory .directory-row strong { font-size: 14px; }
 .lab-directory .directory-ping { font-size: 12px; }
+.lab-directory .directory-compact { width: 76px; }
+.lab-directory .rules + .directory-compact { width: 90px; }
+.lab-directory .directory-location { width: 11%; }
+.lab-directory .directory-row .wide { flex: 2 1 0; }
+.lab-directory .directory-row .directory-map { flex: 1 1 0; }
+.lab-directory .directory-row .rules { width: 13%; }
+.lab-directory .standings-row .wide { flex: 1; }
 .lab-directory .directory-row.es-raised, .lab-directory .identity { background-color: transparent; }
 .lab-directory .identity { padding-left: 0; padding-right: 0; }
 .lab-directory .directory-row + .directory-row { margin-top: 0; }
@@ -655,6 +664,26 @@ button:disabled { opacity: 0.45; cursor: default; }
 }
 .directory-sort-icon { width: 12px; height: 12px; margin-left: 4px; vertical-align: middle; image-color: #9aa1ae; }
 .lab-directory .directory-join { width: 110px; flex-shrink: 0; }
+.standings-page #directory-head { padding-right: 8px; }
+.lab-directory .standings-row, .lab-directory #directory-head .standings-row { padding-right: 12px; }
+.standings-page #server-list { overflow-y: scroll; }
+.lab-directory .standings-row { font-family: Roboto; }
+.standings-row > :not(.wide) { text-align: right; }
+.lab-directory .standings-row button.directory-label:not(.wide) { text-align: right; }
+.standings-row button:not(.wide) .directory-sort-icon { margin: 0 4px 0 0; }
+.standings-row > :first-child { width: 7%; }
+.standing-top > :first-child { color: #ff4655; font-weight: 700; }
+.standing-self > :first-child { font-weight: 700; }
+.standings-row:hover { background-color: rgba(244, 245, 247, 0.09); }
+.lab-directory #directory-head .standings-row:hover { background-color: transparent; }
+.lab-directory .standing-profile {
+    display: flex; align-items: center; gap: 9px; height: 34px;
+    background-color: transparent; border-color: transparent;
+}
+.lab-directory button.standing-profile:focus-visible { border-color: #ff4655; }
+.standing-avatar { display: block; flex-shrink: 0; width: 32px; height: 32px; border-radius: 16px; pointer-events: none; }
+.standing-name { min-width: 0; overflow: hidden; white-space: nowrap; }
+.standing-profile strong { flex-shrink: 0; }
 .lab-directory .directory-state { min-height: 72px; padding: 16px 0; }
 .lab-duel-lobby .duel-panel { flex: 1; min-height: 0; max-height: none; }
 .lab-duel-lobby .duel-grid, .lab-duel-lobby .duel-chat { background-color: transparent; border-width: 0; }

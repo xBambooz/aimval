@@ -544,6 +544,8 @@ TEST_CASE("Workshop identity applies only valid current responses")
         {{"id", "radiant"}, {"place", 1}, {"season", 2}},
         {{"id", "immortal"}, {"place", 11}, {"season", 0}},
         {{"id", "unknown"}, {"place", 1}, {"season", 0}},
+        {{"id", "riot-fist"}, {"place", 1}, {"season", 0}},
+        {{"id", "aimval"}, {"place", 1}, {"season", 0}},
         {{"id", "immortal"}, {"place", "1"}, {"season", 0}}});
     REQUIRE(apply_identity(session, "token", response));
     REQUIRE(session.buddies.size() == 1);
@@ -593,9 +595,31 @@ TEST_CASE("Workshop buddy preferences are account scoped and require awards")
     REQUIRE(equip_buddy(first, preferences, "vandal", "none", false));
     CHECK(equipped_buddy(first, preferences, "vandal") == "none");
     first.account_id = "";
-    CHECK_FALSE(equip_buddy(first, preferences, "vandal", "none", false));
+    CHECK(equip_buddy(first, preferences, "vandal", "none", false));
     CHECK(equipped_buddy(first, preferences, "vandal") == "none");
     CHECK(preferences.dump().find("token") == std::string::npos);
+}
+
+TEST_CASE("Free and upcoming buddies obey the shared catalog for guests and accounts")
+{
+    using namespace av::workshop;
+    WorkshopSession guest;
+    WorkshopSession account{"token", "Player", "expiry", "account", {{"riot-fist", 1, 1}}};
+    nlohmann::json preferences;
+    for (const auto* session : {&guest, &account}) {
+        CHECK(can_equip_buddy(*session, "aimval"));
+        CHECK_FALSE(can_equip_buddy(*session, "riot-fist"));
+        CHECK_FALSE(equip_buddy(*session, preferences, "vandal", "riot-fist", true));
+        REQUIRE(equip_buddy(*session, preferences, "vandal", "aimval", true));
+        for (auto weapon : buddy_weapons)
+            CHECK(equipped_buddy(*session, preferences, weapon) == "aimval");
+    }
+    for (auto& selections : preferences) selections["vandal"] = "riot-fist";
+    for (const auto* session : {&guest, &account}) {
+        CHECK(equipped_buddy(*session, preferences, "vandal") == "none");
+        CHECK(equipped_buddy(*session, clean_buddy_selections(preferences), "vandal") == "none");
+        CHECK(equipped_buddy(*session, clean_buddy_selections(preferences), "ghost") == "aimval");
+    }
 }
 
 TEST_CASE("workshop PKCE hashes the verifier")

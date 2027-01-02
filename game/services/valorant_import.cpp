@@ -177,7 +177,7 @@ nlohmann::json crosshair(const json& profile)
 }
 
 // Port: open-aim app/valorant-import.js:128-136 @e2f5531.
-void crosshair_profiles(const std::string& raw, ValorantImport& result)
+bool crosshair_profiles(const std::string& raw, ValorantImport& result)
 {
     try {
         auto doc = json::parse(raw);
@@ -185,25 +185,28 @@ void crosshair_profiles(const std::string& raw, ValorantImport& result)
             doc = json::parse(doc.get<std::string>());
         }
         const auto& profiles = doc.at("profiles");
+        if (!profiles.is_array()) throw std::runtime_error("Invalid crosshair profiles");
+        if (profiles.empty()) return true;
         const auto& current = doc.at("currentProfile");
-        if (!profiles.is_array() || !current.is_number_integer() || current < 0 ||
-            current >= profiles.size()) {
+        if (!current.is_number_integer() || current < 0 || current >= profiles.size()) {
             throw std::runtime_error("Invalid crosshair profile");
         }
-        for (std::size_t i = 0; i < std::min<std::size_t>(profiles.size(), 100); ++i) {
+        for (std::size_t i = 0; i < profiles.size(); ++i) {
             try {
                 auto name = profiles[i].value("profileName", std::string{});
                 if (name.empty()) {
                     name = "Profile " + std::to_string(i + 1);
                 }
-                result.profiles.push_back({name.substr(0, 100), crosshair(profiles[i]),
+                result.profiles.push_back({std::move(name), crosshair(profiles[i]),
                                            current == i});
             } catch (const std::exception&) {
                 result.warnings.push_back("Skipped an invalid crosshair profile.");
             }
         }
+        return !result.profiles.empty();
     } catch (const std::exception&) {
         result.warnings.push_back("Crosshair profiles could not be read; kept your crosshair.");
+        return false;
     }
 }
 
@@ -714,87 +717,64 @@ bool import_valorant(const std::vector<fs::path>& files, PlayerSettings& setting
     return !result.changes.empty() || !result.profiles.empty();
 }
 
-std::vector<LocalValorantProfile> read_local_crosshair_profiles(const fs::path& config_root)
+LocalCrosshairProfiles read_local_crosshair_profiles(const fs::path& config_root)
 {
-    std::vector<LocalValorantProfile> result;
-    std::error_code ec;
-    if (config_root.empty() || !fs::is_directory(config_root, ec)) {
-        return result;
-    }
-    std::string account_prefix;
-    {
-        std::ifstream local_machine(config_root / "WindowsClient" / "RiotLocalMachine.ini",
-                                    std::ios::binary);
-        if (local_machine) {
-            const std::string text((std::istreambuf_iterator<char>(local_machine)),
-                                   std::istreambuf_iterator<char>());
-            Ini settings(text);
-            const auto user = settings.read("UserInfo:LastKnownUser");
-            if (user && !user->empty()) {
-                account_prefix = *user + "-";
-            }
+    using Status = LocalCrosshairStatus;
+    try {
+        std::error_code ec;
+        if (config_root.empty() || (!fs::exists(config_root, ec) && !ec)) {
+            return {Status::missing_config, {}};
         }
-    }
-    std::vector<std::pair<fs::file_time_type, fs::path>> accounts;
-    for (const auto& entry : fs::directory_iterator(config_root, ec)) {
-        if (ec) {
-            break;
-        }
-        if (!entry.is_directory(ec)) {
-            continue;
-        }
-        if (!account_prefix.empty()) {
-            const auto name = entry.path().filename().string();
-            if (name.size() < account_prefix.size() ||
-                _strnicmp(name.c_str(), account_prefix.c_str(), account_prefix.size()) != 0) {
-                continue;
-            }
-        }
-        const auto file = entry.path() / "Windows" / "RiotUserSettings.ini";
-        if (!fs::is_regular_file(file, ec)) {
-            continue;
-        }
-        const auto mtime = fs::last_write_time(file, ec);
-        accounts.emplace_back(ec ? fs::file_time_type{} : mtime, entry.path());
-    }
-    std::ranges::sort(accounts, [](const auto& a, const auto& b) { return a.first > b.first; });
-    constexpr auto max_size = 2 * 1024 * 1024;
-    for (const auto& [mtime, folder] : accounts) {
-        try {
-            std::string text(max_size + 1, '\0');
+        const auto read = [](const fs::path& path) {
+            constexpr unsigned limit = 2 * 1024 * 1024;
+            const std::unique_ptr<void, decltype(&CloseHandle)> handle(
+                open_valorant_settings(path), CloseHandle);
+            std::string text(limit + 1, '\0');
             DWORD count{};
-            {
-                const std::unique_ptr<void, decltype(&CloseHandle)> handle(
-                    open_valorant_settings(folder / "Windows" / "RiotUserSettings.ini"),
-                    CloseHandle);
-                if (GetFileType(handle.get()) != FILE_TYPE_DISK ||
-                    !ReadFile(handle.get(), text.data(), static_cast<DWORD>(text.size()), &count,
-                              nullptr)) {
-                    continue;
-                }
-            }
-            if (count == 0 || count > max_size) {
-                continue;
+            if (GetFileType(handle.get()) != FILE_TYPE_DISK ||
+                !ReadFile(handle.get(), text.data(), static_cast<DWORD>(text.size()), &count, nullptr) ||
+                count > limit) {
+                throw std::runtime_error("Could not read settings.");
             }
             text.resize(count);
-            if (text.starts_with("\xef\xbb\xbf")) {
-                text.erase(0, 3);
-            }
-            Ini ini(text);
-            const auto raw = ini.setting("SavedCrosshairProfileData");
-            if (!raw) {
+            if (text.starts_with("\xef\xbb\xbf")) text.erase(0, 3);
+            return text;
+        };
+        Ini machine(read(config_root / "WindowsClient" / "RiotLocalMachine.ini"));
+        const auto user = machine.read("UserInfo:LastKnownUser");
+        if (!user || user->empty()) return {};
+
+        fs::path newest;
+        fs::file_time_type newest_time{};
+        const auto id = fs::u8path(*user).wstring();
+        for (const auto& entry : fs::directory_iterator(config_root)) {
+            const auto name = entry.path().filename().wstring();
+            if (name.size() < id.size() || _wcsnicmp(name.c_str(), id.c_str(), id.size()) != 0 ||
+                (name.size() > id.size() && name[id.size()] != L'-') || !entry.is_directory()) {
                 continue;
             }
-            ValorantImport parsed;
-            crosshair_profiles(*raw, parsed);
-            for (auto& profile : parsed.profiles) {
-                result.push_back({folder.filename().string(), std::move(profile)});
+            const auto file = entry.path() / "Windows" / "RiotUserSettings.ini";
+            if (!fs::exists(file)) continue;
+            const auto modified = fs::last_write_time(file);
+            if (newest.empty() || modified > newest_time ||
+                (modified == newest_time && file < newest)) {
+                newest = file;
+                newest_time = modified;
             }
-        } catch (const std::exception&) {
-            // A locked or unreadable account is skipped; the picker lists what it could read.
         }
+        if (newest.empty()) return {};
+        const auto text = read(newest);
+        if (text.find("[Settings]") == std::string::npos) return {};
+        Ini ini(text);
+        const auto raw = ini.setting("SavedCrosshairProfileData");
+        if (!raw) return {Status::no_profiles, {}};
+        ValorantImport parsed;
+        if (!crosshair_profiles(*raw, parsed)) return {};
+        return {parsed.profiles.empty() ? Status::no_profiles : Status::ready,
+                std::move(parsed.profiles)};
+    } catch (const std::exception&) {
+        return {};
     }
-    return result;
 }
 
 }

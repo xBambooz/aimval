@@ -1,5 +1,7 @@
 #include "drill_session.hpp"
 
+#include <av/assets/pack.hpp>
+
 #include <av/sim/drill_shuffle.hpp>
 #include "hush_hud.hpp"
 #include "map_session.hpp"
@@ -7,6 +9,7 @@
 #include "../../game/services/valorant_import.hpp"
 #include "../../game/services/workshop.hpp"
 
+#include "av/core/clock.hpp"
 #include "av/core/file_layers.hpp"
 #include "av/core/json.hpp"
 #include "av/core/log.hpp"
@@ -31,11 +34,10 @@ using namespace av::sim;
 constexpr double radians = std::numbers::pi / 180;
 std::atomic<std::uint64_t> next_effects_epoch{1};
 
-DrillFile load_practice_map(const fs::path& root, const Drill& drill)
+DrillFile load_practice_map(const fs::path& root, const Drill& drill, std::string_view catalog = "maps")
 {
     const auto maps = av::read_json(root / "data/maps.json");
-    const auto& spawn = maps.at("maps").at(drill.map).at("defaultSpawn");
-    const auto& p = spawn.at("position");
+    const auto& entries = maps.at(catalog);
     DrillFile local;
     local.item.name = drill.name;
     local.item.shareCode = drill.id;
@@ -43,6 +45,8 @@ DrillFile load_practice_map(const fs::path& root, const Drill& drill)
     local.doc.meta.id = drill.id;
     local.doc.meta.name = drill.name;
     local.doc.environment.map = drill.map;
+    const auto& spawn = entries.at(drill.map).at("defaultSpawn");
+    const auto& p = spawn.at("position");
     local.doc.playerSpawn = {{p.at("x").get<double>(), p.at("y").get<double>(), p.at("z").get<double>()},
                              spawn.at("yaw").get<double>()};
     if (drill.practice_pose) {
@@ -54,7 +58,6 @@ DrillFile load_practice_map(const fs::path& root, const Drill& drill)
     local.doc.rules.scoring = "clicking";
     local.doc.rules.fireMode = "hold";
     local.doc.rules.playerMovable = true;
-    local.warnings = validate_scene_doc(local.doc, drill.id);
     return local;
 }
 
@@ -171,7 +174,11 @@ DrillFile prepare_client_drill(const fs::path& root, const Drill& drill,
         return origin.replay->rules() != 0
             ? apply_client_launch(origin.published, launch) : origin.published;
     }
-    if (drill.type == "practice") return load_practice_map(root, drill);
+    if (drill.type == "practice") {
+        auto local = load_practice_map(root, drill);
+        local.warnings = validate_scene_doc(local.doc, drill.id);
+        return local;
+    }
     const bool recording = launch.creator_scene &&
         launch.creator_scene->doc.rules.extras.value("studioRecord", false);
     return apply_client_launch(recording ? *launch.creator_scene : load_client_drill(root, drill), launch);
@@ -257,6 +264,14 @@ DrillLoadout::DrillLoadout(const WeaponRules& weapons, const DrillLoadoutRules& 
                            const std::string& primary_override)
     : weapons_(&weapons), rules_(rules)
 {
+    reset(start, secondary_override, primary_override);
+}
+
+void DrillLoadout::reset(const std::string& start, const std::string& secondary_override,
+                         const std::string& primary_override)
+{
+    slots_ = {};
+    last_ = -1;
     slots_[static_cast<int>(DrillWeaponSlot::secondary)].weapon =
         secondary_override.empty() ? rules_.secondaryWeapon : secondary_override;
     slots_[static_cast<int>(DrillWeaponSlot::melee)].weapon = rules_.meleeWeapon;
@@ -1047,17 +1062,24 @@ DrillSession::InitState DrillSession::make_client_init_state(
     const fs::path& root, const Drill& drill, const std::string& movement_ruleset,
     const DrillLaunchOptions& launch)
 {
-    auto rules = root / "data/rulesets";
     auto loaded = prepare_client_drill(root, drill, launch);
     if (loaded.item.shareCode != drill.id ||
         loaded.doc.environment.map.value_or("") != drill.map) {
         throw std::runtime_error("Scenario differs from the drill catalog");
     }
+    return make_map_init_state(root, std::move(loaded), movement_ruleset);
+}
+
+DrillSession::InitState DrillSession::make_map_init_state(
+    const fs::path& root, DrillFile loaded, const std::string& movement_ruleset,
+    fs::path collision_path)
+{
+    auto rules = root / "data/rulesets";
     auto bodies = DrillBodies::load(rules / "upstream-drills.json");
     auto movement = MovementRules::load_ruleset(rules, movement_ruleset);
     auto weapons = WeaponRules::load(rules / "upstream-weapons.json", rules / "upstream.json");
-    auto collision_path = loaded.doc.environment.map
-        ? map_collision_path(root, *loaded.doc.environment.map) : fs::path{};
+    if (collision_path.empty() && loaded.doc.environment.map)
+        collision_path = map_collision_path(root, *loaded.doc.environment.map);
     auto blocks = drill_blocks(loaded.doc, false);
     auto projectile_blocks = drill_blocks(loaded.doc, true);
     if (collision_path.empty()) {
@@ -1076,6 +1098,59 @@ DrillSession::InitState DrillSession::make_client_init_state(
             std::move(weapons), std::move(collision_path), std::move(blocks),
             std::move(projectile_blocks), std::move(worlds.collision),
             std::move(worlds.projectiles), std::move(worlds.ground)};
+}
+
+std::pair<std::unique_ptr<DrillSession>, fs::path> DrillSession::start_waiting_range(
+    const fs::path& root, std::string weapon, std::string secondary,
+    const std::string& movement_ruleset, std::uint32_t seed)
+{
+    fs::path pack;
+    const std::wstring map_id(waiting_range_map_id.begin(), waiting_range_map_id.end());
+    try { pack = map_pack(root, map_id); }
+    catch (const std::runtime_error&) { return {}; }
+
+    Drill drill;
+    drill.id = "duels-waiting-range";
+    drill.map = waiting_range_map_id;
+    drill.name = "Range";
+    drill.weapon = std::move(weapon);
+    drill.duration = 60;
+    auto loaded = load_practice_map(root, drill, "waitingMaps");
+    loaded.doc.rules.abilities = false;
+    loaded.doc.rules.extras["startArmor"] = "none";
+    DrillLaunchOptions launch;
+    launch.seed = seed;
+    launch.secondary_weapon = std::move(secondary);
+    launch.waiting_range = PlayerSpawn{{-136., 13.40, -48.25}, 1.5707963};
+    // An installed map pack carries collision even when its source sidecar is absent.
+    fs::path collision;
+    try { collision = map_collision_path(root, drill.map); }
+    catch (const std::runtime_error&) {
+        const auto content = av::assets::read_pack(pack);
+        const auto blob = std::ranges::find(content.blobs, "aim-maps/" + drill.map + ".collision.json",
+                                            &av::assets::PackedBlob::name);
+        if (blob == content.blobs.end()) throw std::runtime_error("Range pack has no collision");
+        const auto folder = fs::temp_directory_path() / ("aimval-range-" + std::to_string(av::monotonic_ns()));
+        if (!fs::create_directory(folder)) throw std::runtime_error("Could not stage range collision");
+        const auto staged = folder / (drill.map + ".collision.json");
+        const struct StagedCollision {
+            const fs::path& file;
+            const fs::path& folder;
+            ~StagedCollision() {
+                std::error_code ignored;
+                fs::remove(file, ignored);
+                fs::remove(folder, ignored);
+            }
+        } cleanup{staged, folder};
+        std::ofstream out(staged, std::ios::binary);
+        out.write(reinterpret_cast<const char*>(blob->bytes.data()), static_cast<std::streamsize>(blob->bytes.size()));
+        out.close();
+        if (!out) throw std::runtime_error("Could not stage range collision");
+        return {std::make_unique<DrillSession>(make_map_init_state(root, std::move(loaded), movement_ruleset, staged),
+                                               root, 0, "", launch), std::move(pack)};
+    }
+    return {std::make_unique<DrillSession>(make_map_init_state(root, std::move(loaded), movement_ruleset, collision),
+                                           root, 0, "", launch), std::move(pack)};
 }
 
 DrillSession::InitState DrillSession::make_synthetic_init_state(
@@ -1152,7 +1227,8 @@ DrillSession::DrillSession(InitState init, const fs::path& root, int rank,
               .botGround = &ground_,
               .agent = launch.workshop && workshop_lock(drill_) != av::sim::AgentId::none
                   ? workshop_lock(drill_) : av::sim::agent_from_string(agent_),
-              .replayRules = launch.workshop && launch.workshop->replay ? launch.workshop->replay->rules() : 0}),
+              .replayRules = launch.workshop && launch.workshop->replay ? launch.workshop->replay->rules() : 0,
+              .waitingRange = launch.waiting_range}),
       loadout_(weapons_, DrillLoadoutRules::load(rules_ / "player-loadout.json"),
                drill_.doc.rules.weapon, launch.secondary_weapon, launch.primary_weapon),
       previous_time_(round_.result().time),
@@ -1193,6 +1269,32 @@ void DrillSession::set_view_angles(double yaw, double pitch)
     view_.pitch = pitch;
     last_spring_yaw_ = view_.yaw;
     last_spring_pitch_ = view_.pitch;
+}
+
+void DrillSession::reset_waiting_range(const std::string& weapon)
+{
+    loadout_.reset(weapon, build_launch_.secondary_weapon);
+    round_.reset_waiting_range(loadout_.active_weapon());
+    previous_ = round_.player();
+    previous_weapon_ = round_.weapon_state();
+    previous_before_borrow_.reset();
+    previous_bot_poses_ = {};
+    previous_shots_ = 0;
+    tick_budget_ = previous_time_ = hit_feedback_ = equip_start_ = equip_ready_ = 0;
+    last_kill_time_ = scope_opened_at_ = -1e9;
+    kill_streak_ = 0;
+    kill_events_.clear();
+    shot_effects_.clear();
+    intent_ = {};
+    inspect_start_.reset();
+    material_inspect_start_.reset();
+    tour_de_force_ = {};
+    hand_tracker_ = {};
+    timeline_ = {};
+    minimap_cache_ = {};
+    movement_feedback_ = {};
+    set_view_angles(previous_.view.yaw / radians, previous_.view.pitch / radians);
+    resume();
 }
 
 void DrillSession::resume()
@@ -1983,6 +2085,7 @@ av::ViewmodelInput DrillSession::weapon_view(double a) const
     };
     av::ViewmodelInput model;
     const double seconds = std::lerp(previous_time_, result().time, interp);
+    model.buddy_seconds = seconds;
     model.seconds = static_cast<float>(seconds);
     // Upstream publishes equipAt from equipTick; the clip age starts at the last switch.
     model.equip_seconds = static_cast<float>(std::max(0.0, seconds - equip_start_));

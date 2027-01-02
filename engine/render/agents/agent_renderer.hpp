@@ -98,7 +98,11 @@ public:
     // Exact posed rig matrices of an agent as of the last draw, when it was drawn.
     [[nodiscard]] const PosedRig* posed_rig(unsigned id) const;
     [[nodiscard]] std::span<const std::string> bone_names() const;
-    void set_map(std::string_view id);
+    void set_map(std::string_view id, bool alternate = false);
+    void use_alternate_map(bool alternate);
+    void warm_model(std::string_view look, std::string_view weapon);
+    // Offscreen captures of a registered skin can reject any stock fallback.
+    void require_held_skin();
     // Owner-thread synchronous CPU pose preparation; null preserves legacy draws.
     void set_pose_jobs(render_mt::RenderJobPool* jobs);
     [[nodiscard]] std::size_t last_pose_batch_count() const;

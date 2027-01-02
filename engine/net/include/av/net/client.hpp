@@ -17,6 +17,7 @@
 #include <chrono>
 #include <deque>
 #include <functional>
+#include <map>
 #include <optional>
 #include <set>
 
@@ -129,6 +130,8 @@ public:
     [[nodiscard]] std::string select_agent(sim::AgentId, bool practice = false);
     [[nodiscard]] std::string arena_choice(ArenaChoice choice, std::uint64_t target = 0);
     [[nodiscard]] std::string arena_name(std::string_view name);
+    [[nodiscard]] std::string_view player_name(std::uint64_t session) const;
+    [[nodiscard]] std::string_view deathmatch_held_weapon(std::uint64_t session) const;
     [[nodiscard]] std::string movement_report() const;
     using Extension = std::function<void(Kind, std::string_view)>;
     void set_extension(Extension receive) { extension_ = std::move(receive); }
@@ -187,6 +190,8 @@ public:
         skinsSynced_ = false;
         skinsSeqMin_ = sequence_ + 1;
     }
+    [[nodiscard]] bool arena_afk(std::uint64_t session) const;
+    [[nodiscard]] bool arena_afk_kicked() const { return arenaAfkKicked_; }
     [[nodiscard]] std::uint8_t seat() const { return seat_; }
     [[nodiscard]] bool viewed_hush_concussed() const
     {
@@ -391,6 +396,9 @@ private:
     std::optional<TurnTuning> turnTuning_;
     Snapshot latest_;
     Tick rosterTick_ = 0;
+    Tick arenaAfkTick_ = 0;
+    std::vector<std::uint64_t> arenaAfkPlayers_;
+    bool arenaAfkKicked_ = false;
     std::uint64_t duelPingsSequence_ = 0;
     std::array<std::optional<double>, roomCapacity> duelPings_{};
     std::uint64_t watching_ = 0;
@@ -401,6 +409,14 @@ private:
     std::vector<ArenaRow> roster_, pendingRoster_;
     Tick rosterStateTick_ = 0;
     std::vector<ArenaRow> rosterState_;
+    Tick rosterLookTick_ = 0;
+    struct RosterLook {
+        std::string look, weapon, name;
+        std::uint64_t sequence = 0;
+    };
+    std::string publishedName_;
+    unsigned nameAttempts_ = 0;
+    std::map<std::uint64_t, RosterLook> rosterLooks_;
     std::deque<RingEntry> ring_;
     Tick bufferTicks_ = remoteBufferTicks;
     CorrectionMode correctionMode_ = CorrectionMode::snap;

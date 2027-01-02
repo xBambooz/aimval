@@ -80,6 +80,10 @@ else()
     add_compile_options(-ffp-contract=off)
 endif()
 
+option(AIMVAL_PRIVATE "Build proprietary AIMVAL features" OFF)
+if(AIMVAL_PRIVATE)
+    message(FATAL_ERROR "AIMVAL_PRIVATE is unavailable in the public client source")
+endif()
 option(AIMVAL_HEADLESS "Build only core, simulation and networking" OFF)
 
 # Use MSVC whole-program optimization for supported Windows Release client builds.
@@ -372,6 +376,7 @@ if(NOT AIMVAL_HEADLESS)
         engine/render/src/map_overlap.cpp
         engine/render/src/map_pvs.cpp
         engine/render/src/map_samples.cpp
+        engine/render/src/map_scoreboard.cpp
         engine/render/src/static_map.cpp
         engine/render/src/scene_target.cpp
         engine/render/viewmodel/rig.cpp
@@ -383,6 +388,7 @@ if(NOT AIMVAL_HEADLESS)
     )
     target_include_directories(av_render PUBLIC engine/render)
     target_include_directories(av_render PRIVATE engine/render/src engine/render/viewmodel engine/render/vfx)
+    target_include_directories(av_render SYSTEM PRIVATE ${Stb_INCLUDE_DIR})
     # Pairs with the pragmas in the file, which keep Debug map loads fast.
     set_source_files_properties(engine/render/src/map_overlap.cpp PROPERTIES
         COMPILE_OPTIONS "$<$<CONFIG:Debug>:/Ob2>")

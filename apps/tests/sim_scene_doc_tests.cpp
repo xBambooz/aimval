@@ -633,7 +633,7 @@ TEST_CASE("Summary carries type, map and behavior kinds")
     CHECK(std::is_sorted(kinds.begin(), kinds.end()));
 }
 
-TEST_CASE("The map id list is the fifteen upstream maps")
+TEST_CASE("The scene registry includes the waiting-only map outside the selectable list")
 {
     auto ids = av::sim::upstream_map_ids();
     std::vector<std::string> sorted;
@@ -647,13 +647,16 @@ TEST_CASE("The map id list is the fifteen upstream maps")
     auto expectedSorted = expected;
     std::sort(expectedSorted.begin(), expectedSorted.end());
     CHECK(sorted == expectedSorted);
+    CHECK(av::sim::is_upstream_map(av::sim::waiting_range_map_id));
     CHECK(av::sim::is_upstream_map("infinity"));
     CHECK_FALSE(av::sim::is_upstream_map("boxyard"));
     CHECK_FALSE(av::sim::is_upstream_map(""));
-    const auto maps_json = av::read_json(
-        std::filesystem::path(AV_TEST_SOURCE_ROOT) / "data/maps.json").at("maps");
+    const auto catalog = av::read_json(std::filesystem::path(AV_TEST_SOURCE_ROOT) / "data/maps.json");
+    const auto& maps_json = catalog.at("maps");
     CHECK_FALSE(maps_json.contains("boxyard"));
-    CHECK(maps_json.size() == 15);
+    CHECK_FALSE(maps_json.contains(av::sim::waiting_range_map_id));
+    CHECK(maps_json.size() == ids.size());
+    CHECK(catalog.at("waitingMaps").contains(av::sim::waiting_range_map_id));
 }
 
 TEST_CASE("All 119 upstream drills load")

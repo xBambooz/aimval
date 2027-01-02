@@ -6,6 +6,7 @@
 #include <DirectXCollision.h>
 #include <nlohmann/json.hpp>
 
+#include <array>
 #include <limits>
 #include <string_view>
 
@@ -26,6 +27,7 @@ struct Atlas {
     float l0{};
     bool packed{};
     const char* fallback_reason{};
+    std::array<float, 2> blend_inverse_tone{};
 };
 
 struct Batch {
@@ -74,6 +76,7 @@ struct Light {
     float outer{-1};
     float inner{};
     bool spot{};
+    bool baked{};
 };
 
 struct Lighting {

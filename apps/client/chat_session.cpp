@@ -1,8 +1,12 @@
 #include "menus.hpp"
+#include "player_screens.hpp"
 
 #include <av/net/transport.hpp>
 #include <cmath>
 #include <format>
+#include <imgui.h>
+#include <numbers>
+#include <shellapi.h>
 #include <windowsx.h>
 
 namespace aimval {
@@ -37,6 +41,15 @@ void Menus::add_chat_presence(nlohmann::json& request)
 {
     constexpr std::array dm{"everyone", "replies", "nobody"};
     request["client"] = chat_client();
+    request["nameStyles"] = true;
+    request["nameMotion"] = true;
+    if (pending_gradient_ && request["op"] == "globalPoll") {
+        const auto& style = *pending_gradient_;
+        request["setNameStyle"] = style[0] ? nlohmann::json(style.colors) : nullptr;
+        request["setNameMotion"] = style[0] ? nlohmann::json{
+            {"speed", style.motion.speed}, {"scale", style.motion.scale},
+            {"direction", style.motion.right ? "right" : "left"}, {"enabled", style.animated}} : nullptr;
+    }
     request["name"] = chat_player_name();
     if (settings_.chat_name_rgb) request["nameRgb"] = settings_.chat_name_rgb;
     request["presence"] = {{"listed", settings_.chat.listed != 0},
@@ -51,6 +64,19 @@ void Menus::add_chat_presence(nlohmann::json& request)
 LobbyChat::Added Menus::absorb_chat_presence(nlohmann::json& result)
 {
     if (!result.is_object()) return {};
+    supporter_ = false;
+    gradient_ = {};
+    if (const auto style = result.find("ownNameStyle"); style != result.end() && style->is_object()) {
+        supporter_ = style->contains("active") && (*style)["active"] == true;
+        if (supporter_ && style->contains("colors")) gradient_ = read_name_gradient((*style)["colors"]);
+        if (const auto motion = result.find("ownNameMotion"); motion != result.end()) read_name_motion(gradient_, *motion);
+    }
+    if (!supporter_ || result.contains("nameStyleSaved")) pending_gradient_.reset();
+    if (result.contains("nameStyleSaved")) gradient_error_ = result.value("nameStyleError", std::string{});
+    if (!supporter_) {
+        gradient_open_ = false;
+        gradient_dragging_ = false;
+    }
     if (const auto features = result.find("features"); features != result.end() && features->is_array()) {
         const auto has = [&](const char* feature) {
             return std::ranges::any_of(*features, [&](const auto& item) { return item == feature; });
@@ -279,6 +305,14 @@ void Menus::publish_chat_view(ChatHudView& view, int length)
         view.failed = std::format("Restore failed messages ({})", chat_failures_.size());
     view.recipient = chat_reply_name;
     view.group = chat_group_;
+    view.supporter = supporter_;
+    view.locale = player_screens_ ? &player_screens_->locale_catalog() : nullptr;
+    view.gradient = gradient_;
+    view.gradient_draft = gradient_draft_;
+    view.gradient_open = gradient_open_;
+    view.gradient_saving = pending_gradient_.has_value();
+    view.gradient_point = gradient_point_;
+    view.gradient_error = gradient_error_;
     view.tab = chat_tab_;
     if (view.tab >= 0 && !chat_channel_visible(settings_.chat, static_cast<MatchChatScope>(view.tab),
                                                view.round_live)) view.tab = -1;
@@ -364,10 +398,23 @@ void Menus::join_chat_server(const std::string& code)
     }
 }
 
-bool Menus::chat_mouse(unsigned message, WPARAM wp, LPARAM lp)
+bool Menus::chat_mouse(unsigned message, WPARAM wp, LPARAM lp, bool history_only)
 {
     if (message == WM_MOUSEWHEEL) {
-        if (chat_people_open) {
+        if (history_only) {
+            const auto window = static_cast<HWND>(window_);
+            POINT cursor{GET_X_LPARAM(lp), GET_Y_LPARAM(lp)};
+            RECT bounds{};
+            if (!ScreenToClient(window, &cursor) || !GetClientRect(window, &bounds) ||
+                bounds.right <= 0 || bounds.bottom <= 0 || !PtInRect(&bounds, cursor)) return false;
+            std::lock_guard lock(chat_settings_viewport_mutex_);
+            const auto& viewport = chat_settings_viewport_;
+            const float x = cursor.x * viewport.backbuffer_width / bounds.right - viewport.x;
+            const float y = cursor.y * viewport.backbuffer_height / bounds.bottom - viewport.y;
+            if (!ChatRect{0, 0, viewport.width, viewport.height}.contains(x, y) ||
+                !chat_layout_.scroll_history.contains(x, y)) return false;
+            chat_input_.wheel += GET_WHEEL_DELTA_WPARAM(wp);
+        } else if (chat_people_open) {
             chat_people_scroll_ = std::clamp(chat_people_scroll_ - GET_WHEEL_DELTA_WPARAM(wp) / WHEEL_DELTA,
                                             0, std::max(0, static_cast<int>(chat_people.size()) - 9));
         } else {
@@ -396,10 +443,34 @@ bool Menus::chat_mouse(unsigned message, WPARAM wp, LPARAM lp)
         if (message == WM_LBUTTONUP) chat_input_.dragging = false;
         return true;
     }
+    const auto update_wheel = [&] {
+        constexpr float turn = 2.f * std::numbers::pi_v<float>;
+        const float dx = x - (gradient_wheel_.left + gradient_wheel_.right) * .5f;
+        const float dy = y - (gradient_wheel_.top + gradient_wheel_.bottom) * .5f;
+        const float saturation = std::min(1.f, 2.f * std::hypot(dx, dy) /
+            (gradient_wheel_.right - gradient_wheel_.left));
+        const float hue = (std::atan2(dy, dx) + turn) / turn;
+        float r, g, b;
+        ImGui::ColorConvertHSVtoRGB(hue, saturation, 1.f, r, g, b);
+        const auto channel = [](float value) { return std::uint32_t(std::lround(144 + value * 111)); };
+        gradient_draft_[gradient_point_] = (channel(r) << 16) | (channel(g) << 8) | channel(b);
+    };
+    if (gradient_dragging_) {
+        update_wheel();
+        if (message == WM_LBUTTONUP) gradient_dragging_ = false;
+        return true;
+    }
     if (message != WM_LBUTTONDOWN) return false;
     for (auto it = layout.hits.rbegin(); it != layout.hits.rend(); ++it) {
         if (!it->rect.contains(x, y)) continue;
-        if (it->action == ChatAction::scroll) {
+        if (it->action == ChatAction::gradient_wheel) {
+            const float radius = (it->rect.right - it->rect.left) * .5f;
+            if (std::hypot(x - it->rect.left - radius, y - it->rect.top - radius) <= radius) {
+                gradient_wheel_ = it->rect;
+                gradient_dragging_ = true;
+                update_wheel();
+            }
+        } else if (it->action == ChatAction::scroll) {
             chat_drag_track_ = it->rect;
             const auto& thumb = layout.scroll_thumb;
             const float thumb_height = thumb.bottom - thumb.top;
@@ -416,6 +487,7 @@ bool Menus::chat_mouse(unsigned message, WPARAM wp, LPARAM lp)
         return true;
     }
     if (!layout.box.contains(x, y)) {
+        gradient_open_ = false;
         match_chat_settings_open_ = false;
         chat_people_open = false;
         chat_selected_ = {};
@@ -428,12 +500,58 @@ void Menus::click_chat(ChatHit hit)
 {
     const auto now = std::chrono::steady_clock::now();
     switch (hit.action) {
+    case ChatAction::supporter_link:
+        ShellExecuteW(nullptr, L"open", L"https://ko-fi.com/bambooz", nullptr, nullptr, SW_SHOWNORMAL);
+        break;
+    case ChatAction::gradient_panel:
+        if (!supporter_) break;
+        gradient_open_ = !gradient_open_;
+        if (gradient_open_) {
+            gradient_draft_ = gradient_[0] ? gradient_ : name_gradient_presets[0];
+            gradient_point_ = 0;
+            gradient_error_.clear();
+        }
+        break;
+    case ChatAction::gradient_preset:
+        gradient_draft_.colors = name_gradient_presets[hit.value].colors;
+        break;
+    case ChatAction::gradient_point:
+        gradient_point_ = hit.value;
+        break;
+    case ChatAction::gradient_animate:
+        gradient_draft_.animated = !gradient_draft_.animated;
+        break;
+    case ChatAction::gradient_speed:
+        gradient_draft_.motion.speed = std::clamp(gradient_draft_.motion.speed + hit.value,
+            NameMotion::min_speed, NameMotion::max_speed);
+        break;
+    case ChatAction::gradient_scale:
+        gradient_draft_.motion.scale = std::clamp(gradient_draft_.motion.scale + hit.value,
+            NameMotion::min_scale, NameMotion::max_scale);
+        break;
+    case ChatAction::gradient_direction:
+        gradient_draft_.motion.right = !gradient_draft_.motion.right;
+        break;
+    case ChatAction::gradient_reset:
+        gradient_draft_.motion = {};
+        break;
+    case ChatAction::gradient_save:
+    case ChatAction::gradient_clear:
+        if (supporter_ && !pending_gradient_) {
+            pending_gradient_ = hit.action == ChatAction::gradient_save ? gradient_draft_ : NameGradient{};
+            gradient_error_.clear();
+        }
+        break;
     case ChatAction::settings:
+        gradient_open_ = false;
         match_chat_settings_open_ = !match_chat_settings_open_;
         chat_people_open = false;
         chat_selected_ = {};
         break;
-    case ChatAction::group: chat_group_ = static_cast<ChatGroup>(hit.value); break;
+    case ChatAction::group:
+        gradient_open_ = false;
+        chat_group_ = static_cast<ChatGroup>(hit.value);
+        break;
     case ChatAction::option:
         step_chat_option(settings_.chat, chat_options[std::abs(hit.value) - 1], hit.value < 0 ? -1 : 1);
         save();

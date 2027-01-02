@@ -108,6 +108,12 @@ struct ArenaKits {
 
 inline constexpr std::size_t arenaPageSize = 12;
 inline constexpr std::uint8_t arenaStatePageMarker = 255;
+// Older clients read a marker as a page start past the capacity and drop the page.
+inline constexpr std::uint8_t arenaLookPageMarker = 254;
+inline constexpr std::uint8_t arenaAfkPageMarker = 253;
+inline constexpr std::uint8_t arenaAfkKick = 255;
+inline constexpr std::uint8_t arenaFullNamePageFlag = 128;
+inline constexpr char arenaFullNameMessage = '\x01';
 inline constexpr std::size_t arenaNameSize = 18;
 inline bool valid_arena_name(std::string_view name)
 {
@@ -115,7 +121,7 @@ inline bool valid_arena_name(std::string_view name)
         && name.find_first_not_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789 _.-") == name.npos
         && name.find_first_not_of(' ') != name.npos;
 }
-enum class ArenaChoice : std::uint8_t { roam, practice, watch, rtv, challenge, unpair, spectate, play, accept };
+enum class ArenaChoice : std::uint8_t { roam, practice, watch, rtv, challenge, unpair, spectate, play, accept, activity };
 struct ArenaRow {
     std::uint64_t session = 0, opponent = 0;
     std::uint64_t watching = 0;
@@ -125,6 +131,8 @@ struct ArenaRow {
     std::string name;
     std::uint64_t challenge = 0, partner = 0;
     bool spectator = false;
+    std::optional<std::string> look; // Player model slot; empty is the default agent, unset is unknown.
+    std::string weapon; // Held weapon ID from the same roster page as the look.
 };
 
 struct RoomToken {

@@ -436,6 +436,7 @@ const std::unordered_map<std::string, StepSurface>& step_materials()
 // port: app/site/next/js/BiMsX6Xn.js (beautified 41443-41541) @f74986c
 ExpandedArt expand_art(const fg::Asset& scene, const json& source,
                        const std::unordered_set<std::string>& excluded,
+                       const std::unordered_set<std::string>& ignorePawnNodes,
                        const std::unordered_set<std::string>& cables,
                        const DecorExclusions* decor,
                        std::size_t& cableTriangles)
@@ -509,7 +510,8 @@ ExpandedArt expand_art(const fg::Asset& scene, const json& source,
                 }
                 const double denominator = quantization(accessor);
                 bool decorNoColl = false;
-                bool decorIgnPawn = false;
+                bool decorIgnPawn = eligible && !cable && separator != 0
+                    && separator != std::string_view::npos && ignorePawnNodes.contains(prefix);
                 if (decor && eligible && !cable && separator != 0
                     && separator != std::string_view::npos) {
                     const auto basePos = prefix.find("__c");
@@ -791,6 +793,9 @@ TerrainArt load_terrain_art(const fs::path& file, const json& doc, bool decorFil
     if (doc.at("map") == "rook") {
         exclude_corrode_grass(excluded);
     }
+    const auto ignorePawnList = doc.value("ignorePawn", std::vector<std::string>{});
+    const std::unordered_set<std::string> ignorePawnExcluded(
+        ignorePawnList.begin(), ignorePawnList.end());
     std::unordered_set<std::string> cables;
     if (fs::exists(ropes)) {
         const auto ropeDoc = av::read_json(ropes);
@@ -837,7 +842,8 @@ TerrainArt load_terrain_art(const fs::path& file, const json& doc, bool decorFil
     result.decorFilter = decorFilter;
     std::size_t cableTriangles = 0;
     const auto* decor = decorFilter ? decor_exclusions_for(mapId) : nullptr;
-    auto expanded = expand_art(parsed.get(), document.get(), excluded, cables, decor,
+    auto expanded = expand_art(parsed.get(), document.get(), excluded, ignorePawnExcluded,
+                               cables, decor,
         cableTriangles);
     if (fs::exists(surfaces)) {
         // Upstream falls back to unlabelled art when the surface bake cannot be used.

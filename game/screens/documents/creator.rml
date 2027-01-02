@@ -55,9 +55,9 @@
     <div id="workshop-panel" class="workshop-panel es-panel is-hidden">
         <div class="workshop-row">
             <h2 id="workshop-title">Workshop</h2>
-            <button id="workshop-scores-back" action="workshop-scores-back" class="es-control is-hidden">Back</button>
+            <button id="workshop-scores-back" action="workshop-scores-back" class="es-control is-hidden es-icon-control" aria-label="Back"><span class="menu-chevron menu-chevron-left" aria-hidden="true"></span></button>
             <span id="workshop-account-status" class="es-muted"></span>
-            <button id="workshop-close" action="workshop-close" class="es-control">Close</button>
+            <button id="workshop-close" action="workshop-close" class="es-control es-icon-control" aria-label="Close"><svg class="lab-icon" src="/ui/screens/chrome/x.svg" aria-hidden="true"/></button>
         </div>
         <div id="workshop-catalog-controls" class="workshop-row">
             <div class="creator-field"><label id="workshop-search-label">Search</label><input id="workshop-query" class="es-input" type="text"/></div>
@@ -69,9 +69,9 @@
         <div id="workshop-results" class="workshop-results"></div>
         <div id="workshop-scores" class="workshop-results is-hidden"></div>
         <div id="workshop-pages" class="workshop-row">
-            <button id="workshop-prev" action="workshop-prev" class="es-control">Previous</button>
+            <button id="workshop-prev" action="workshop-prev" class="es-control es-icon-control" aria-label="Previous"><span class="menu-chevron menu-chevron-left" aria-hidden="true"></span></button>
             <span id="workshop-page"></span>
-            <button id="workshop-next" action="workshop-next" class="es-control">Next</button>
+            <button id="workshop-next" action="workshop-next" class="es-control es-icon-control" aria-label="Next"><span class="menu-chevron" aria-hidden="true"></span></button>
         </div>
         <span id="workshop-status" class="es-muted"></span>
         <div id="workshop-publish-row" class="workshop-row">

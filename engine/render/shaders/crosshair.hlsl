@@ -1,6 +1,6 @@
 cbuffer Overlay : register(b0) {
-    float4 rects[24];
-    float4 colors[24];
+    float4 rects[64];
+    float4 colors[64];
     float2 center;
     float scope;
     float stretch;
@@ -9,13 +9,30 @@ cbuffer Overlay : register(b0) {
     float spreadRadius;
     float scopeDot;
     uint scopeStyle;
-    float3 scopePad;
+    uint quads;
+    float2 pixelToClip;
 };
 Texture2D housing : register(t0);
 SamplerState scopeSampler : register(s0);
 
-float4 vs_main(uint id : SV_VertexID) : SV_Position {
-    return float4(id == 2 ? 3 : -1, id == 1 ? -3 : 1, 0, 1);
+struct Vertex {
+    float4 position : SV_Position;
+    nointerpolation float4 color : COLOR0;
+};
+
+Vertex vs_main(uint id : SV_VertexID, uint instance : SV_InstanceID) {
+    Vertex vertex;
+    vertex.color = 0;
+    if (quads) {
+        float4 rect = rects[instance];
+        float2 corner = float2(id == 1 || id >= 4 ? rect.z : rect.x,
+                               id == 2 || id == 3 || id == 5 ? rect.w : rect.y);
+        vertex.position = float4((center + corner) * pixelToClip + float2(-1, 1), 0, 1);
+        vertex.color = colors[instance];
+    } else {
+        vertex.position = float4(id == 2 ? 3 : -1, id == 1 ? -3 : 1, 0, 1);
+    }
+    return vertex;
 }
 
 float segment(float2 p, float2 a, float2 b) {
@@ -109,8 +126,11 @@ float4 tour_scoped(float2 p) {
     return over(behind, float4(amber, .65 * mark)) * opacity;
 }
 
-float4 ps_main(float4 position : SV_Position) : SV_Target {
-    float2 p = position.xy - center;
+float4 ps_main(Vertex vertex) : SV_Target {
+    if (quads)
+        return float4(vertex.color.rgb * vertex.color.a, vertex.color.a);
+
+    float2 p = vertex.position.xy - center;
     float4 result = scope > 0
         ? (scopeStyle == 2 ? tour_scoped(p) : scopeStyle == 1 ? warden_scoped(p) : scoped(p))
         : float4(0, 0, 0, 0);
@@ -118,12 +138,9 @@ float4 ps_main(float4 position : SV_Position) : SV_Target {
         float distanceToRing = abs(length(p / float2(stretch, 1)) - spreadRadius);
         result = over(result, float4(1, 1, 1, .65 * (1 - smoothstep(.1, .9, distanceToRing))));
     }
-    for (uint i = 0; i < count; ++i) {
-        if (scope > 0) {
-            float dotAlpha = 1 - smoothstep(scopeDot - .5, scopeDot + .5, length(p));
-            result = over(result, float4(colors[i].rgb, colors[i].a * dotAlpha));
-        } else if (all(p >= rects[i].xy) && all(p < rects[i].zw))
-            result = over(result, colors[i]);
+    if (scope > 0 && count > 0) {
+        float dotAlpha = 1 - smoothstep(scopeDot - .5, scopeDot + .5, length(p));
+        result = over(result, float4(colors[0].rgb, colors[0].a * dotAlpha));
     }
     return result;
 }

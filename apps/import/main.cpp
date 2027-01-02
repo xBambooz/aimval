@@ -491,6 +491,13 @@ int run(int argc, char** argv)
             require_id(id);
             import_map(id);
         }
+        if (const auto waiting = catalog.find("waitingMaps"); waiting != catalog.end()) {
+            for (const auto& [id, map] : waiting->items()) {
+                checkpoint();
+                require_id(id);
+                import_map(id);
+            }
+        }
         launcher_progress(6);
     } else {
         const auto map_ids = pack_ids(packs / "maps");

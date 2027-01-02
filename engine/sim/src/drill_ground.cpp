@@ -190,6 +190,13 @@ DrillMapWorlds load_drill_map_worlds(
 
     // foo.collision.json sits beside foo.glb.
     const auto art = collisionPath.parent_path() / collisionPath.stem().replace_extension(".glb");
+    // A pack-only practice map has authored collision sets without its source GLB.
+    if (!fs::is_regular_file(art)) {
+        auto collision = CollisionWorld::load(collisionPath, {}, ropeOverride);
+        auto projectiles = ProjectileWorld::load_map(collisionPath, projectileBlocks);
+        auto ground = build_ground_world(blocks, collision.terrain_triangles(true), walkableNormal);
+        return {collision.with_blocks(blocks), std::move(projectiles), std::move(ground)};
+    }
     std::error_code missing;
     const std::array times{std::filesystem::last_write_time(collisionPath, missing),
                            std::filesystem::last_write_time(art, missing),

@@ -1153,6 +1153,7 @@ input.ml-rename-input {
     border-radius: 14px;
     z-index: 110;
 }
+#lab-header .account-panel { top: 49.5px; right: -92.25px; }
 .account-panel-card {
     width: 100%;
     box-sizing: border-box;

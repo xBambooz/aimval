@@ -34,6 +34,7 @@
 #include <fstream>
 #include <map>
 #include <numbers>
+#include <stdexcept>
 #include <stb_image_write.h>
 #include <wincrypt.h>
 #include <wrl/client.h>
@@ -2399,7 +2400,7 @@ TEST_CASE("remote skin uses its own 3P pack, falls back to stock and carries no 
     REQUIRE(fs::is_regular_file(vm_folder / "blackthorn-vandal-blue.pack"));
     const auto bt = rig.weapon_from_viewmodel(
         vm_folder / "blackthorn-vandal-blue.pack", "blackthorn-vandal-blue", false);
-    CHECK(bt.size() >= 3);
+    REQUIRE(bt.size() >= 3);
     for (const auto& mesh : bt) {
         CHECK_FALSE(mesh.vertices.empty());
         CHECK_FALSE(mesh.indices.empty());
@@ -2420,22 +2421,6 @@ TEST_CASE("remote skin uses its own 3P pack, falls back to stock and carries no 
     }
     if (fs::is_regular_file(vm_folder / "kuronami.pack")) {
         CHECK_THROWS(rig.weapon_from_viewmodel(vm_folder / "kuronami.pack", "kuronami", true));
-    }
-    constexpr std::string_view kuronami = "kuronami-no-yaiba-standard";
-    const auto kuronami_pack = vm_folder / "kuronami-no-yaiba-standard.pack";
-    if (fs::is_regular_file(kuronami_pack)) {
-        CHECK_THROWS_WITH(rig.weapon_from_viewmodel(kuronami_pack, kuronami, true),
-                          "Dual melee viewmodel is unsupported in 3P");
-    }
-    const auto kuronami_3p = rig_folder / "weapon-kuronami-no-yaiba-standard.pack";
-    if (fs::is_regular_file(kuronami_3p)) {
-        const auto meshes = rig.weapon(kuronami_3p);
-        REQUIRE(weapon_mesh_has_surface(meshes));
-        for (const auto& mesh : meshes) {
-            for (const auto& vertex : mesh.vertices) {
-                CHECK(vertex.joints[0] == rig.weapon_bone());
-            }
-        }
     }
     for (const char* bfly : {"blackmarket-butterfly", "orange-butterfly", "rgx-11z-pro-firefly-standard"}) {
         const auto p = vm_folder / (std::string(bfly) + ".pack");
@@ -2459,12 +2444,12 @@ TEST_CASE("remote skin uses its own 3P pack, falls back to stock and carries no 
             CHECK_FALSE(mesh.indices.empty());
         }
     }
-    // Dual-chain viewmodels are checked separately because they need two attachment points.
+    const av::import::Sources sources(AV_TEST_SOURCE_ROOT, false);
     std::size_t loaded_all = 0;
     for (const auto& entry : fs::directory_iterator(vm_folder)) {
         if (!entry.is_regular_file() || entry.path().extension() != ".pack") continue;
         const auto id = entry.path().stem().string();
-        if (id == "kuronami" || id == kuronami || id == "jett" || id == "bladestorm" || id == "viewmodel" ||
+        if (id == "kuronami" || id == "jett" || id == "bladestorm" || id == "viewmodel" ||
             id == "native-held-rifles" || id == "evori-familiar" ||
             id.find("jettview") != id.npos || id.ends_with("-jett") ||
             id.find("player-arms") != id.npos ||
@@ -2474,7 +2459,31 @@ TEST_CASE("remote skin uses its own 3P pack, falls back to stock and carries no 
         }
         const bool is_melee = id == "knife" || skin_matches_slot(id, "melee", "melee");
         INFO("3P viewmodel load audit: ", id, " melee=", is_melee);
-        const auto meshes = rig.weapon_from_viewmodel(entry.path(), id, is_melee);
+        std::vector<Mesh> meshes;
+        try {
+            meshes = rig.weapon_from_viewmodel(entry.path(), id, is_melee);
+        } catch (const std::runtime_error& error) {
+            if (!is_melee || std::string_view(error.what()) != "Dual melee viewmodel is unsupported in 3P") throw;
+            const auto name = "weapon-" + id + ".pack";
+            auto model = pack_agents / name;
+            if (!fs::is_regular_file(model)) model = repo_agents / name;
+            if (!fs::is_regular_file(model)) {
+                REQUIRE(sources.has_skin3p(id));
+                model = fs::path(AV_TEST_SCRATCH) / "dual-melee-audit" / name;
+                fs::create_directories(model.parent_path());
+                const auto input = sources.skin3p(id);
+                av::assets::write_pack(model, input.build(input.key()));
+            }
+            const auto meshes = rig.weapon(model);
+            REQUIRE(weapon_mesh_has_surface(meshes));
+            for (const auto& mesh : meshes) {
+                for (const auto& vertex : mesh.vertices) {
+                    CHECK(vertex.joints[0] == rig.weapon_bone());
+                }
+            }
+            MESSAGE("Dual melee 3P surface verified: ", id);
+            continue;
+        }
         CHECK_FALSE(meshes.empty());
         ++loaded_all;
     }

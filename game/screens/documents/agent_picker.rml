@@ -20,7 +20,7 @@
         <div class="ap-footer">
             <div id="error" class="error-banner es-red-2"></div>
             <div class="ap-actions">
-                <button id="ap-close" action="ap-back" class="es-control">Back</button>
+                <button id="ap-close" action="ap-back" class="es-control es-icon-control" aria-label="Back"><span class="menu-chevron menu-chevron-left" aria-hidden="true"></span></button>
                 <button id="ap-confirm" action="ap-confirm" class="es-primary">Select agent</button>
             </div>
         </div>

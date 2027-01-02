@@ -848,14 +848,16 @@ TEST_CASE("Every registry map carries its source map objects and each switch has
         {"infinity", {"abyss-wall-1", "abyss-wall-2"}},
         {"triad", {"haven-garage-1", "haven-garage-2", "haven-window"}},
         {"rook", {}}, {"pitt", {}}, {"port", {}}, {"bonsai", {}},
-        {"aimrush1", {}}, {"aimrush2", {}}, {"fastreflex", {}},
+        {"aimrush1", {}}, {"aimrush2", {}}, {"fastreflex", {}}, {"range", {}},
     };
     const auto root = std::filesystem::path(AV_TEST_SOURCE_ROOT);
     const auto read = [](const std::filesystem::path& file) {
         std::ifstream in(file);
         return nlohmann::json::parse(in);
     };
-    const auto registry = read(root / "data/maps.json").at("maps");
+    const auto maps = read(root / "data/maps.json");
+    auto registry = maps.at("maps");
+    registry.update(maps.at("waitingMaps"));
     const auto definitions = read(root / "data/map-doors.json").at("maps");
     const auto stub = std::filesystem::temp_directory_path() / "aimval-stub.collision.json";
     std::ofstream(stub) << R"({"prims":[],"sets":{}})";

@@ -11,8 +11,8 @@
             <h1 id="directory-title">Servers</h1>
             <div class="duel-actions">
                 <div id="account-nav" class="duel-actions"></div>
-                <button action="dir-refresh" class="es-control">Refresh</button>
-                <button action="dir-back" class="es-control">Back</button>
+                <button action="dir-refresh" class="es-control es-icon-control" aria-label="Refresh"><svg class="lab-icon" src="/ui/screens/chrome/refresh.svg" aria-hidden="true"/></button>
+                <button action="dir-back" class="es-control es-icon-control" aria-label="Back"><span class="menu-chevron menu-chevron-left" aria-hidden="true"></span></button>
             </div>
         </div>
         <div id="error" class="error-banner es-red-2"></div>

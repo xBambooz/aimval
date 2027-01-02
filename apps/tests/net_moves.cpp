@@ -2,6 +2,7 @@
 #include "av/net/combat_loadout.hpp"
 #include "av/net/moves.hpp"
 #include "av/net/snapshots.hpp"
+#include "av/sim/movement.hpp"
 #include "net_client_fixture.hpp"
 #include "../client/map_load_identity.hpp"
 
@@ -335,6 +336,74 @@ TEST_CASE("redundant inputs fill gaps and only continue held inputs on missing m
     isolated.moves[0].tick = 23 + maxMoveLead;
     queue.insert(23, isolated);
     CHECK(queue.take(23 + maxMoveLead).shotCount == 0);
+}
+
+TEST_CASE("Missing movement commands stop extending a run after the redundancy window")
+{
+    namespace sim = av::sim;
+    const auto dir = std::filesystem::path(AV_TEST_SOURCE_ROOT) / "data/rulesets";
+    const auto rules = sim::MovementRules::load_ruleset(dir, "upstream");
+    const std::array floor{
+        sim::Triangle{{{-30, 0, -30}, {30, 0, 30}, {30, 0, -30}}},
+        sim::Triangle{{{-30, 0, -30}, {-30, 0, 30}, {30, 0, 30}}}};
+    const sim::CollisionWorld world(floor);
+    const sim::MovementModifiers modifiers{rules.weapon_run_speed("vandal")};
+    const auto step = [&](sim::PlayerState& player, const sim::PlayerInput& input) {
+        rules.step(player, input, world, modifiers);
+    };
+
+    MoveQueue queue;
+    MoveBatch packet;
+    packet.count = 1;
+    auto& run = packet.moves[0];
+    run.moveAxes = {0, 127};
+    sim::PlayerState offline;
+    sim::PlayerState online;
+    for (Tick tick = 1; tick <= tickRate; ++tick) {
+        run.tick = tick;
+        queue.insert(tick, packet);
+        step(online, queue.take(tick));
+        step(offline, run);
+    }
+    REQUIRE(online.grounded);
+    REQUIRE(online.velocity.x == doctest::Approx(modifiers.weaponRunSpeed));
+    CHECK(online.position == offline.position);
+    CHECK(online.velocity == offline.velocity);
+
+    const auto start = online.position.x;
+    auto freshQueue = queue;
+    auto onTime = online;
+    sim::PlayerInput released;
+    Tick offlineStop = 0, onTimeStop = 0, missingStop = 0;
+    for (Tick offset = 1; offset <= tickRate / 2; ++offset) {
+        const auto tick = tickRate + offset;
+        released.tick = tick;
+        packet.moves[0] = released;
+        freshQueue.insert(tick, packet);
+        if (offset == 8) {
+            // The first release arrives late and cannot be applied retroactively.
+            packet.moves[0].tick = tickRate + 1;
+            queue.insert(tick, packet);
+        }
+        step(offline, released);
+        step(onTime, freshQueue.take(tick));
+        step(online, queue.take(tick));
+        if (!offlineStop && offline.velocity.x == 0) offlineStop = offset;
+        if (!onTimeStop && onTime.velocity.x == 0) onTimeStop = offset;
+        if (!missingStop && online.velocity.x == 0) missingStop = offset;
+    }
+    const auto offlineDistance = offline.position.x - start;
+    const auto missingDistance = online.position.x - start;
+    CAPTURE(offlineStop);
+    CAPTURE(missingStop);
+    CAPTURE(offlineDistance);
+    CAPTURE(missingDistance);
+    REQUIRE(offlineStop > 0);
+    CHECK(onTimeStop == offlineStop);
+    CHECK(onTime.position == offline.position);
+    CHECK(missingStop == offlineStop + moveRedundancy - 1);
+    CHECK(missingDistance == doctest::Approx(offlineDistance
+        + (moveRedundancy - 1) * modifiers.weaponRunSpeed * sim::tick_seconds));
 }
 
 TEST_CASE("snapshot deltas reconstruct against the exact baseline and recover on eviction")
@@ -702,6 +771,69 @@ TEST_CASE("Client experimental buffer is enabled by default and clears accumulat
     CHECK(client.adaptive_buffer_ticks() == 0);
     client.set_experimental_jitter_buffer(false);
     CHECK_FALSE(client.experimental_jitter_buffer());
+}
+
+TEST_CASE("Use and Reload stay independent locally and use compatible wire buttons")
+{
+    namespace sim = av::sim;
+    const auto dir = std::filesystem::path(AV_TEST_SOURCE_ROOT) / "data/rulesets";
+    const auto weapons = sim::WeaponRules::load(dir / "upstream-weapons.json",
+                                               dir / "upstream.json");
+    const auto rules = PlayerLoadoutRules::load(dir / "player-loadout.json");
+    constexpr auto use = static_cast<std::uint32_t>(MoveButton::use);
+    const auto wire = [](std::uint32_t buttons, bool shot = false) {
+        MoveBatch batch;
+        batch.count = 1;
+        batch.moves[0].tick = 100;
+        batch.moves[0].buttons = buttons;
+        batch.moves[0].shotCount = shot;
+        const auto bytes = encode_moves(batch);
+        Reader body(bytes);
+        const auto decoded = decode_moves(body);
+        REQUIRE(decoded);
+        // The button mask accepted by 0.3.1 peers.
+        CHECK((decoded->moves[0].buttons & ~(0x3ffu | kitButtons)) == 0);
+        return decoded->moves[0];
+    };
+    const auto reloads = [&](std::uint32_t buttons) {
+        CombatLoadout loadout(weapons, rules);
+        loadout.reset("vandal");
+        sim::PlayerState player;
+        player.grounded = true;
+        sim::ShotRandom random(7);
+        for (int tick = 0; tick < 256; ++tick) (void)loadout.advance({}, player, {}, random, false);
+        sim::PlayerInput input;
+        input.shotCount = 1;
+        (void)loadout.advance(input, player, {}, random, false);
+        REQUIRE(loadout.gun().magazine < loadout.weapon().magazineSize);
+        input = {};
+        for (int tick = 0; tick < 64; ++tick) (void)loadout.advance(input, player, {}, random, false);
+        input.buttons = buttons;
+        for (int tick = 0; tick < 16; ++tick) (void)loadout.advance(input, player, {}, random, false);
+        return loadout.gun().reloadEndTick != 0;
+    };
+    CHECK((use & reloadButton) == 0);
+    const auto both = use | reloadButton;
+    for (const auto held : {0u, static_cast<std::uint32_t>(MoveButton::crouch), 3u << 6, 1u << 17}) {
+        CHECK(wire(use | held).buttons == (held | useReloadWireButton | secondZoomButton));
+        CHECK(wire(reloadButton | held).buttons == (held | useReloadWireButton | secondZoomButton | burstViewButton));
+        CHECK(wire(both | held).buttons == (held | useReloadWireButton));
+        CHECK(wire(use | held, true).buttons == (held | useReloadWireButton | secondZoomButton));
+        CHECK(wire(use | held | burstViewButton, true).buttons ==
+              (held | useReloadWireButton | secondZoomButton | burstViewButton));
+    }
+    for (const auto zoom : {aimButton, aimButton | secondZoomButton}) {
+        CHECK(wire(use | zoom).buttons == (zoom | useReloadWireButton | burstViewButton));
+        CHECK(wire(use | zoom, true).buttons == zoom);
+        CHECK(wire(reloadButton | zoom).buttons == (zoom | useReloadWireButton));
+        CHECK(wire(zoom).buttons == zoom);
+    }
+    for (const auto button : {use, reloadButton}) {
+        CHECK((wire(button).buttons & useReloadWireButton) != 0);
+        CHECK(requested_zoom(wire(button).buttons) == 0);
+    }
+    CHECK_FALSE(reloads(use));
+    CHECK(reloads(reloadButton));
 }
 
 TEST_CASE("Move queue timing preserves original arrival and one-shots across redundant packets")

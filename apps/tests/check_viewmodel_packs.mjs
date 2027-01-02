@@ -9,7 +9,7 @@ import * as zlib from 'node:zlib';
 const {zstdCompressSync} = zlib;
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { validateEquip, validatePack, validatePair, validateSourcePair, sharedStem, isPlayerArms, validatePlayerArms, isKnownAuxiliary, validateKnownAuxiliary } from './viewmodel-pack.cjs';
+import { validateEquip, validatePack, validatePair, validateSourcePair, sharedStem, isPlayerArms, validatePlayerArms, validateArmPoseMapping, readPackBlobs, isKnownAuxiliary, validateKnownAuxiliary } from './viewmodel-pack.cjs';
 
 const repo = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
 
@@ -100,6 +100,8 @@ const armOnly = {
 const armBytes = Buffer.alloc(46);
 armBytes[36] = 255;
 assert.deepEqual(validatePlayerArms(armOnly, armBytes), []);
+assert.deepEqual(validateArmPoseMapping(armOnly, armBytes, ['Root'], 'fixture-player-arms'), []);
+assert.match(validateArmPoseMapping(armOnly, armBytes, [], 'fixture-player-arms')[0], /unposed bone Root/);
 assert.deepEqual(validateSourcePair('fixture-player-arms', armOnly, armBytes), []);
 assert.ok(validateSourcePair('fixture-other', armOnly, armBytes).length, 'non-arm layout must still fail');
 const outsideJoint = Buffer.from(armBytes);
@@ -253,6 +255,38 @@ if (process.argv.includes('--self-test')) {
   console.log('Viewmodel validator fixture tests passed.');
   process.exit(0);
 }
+if (process.argv[2] === '--agent-arms') {
+  const nativeRoster = readFileSync(join(repo, 'engine/net/include/av/net/duel_agents.hpp'), 'utf8');
+  const ids = Array.from(nativeRoster.matchAll(/\{"([a-z]+)", "[^"\n]+"\}/g), match => match[1]);
+  const declaredSize = Number(nativeRoster.match(/std::array<DuelAgentInfo, (\d+)>/)?.[1]);
+  assert.equal(ids.length, declaredSize, 'all native roster entries must be read');
+  const directories = [
+    process.env.AIMVAL_PACK_ROOT && join(process.env.AIMVAL_PACK_ROOT, 'viewmodels'),
+    join(repo, 'content/viewmodels'),
+    join(process.env.AIMVAL_ASSETS || join(repo, 'assets-local'), 'content/viewmodels'),
+  ].filter(Boolean);
+  const load = id => {
+    const file = directories.map(dir => join(dir, id + '.pack')).find(existsSync);
+    assert.ok(file, `missing shipped pack ${id}`);
+    const blobs = readPackBlobs(file);
+    const stem = 'aim-viewmodel/' + id;
+    return [JSON.parse(blobs.get(stem + '.json')), blobs.get(stem + '.bin')];
+  };
+  const weapons = ['default-vandal', 'classic', 'knife'].map(id => [id, load(id)[0].arms.skeleton.names]);
+  const errors = [];
+  for (const agent of ids) {
+    const id = (agent === 'kayo' ? 'kayo-standard' : agent === 'vulcan' ? 'kayo' : agent) + '-player-arms';
+    const [manifest, bytes] = load(id);
+    for (const [weapon, names] of weapons) {
+      for (const error of validateArmPoseMapping(manifest, bytes, names, id))
+        errors.push(`${agent} with ${weapon}: ${error}`);
+    }
+  }
+  assert.deepEqual(errors, []);
+  console.log(`Checked ${ids.length} roster arm packs against ${weapons.length} weapon rigs.`);
+  process.exit(0);
+}
+
 // Explicit targets are the installed-stage gate, independent of local source
 // exports. The default scan still checks both source pairs and discovered packs.
 const explicitTargets = process.argv.length > 2;

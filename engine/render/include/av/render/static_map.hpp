@@ -223,6 +223,34 @@ public:
     // {center xyz, extents xyz} of a draw batch, for validation tools.
     [[nodiscard]] std::array<float, 6> batch_bounds(unsigned batch) const;
 
+    // Range ceiling scoreboard (Tech_1_Scoreboard_2): only active when the loaded map is "range"
+    // and carries its scoreboard textures. No-op on other maps.
+    void set_range_scoreboard(int score, int remaining = 0);
+
+    struct RangeScoreboardSpec {
+        static constexpr std::array<float, 3> screen_normal{0.9659258f, -0.2588190f, 0.0f};
+        static constexpr std::array<float, 3> screen_right{0.0f, 0.0f, -1.0f};
+        static constexpr std::array<float, 3> screen_up{0.2588190f, 0.9659258f, 0.0f};
+        static constexpr std::array<float, 3> screen_tl{-149.8001f, 20.1424f, -44.0846f};
+        static constexpr std::array<float, 3> screen_bl{-150.3314f, 18.1596f, -44.0846f};
+        static constexpr std::array<float, 3> screen_tr{-149.8003f, 20.1424f, -52.4283f};
+        static constexpr std::array<float, 3> screen_br{-150.3316f, 18.1597f, -52.4283f};
+        static constexpr std::array<float, 3> score_label{-149.92865f, 19.628572f, -45.900015f};
+        static constexpr std::array<float, 3> score_digits{-150.14865f, 18.807537f, -45.800015f};
+        static constexpr std::array<float, 3> remaining_label{-149.92865f, 19.628560f, -50.700015f};
+        static constexpr std::array<float, 3> remaining_digits{-150.14865f, 18.807523f, -50.700015f};
+        static constexpr float label_em_height_m = 20.0f * (96.0f / 72.0f) * 0.01f;
+        static constexpr float digit_world_size_m = 1.20f;
+        static constexpr float biosans_atlas_w = 512.0f;
+        static constexpr float biosans_atlas_h = 256.0f;
+        static constexpr float biosans_digit_u0 = 273.0f;
+        static constexpr float biosans_digit_step_u = 22.0f;
+        static constexpr float biosans_digit_w = 18.0f;
+        static constexpr float biosans_digit_v0 = 5.0f;
+        static constexpr float biosans_digit_h = 37.0f;
+        static constexpr float biosans_digit_advance_px = 16.0f;
+    };
+
     // Render MT visibility stage (--render-mt cpu_parallel with bit 1). A non-null pool
     // classifies the main camera's batches on its workers inside draw(); null keeps the
     // legacy serial loop. The caller owns the pool and keeps it alive while it is set.

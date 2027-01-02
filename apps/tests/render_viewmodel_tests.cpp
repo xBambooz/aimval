@@ -1,6 +1,9 @@
+#include <engine/render/viewmodel/accessory_tail.hpp>
+#include <engine/render/viewmodel/accessory_body.hpp>
 #include "viewmodel/fpgraph.hpp"
 #include "viewmodel/legacy_player_arms.hpp"
 #include "viewmodel/muzzle.hpp"
+#include "viewmodel/pendulum.hpp"
 #include "viewmodel/procedural.hpp"
 #include "viewmodel/rig.hpp"
 #include "viewmodel/viewmodel.hpp"
@@ -35,6 +38,101 @@
 #include <map>
 #include <numbers>
 
+
+TEST_CASE("A mounted pendulum stays still at constant speed after four hours")
+{
+    using namespace av::vm;
+    const PendulumBody body{{1.f, 1.4f}, 10.f, .025f, glm::mat3{.001f}};
+    const auto upright = glm::angleAxis(-glm::half_pi<float>(), glm::vec3{1, 0, 0});
+    constexpr glm::vec3 gravity{0, -9.80665f, 0};
+    for (int fps : {144, 500}) {
+        CAPTURE(fps);
+        PendulumState precise;
+        PendulumState rounded;
+        float precise_peak = 0;
+        float rounded_peak = 0;
+        for (int frame = 0; frame <= fps * 2; ++frame) {
+            const double elapsed = static_cast<double>(frame) / fps;
+            av::ViewmodelInput input;
+            input.buddy_seconds = 4 * 3600 + elapsed;
+            input.seconds = static_cast<float>(input.buddy_seconds);
+            const PendulumMount mount{{2 * elapsed, 0, 0}, upright};
+            precise_peak = std::max(precise_peak, glm::length(
+                step_pendulum(precise, body, mount, input.buddy_seconds, gravity)));
+            rounded_peak = std::max(rounded_peak, glm::length(
+                step_pendulum(rounded, body, mount, input.seconds, gravity)));
+        }
+        CHECK(precise_peak < 1e-5f);
+        CHECK(rounded_peak > .01f);
+    }
+}
+
+TEST_CASE("A mounted pendulum tracks gravity, swings and stops within its joint limits")
+{
+    using namespace av::vm;
+    const PendulumBody body{{1.f, 1.4f}, 10.f, .025f, glm::mat3{.001f}};
+    constexpr glm::vec3 gravity{0, -9.80665f, 0};
+    const auto mount_at = [](double t, double amplitude = .012) {
+        const double pulse = t < .2 ? amplitude * std::pow(std::sin(std::numbers::pi * t / .2), 4) : 0.;
+        const auto upright = glm::angleAxis(-glm::half_pi<float>(), glm::vec3{1, 0, 0});
+        return PendulumMount{{pulse, 0, 0}, upright *
+            glm::angleAxis(static_cast<float>(pulse * 10), glm::vec3{0, 1, 0})};
+    };
+    const auto trace = [&](int fps, double amplitude) {
+        PendulumState state;
+        std::vector<glm::vec2> samples;
+        for (int frame = 0; frame <= fps * 2; ++frame) {
+            const double t = static_cast<double>(frame) / fps;
+            const auto angles = step_pendulum(state, body, mount_at(t, amplitude), t, gravity);
+            CHECK(std::isfinite(angles.x));
+            CHECK(std::isfinite(angles.y));
+            CHECK(std::abs(angles.x) <= body.limits.x);
+            CHECK(std::abs(angles.y) <= body.limits.y);
+            if (frame % (fps / 20) == 0) samples.push_back(angles);
+        }
+        return samples;
+    };
+    const auto slow = trace(60, .012);
+    const auto fast = trace(500, .012);
+    CHECK(glm::length(slow.front()) < 1e-6f);
+    CHECK(glm::length(slow[4]) > .04f);
+    CHECK(glm::length(slow.back()) < .002f);
+    REQUIRE(slow.size() == fast.size());
+    for (std::size_t i = 0; i < slow.size(); ++i) {
+        CHECK(glm::length(slow[i] - fast[i]) < .035f);
+    }
+    const auto sharp_slow = trace(60, .03);
+    const auto sharp_fast = trace(500, .03);
+    for (std::size_t i = 0; i < sharp_slow.size(); ++i) {
+        CHECK(glm::length(sharp_slow[i] - sharp_fast[i]) < .085f);
+    }
+
+    const PendulumBody constrained{{.15f, .15f}, body.damping, body.center, body.inertia};
+    const auto mount = mount_at(0);
+    const auto free_swing = [&](int fps) {
+        PendulumState free;
+        step_pendulum(free, body, mount, 0, gravity);
+        free.angles.y = .5f;
+        for (int frame = 1; frame <= fps / 2; ++frame) {
+            step_pendulum(free, body, mount, static_cast<double>(frame) / fps, gravity);
+        }
+        return free.angles;
+    };
+    CHECK(glm::length(free_swing(60) - free_swing(500)) < 1e-5f);
+    PendulumState state;
+    step_pendulum(state, constrained, mount, 0, gravity);
+    const auto side = gravity + glm::vec3{40, 0, 0};
+    for (int frame = 1; frame <= 120; ++frame) {
+        const auto angles = step_pendulum(state, constrained, mount, frame / 60., side);
+        if (frame > 60) CHECK(angles.y == -constrained.limits.y);
+    }
+    CHECK(glm::length(step_pendulum(state, constrained, mount, 1, gravity)) < 1e-6f);
+    CHECK(glm::length(step_pendulum(state, constrained, mount, 8, gravity)) < 1e-6f);
+    CHECK(glm::length(step_pendulum(state, constrained, mount, 8.01, gravity, true)) < 1e-6f);
+    auto invalid = mount;
+    invalid.position.x = std::numeric_limits<double>::quiet_NaN();
+    CHECK(step_pendulum(state, constrained, invalid, 8.02, gravity) == glm::vec2{});
+}
 
 
 TEST_CASE("Only exact legacy arm-only exports may infer a contiguous mesh range")
@@ -1535,6 +1633,95 @@ TEST_CASE("Agent accessories loop on their own bones and leave the hands alone")
     CHECK_THROWS((void)read_accessory_idle(manifest, bytes, rig));
 }
 
+TEST_CASE("viewmodel accessory body settles inside authored limits at 60 and 240 fps")
+{
+    av::vm::AccessoryBody spec;
+    spec.center = {0, 3, 0};
+    spec.inverse_inertia = glm::mat3{.01f};
+    spec.linear_min = {0, -1.5f, 0};
+    spec.linear_max = {0, 1.f, 0};
+    spec.angular_min = glm::radians(glm::vec3{0, -10, 0});
+    spec.angular_max = glm::radians(glm::vec3{20, 20, 15});
+    spec.gravity_scale = 2;
+    const glm::quat identity{1, 0, 0, 0};
+    const auto run = [&](int fps) {
+        av::vm::AccessoryBodyState state;
+        std::vector<av::vm::AccessoryBodyPose> frames;
+        for (int i = 0; i <= fps * 3; ++i) {
+            const double t = static_cast<double>(i) / fps;
+            const float step = static_cast<float>(std::max(0., std::min(.5, t - .25)));
+            const auto pose = av::vm::step_accessory_body(state, spec, {step * 120, step * 10, 0},
+                                                          identity, t, false);
+            CHECK(glm::all(glm::greaterThanEqual(pose.translation, spec.linear_min)));
+            CHECK(glm::all(glm::lessThanEqual(pose.translation, spec.linear_max)));
+            CHECK(glm::all(glm::greaterThanEqual(pose.angles, spec.angular_min)));
+            CHECK(glm::all(glm::lessThanEqual(pose.angles, spec.angular_max)));
+            if (i % (fps / 60) == 0) frames.push_back(pose);
+        }
+        CHECK(glm::length(state.velocity.angles) < 1e-3f);
+        CHECK(glm::length(state.velocity.translation) < 1e-3f);
+        CHECK(state.pose.translation.y < 0);
+        // The runtime routes equips, respawns, camera cuts and agent switches to this reset.
+        const auto reset = av::vm::step_accessory_body(state, spec, {200, 200, 100}, identity, 3.01, true);
+        CHECK(reset.angles == glm::vec3{0});
+        CHECK(reset.translation == glm::vec3{0});
+        CHECK(state.velocity.angles == glm::vec3{0});
+        CHECK(state.velocity.translation == glm::vec3{0});
+        return frames;
+    };
+    av::vm::AccessoryLifecycle lifecycle;
+    CHECK(lifecycle.begin({0, 0, 0}, 1, 1, false, false));
+    CHECK_FALSE(lifecycle.begin({.1f, 0, 0}, 2, 2, false, false));
+    CHECK(lifecycle.begin({.1f, 0, 0}, 0, 2, false, false)); // Equip
+    CHECK(lifecycle.begin({2, 0, 0}, 1, 3, false, false)); // Teleport
+    CHECK(lifecycle.begin({2, 0, 0}, 2, 4, true, false)); // Respawn
+    CHECK_FALSE(lifecycle.begin({2, 0, 0}, 3, 5, true, false));
+    lifecycle.active = false;
+    CHECK(lifecycle.begin({2, 0, 0}, 4, 6, true, false)); // Agent or fallback switch
+    const auto slow = run(60);
+    const auto fast = run(240);
+    REQUIRE(slow.size() == fast.size());
+    for (std::size_t i = 0; i < slow.size(); ++i) {
+        CHECK(glm::length(slow[i].angles - fast[i].angles) < 1e-3f);
+        CHECK(glm::length(slow[i].translation - fast[i].translation) < 1e-3f);
+    }
+}
+
+TEST_CASE("viewmodel accessory tail settles and respects the same limits at 60 and 240 fps")
+{
+    const av::vm::AccessoryTailSpec spec{2.f, .25f, .2f, glm::radians(10.f), 0.f, 1. / 60, {0, 0, 0}};
+    const glm::vec3 forward{1, 0, 0};
+    const glm::vec3 plane{0, 0, 1};
+    const auto run = [&](int fps) {
+        av::vm::AccessoryTailState state;
+        std::vector<glm::vec3> samples;
+        bool moved = false;
+        for (int frame = 0; frame <= fps * 3; ++frame) {
+            const auto t = double(frame) / fps;
+            const auto slide = 3.f * static_cast<float>(std::min({t, 1. - t, .25}));
+            const auto direction = av::vm::step_accessory_tail(state, spec,
+                {0, t > 1. ? 0.f : slide, 0}, forward, t, {0, 0, 0}, {1, 0, 0, 0}, plane, {});
+            CHECK(glm::dot(direction, forward) >= std::cos(spec.angle) - 1e-5f);
+            CHECK(std::abs(direction.z) < 1e-5f);
+            moved |= std::abs(direction.y) > .01f;
+            if (frame % (fps / 60) == 0) samples.push_back(direction);
+        }
+        CHECK(moved);
+        CHECK(glm::length(samples.back() - forward) < 1e-4f);
+        return samples;
+    };
+    const av::vm::AccessoryPlane contact{{0, -.1f, 0}, {0, 1, 0}};
+    const auto constrained = av::vm::constrain_accessory_tail(spec, {2, -1, 0}, {0, 0, 0},
+        forward, plane, std::span(&contact, 1));
+    CHECK(glm::length(constrained) == doctest::Approx(1.f));
+    CHECK(constrained.y * spec.length == doctest::Approx(-.1f));
+    const auto slow = run(60);
+    const auto fast = run(240);
+    REQUIRE(slow.size() == fast.size());
+    for (std::size_t i = 0; i < slow.size(); ++i)
+        CHECK(glm::length(slow[i] - fast[i]) < 1e-4f);
+}
+
 TEST_CASE("kayo 1p arm bone map preserves hardware bones at bind pose")
 {
     const nlohmann::json source_spec = {
@@ -1843,7 +2030,7 @@ TEST_CASE("collection sights route by skin and gun")
     CHECK(kuronami.variant == "black-red");
     CHECK(kuronami.reticle_texture == "aim-viewmodel/kuronami-reflex-reticle.png");
     // No standalone Kuronami White or Purple sight pack ships.
-    CHECK(route("viewmodel", "kuronami-vandal-white", "", true).device == Device::red_dot);
+    CHECK(route("viewmodel", "kuronami-vandal-unshipped", "", true).device == Device::red_dot);
     CHECK(route("viewmodel", "kuronami-vandal-white", "", true).reticle);
 
     const auto primordium = route("viewmodel", "primordium-vandal-cobalt", "", true);
@@ -1888,6 +2075,9 @@ TEST_CASE("Collection and registry ADS skins resolve to shipped sight variants")
         {"gaia-vandal-orange", "gaia-reflex-orange"},
         {"gaia-vandal-blue", "gaia-reflex-blue"},
         {"gaia-s-vengeance-vandal-standard", "gaia-reflex-white"},
+        {"gaia-s-vengeance-vandal-v1", "gaia-reflex-blue"},
+        {"gaia-s-vengeance-vandal-v2", "gaia-reflex-green"},
+        {"gaia-s-vengeance-vandal-v3", "gaia-reflex-orange"},
         {"prime-vandal", "prime-reflex-standard"},
         {"prime-vandal-standard", "prime-reflex-standard"},
         {"prime-vandal-blue", "prime-reflex-blue"},
@@ -1895,15 +2085,26 @@ TEST_CASE("Collection and registry ADS skins resolve to shipped sight variants")
         {"prime-vandal-yellow", "prime-reflex-yellow"},
         {"prime-guardian", "prime-reflex-standard"},
         {"prime-guardian-standard", "prime-reflex-standard"},
+        {"prime-guardian-orange", "prime-reflex-orange"},
+        {"prime-guardian-blue", "prime-reflex-blue"},
+        {"prime-guardian-yellow", "prime-reflex-yellow"},
         {"rogue-vandal", "rogue-reflex-standard"},
         {"rogue-vandal-standard", "rogue-reflex-standard"},
+        {"rogue-vandal-v1", "rogue-reflex-v1"},
+        {"rogue-vandal-v2", "rogue-reflex-v2"},
+        {"rogue-vandal-v3", "rogue-reflex-v3"},
         {"rogue-vandal-white", "rogue-reflex-white"},
         {"evori-vandal-pink", "evori-reflex-pink"},
         {"primordium-vandal", "primordium-reflex-base"},
         {"primordium-vandal-standard", "primordium-reflex-base"},
         {"primordium-vandal-cobalt", "primordium-reflex-cobalt"},
+        {"primordium-vandal-v1", "primordium-reflex-venom"},
+        {"primordium-vandal-v2", "primordium-reflex-cobalt"},
+        {"primordium-vandal-v3", "primordium-reflex-gold"},
         {"kuronami-vandal-standard", "kuronami-reflex-standard"},
         {"kuronami-vandal-black-red", "kuronami-reflex-black-red"},
+        {"kuronami-vandal-purple", "kuronami-reflex-purple"},
+        {"kuronami-vandal-white", "kuronami-reflex-white"},
         {"blackthorn-vandal-standard", "blackthorn-reflex-standard"},
         {"blackthorn-vandal-gold", "blackthorn-reflex-gold"},
         {"blackthorn-vandal-blue", "blackthorn-reflex-blue"},
@@ -1914,11 +2115,17 @@ TEST_CASE("Collection and registry ADS skins resolve to shipped sight variants")
         {"champions-vandal-mvp", "champions-2021-reflex"},
         {"oni-phantom", "oni-reflex"},
         {"oni-phantom-standard", "oni-reflex"},
+        {"oni-phantom-black", "oni-reflex-black"},
+        {"oni-phantom-green", "oni-reflex-green"},
+        {"oni-phantom-white", "oni-reflex-white"},
         {"mystbloom-phantom", "mystbloom-reflex"},
         {"mystbloom-phantom-standard", "mystbloom-reflex"},
         {"mystbloom-phantom-blue", "mystbloom-reflex-blue"},
         {"mystbloom-phantom-orange", "mystbloom-reflex-orange"},
         {"mystbloom-phantom-purple", "mystbloom-reflex-purple"},
+        {"mystbloom-phantom-v1", "mystbloom-reflex-blue"},
+        {"mystbloom-phantom-v2", "mystbloom-reflex-orange"},
+        {"mystbloom-phantom-v3", "mystbloom-reflex-purple"},
     };
     const auto packs = av::sight::device_packs();
     const auto check_skin = [&](std::string_view weapon, std::string_view skin) {
@@ -1965,6 +2172,67 @@ TEST_CASE("Collection and registry ADS skins resolve to shipped sight variants")
     CHECK(pack_id(route("phantom", "mystbloom-phantom-unshipped", "", true)) == "reddot");
     CHECK(av::sight::skin_sight("vandal", "kuronami-vandal-standard").device ==
           av::sight::Device::kuronami);
+}
+
+
+TEST_CASE("Every registered chroma of a gun with a custom sight keeps that sight family")
+{
+    using av::sight::Device;
+    using av::sight::route;
+    const auto check_chroma = [](std::string_view weapon, std::string_view family,
+                                 std::string_view id) {
+        const auto standard = route(weapon, family, "", true);
+        if (standard.device == Device::none || standard.device == Device::red_dot) return;
+        CAPTURE(id);
+        CHECK(route(weapon, id, "", true).device == standard.device);
+    };
+    const std::filesystem::path root = AV_TEST_SOURCE_ROOT;
+    for (const auto& data : {root / "data", root / "private/data"}) {
+        const auto file = data / "skins/registry.json";
+        if (!std::filesystem::is_regular_file(file)) continue;
+        const auto registry = av::read_json(file);
+        for (const auto& entry : registry.at("skins")) {
+            const auto weapon = entry.at("weapon").get<std::string>();
+            if (weapon == "melee") continue;
+            const auto family = entry.at("family").get<std::string>();
+            for (const auto& variant : entry.at("variants")) {
+                check_chroma(weapon, family, variant.at("id").get<std::string>());
+            }
+        }
+    }
+    // Gun additions from the 0.3.2 chroma audit, including the new CYRAX family.
+    struct Addition {
+        std::string_view weapon;
+        std::string_view family;
+        std::initializer_list<std::string_view> chromas;
+    };
+    const Addition additions[] = {
+        {"sheriff", "singularity-sheriff", {"blue", "red", "purple"}},
+        {"phantom", "rgx-11z-pro-phantom", {"v2"}},
+        {"vandal", "dolmir-s-revenge-vandal", {"v1", "v2"}},
+        {"phantom", "blastx-phantom", {"v1", "v2", "v3"}},
+        {"phantom", "helix-phantom", {"v1", "v2", "v3"}},
+        {"phantom", "recon-phantom", {"v1", "v2", "v3"}},
+        {"vandal", "prime-vandal", {"orange", "blue", "yellow"}},
+        {"phantom", "mystbloom-phantom", {"v1", "v2", "v3"}},
+        {"phantom", "oni-phantom", {"black", "green", "white"}},
+        {"sheriff", "kuronami-sheriff", {"v1", "v2", "v3"}},
+        {"ghost", "phaseguard-ghost", {"v1", "v2", "v3"}},
+        {"operator", "rogue-operator", {"v1", "v2", "v3"}},
+        {"vandal", "solarstride-vandal", {"v1", "v2", "v3"}},
+        {"vandal", "rogue-vandal", {"v1", "v2", "v3"}},
+        {"guardian", "prime-guardian", {"orange", "blue", "yellow"}},
+        {"vandal", "singularity-vandal", {"v1", "v2", "v3"}},
+        {"bandit", "aeris-bandit", {"v1", "v2", "v3"}},
+        {"bandit", "rogue-bandit", {"v1", "v2", "v3"}},
+        {"bandit", "reaver-bandit", {"v1", "v2", "v3"}},
+        {"vandal", "cyrax-vandal", {"standard", "v1", "v2", "v3"}},
+    };
+    for (const auto& [weapon, family, chromas] : additions) {
+        for (const auto chroma : chromas) {
+            check_chroma(weapon, family, std::string{family} + "-" + std::string{chroma});
+        }
+    }
 }
 
 TEST_CASE("Primordium Vandal and shared Vandals expose inspect and Primordium sight textures")
@@ -3101,6 +3369,24 @@ TEST_CASE("viewmodel ADS during the draw clip reaches the ADS placement")
 }
 
 namespace {
+struct RestoreEnvironment {
+    std::string name;
+    bool existed{};
+    std::string value;
+    explicit RestoreEnvironment(const char* key) : name(key)
+    {
+        if (const char* current = std::getenv(key)) {
+            existed = true;
+            value = current;
+        }
+    }
+    ~RestoreEnvironment()
+    {
+        _putenv_s(name.c_str(), existed ? value.c_str() : "");
+    }
+    void clear() { _putenv_s(name.c_str(), ""); }
+};
+
 std::vector<std::byte> viewmodel_test_quad(float half_size, float z_cm)
 {
     std::vector<std::byte> bytes(4 * 40 + 12);
@@ -3244,31 +3530,36 @@ TEST_CASE("optional gun buddy selections preserve weapon rendering")
         D3D11_SDK_VERSION, &gpu, nullptr, &context)));
     const auto dir = std::filesystem::path(AV_TEST_SCRATCH) /
         ("buddy-test-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+    const auto buddy_dir = dir / "buddies";
     std::filesystem::create_directories(dir / "viewmodels");
-    std::filesystem::create_directories(dir / "buddies");
+    std::filesystem::create_directories(buddy_dir);
     const nlohmann::json materials = nlohmann::json::array({
         {{"name", "solid"}, {"unlitColor", {.08f, .35f, .42f}}, {"doubleSided", false}}
     });
     const auto path = write_viewmodel_test_pack(dir / "viewmodels", "buddy-test", materials, true);
     const auto quad = viewmodel_test_quad(20.f, -30.f);
-    nlohmann::json buddy = {
+    const nlohmann::json buddy = {
         {"mesh", {{"verts", 4}, {"tris", 2}}},
-        {"skeleton", {{"names", {"Root"}}, {"parents", {-1}},
-                      {"t", {0, 0, 0}}, {"q", {0, 0, 0, 1}}}},
-        {"offsets", {{"mesh", {0}}}},
-        {"materials", {{{"type", "glow"}, {"tint", {1, 0, 0}}}}}
+        {"skeleton", {{"names", {"Root", "Ring"}}, {"parents", {-1, 0}},
+                      {"t", {0, 0, 0, 0, 0, 0}}, {"q", {0, 0, 0, 1, 0, 0, 0, 1}}}},
+        {"offsets", {{"mesh.mesh", {0, quad.size()}}}},
     };
-    for (const char* id : {"immortal", "radiant"}) {
-        auto manifest = buddy;
-        if (std::string_view(id) == "radiant") manifest["offsets"]["mesh"] = {quad.size() + 1};
-        const auto json = manifest.dump();
-        const std::string stem = std::string("aim-viewmodel/gun-buddy-") + id;
-        av::assets::Pack pack;
-        pack.blobs.push_back({stem + ".json", {reinterpret_cast<const std::byte*>(json.data()),
-            reinterpret_cast<const std::byte*>(json.data() + json.size())}});
-        pack.blobs.push_back({stem + ".bin", quad});
-        av::assets::write_pack(dir / "buddies" / (std::string(id) + ".pack"), pack);
-    }
+    const nlohmann::json table{
+        {"limits", {{"swingDegrees", 80}, {"twistDegrees", 85}, {"angularDamping", 10},
+                    {"centerMetres", .025}, {"inertiaPerMass", {{.001, 0, 0}, {0, .001, 0}, {0, 0, .001}}}}},
+        {"skins", {{"buddy-test", {{"mesh", "fixture"}, {"parent", "Root"}, {"position", {0, 0, 0}},
+                                   {"rotation", {0, 0, 0, 1}}, {"scale", {1, 1, 1}}, {"materials", materials}}}}},
+        {"charms", {{"immortal", {{"mesh", "fixture"}, {"materials", materials}}},
+                    {"radiant", {{"mesh", "missing"}, {"materials", materials}}},
+                    {"aimval", {{"mesh", "fixture"}, {"materials", materials}}},
+                    {"riot-fist", {{"mesh", "fixture"}, {"materials", materials}}}}},
+    };
+    std::ofstream(buddy_dir / "mounts.json") << table;
+    std::ofstream(buddy_dir / "fixture.json") << buddy;
+    std::ofstream(buddy_dir / "fixture.bin", std::ios::binary)
+        .write(reinterpret_cast<const char*>(quad.data()), quad.size());
+    RestoreEnvironment saved_assets("AIMVAL_ASSETS");
+    REQUIRE(_putenv_s("AIMVAL_ASSETS", dir.string().c_str()) == 0);
     av::Viewmodel model(gpu.Get(), path, AV_TEST_SOURCE_ROOT, "buddy-test");
     av::ViewmodelInput input;
     model.prepare(input);
@@ -3300,6 +3591,8 @@ TEST_CASE("optional gun buddy selections preserve weapon rendering")
     };
     const auto baseline_primitives = primitives("none");
     CHECK(primitives("immortal") > baseline_primitives);
+    CHECK(primitives("aimval") > baseline_primitives);
+    CHECK(primitives("riot-fist") == baseline_primitives);
     CHECK(primitives("radiant") == baseline_primitives);
     CHECK(primitives("none") == baseline_primitives);
     CHECK(draw_viewmodel_center(gpu.Get(), context.Get(), model, input) == baseline);
@@ -3354,24 +3647,6 @@ TEST_CASE("Parity viewmodel packs load and render without error")
 }
 
 namespace {
-struct RestoreEnvironment {
-    std::string name;
-    bool existed{};
-    std::string value;
-    explicit RestoreEnvironment(const char* key) : name(key)
-    {
-        if (const char* current = std::getenv(key)) {
-            existed = true;
-            value = current;
-        }
-    }
-    ~RestoreEnvironment()
-    {
-        _putenv_s(name.c_str(), existed ? value.c_str() : "");
-    }
-    void clear() { _putenv_s(name.c_str(), ""); }
-};
-
 std::filesystem::path write_pin_scale_test_pack(const std::filesystem::path& dir, bool looping_idle = false)
 {
     const auto gun_mesh = viewmodel_test_quad(50.f, -50.f);

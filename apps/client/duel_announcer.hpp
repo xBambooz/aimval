@@ -25,6 +25,8 @@ public:
     void update(const av::net::Snapshot&, DrillAudio&);
     void kill(std::string_view mode, unsigned streak, bool enabled, DrillAudio&);
     void reset() noexcept;
+    // Leaves out the match starting line when another cue already marks the start.
+    void skip_start() noexcept { first_scene_ = true; }
     [[nodiscard]] unsigned requested(Event event) const noexcept
     {
         return requested_[static_cast<unsigned>(event)];

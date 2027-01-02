@@ -393,7 +393,7 @@ Rml::Context& RmlContext::context() const { return *impl_->ctx; }
 
 void RmlContext::suspend_clips() { impl_->clips.update(true); }
 
-void RmlContext::render(int width, int height)
+void RmlContext::render(int width, int height, const std::function<void()>& before_draw)
 {
     if (width <= 0 || height <= 0) {
         suspend_clips();
@@ -404,6 +404,7 @@ void RmlContext::render(int width, int height)
         context().SetDimensions(size);
     }
     context().Update();
+    if (before_draw) before_draw();
     impl_->clips.update(impl_->minimized);
     impl_->renderer.begin(width, height);
     context().Render();

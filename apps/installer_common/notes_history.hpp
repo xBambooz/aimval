@@ -121,7 +121,8 @@ inline void load_notes_page(const std::filesystem::path& directory, std::vector<
 // Each version starts with a "## <version>" heading. count == npos includes every remaining entry.
 inline std::string notes_history_text(const std::vector<NotesVersion>& entries,
                                       std::size_t first = 0,
-                                      std::size_t count = static_cast<std::size_t>(-1))
+                                      std::size_t count = static_cast<std::size_t>(-1),
+                                      std::string_view title_version = {})
 {
     std::string text;
     const auto available = entries.size() > first ? entries.size() - first : 0;
@@ -130,7 +131,7 @@ inline std::string notes_history_text(const std::vector<NotesVersion>& entries,
         const auto& entry = entries[i];
         if (entry.version.empty() || entry.notes.find_first_not_of(" \t\r\n") == std::string::npos) continue;
         if (!text.empty()) text += '\n';
-        text += "## " + entry.version + "\n";
+        if (i != 0 || entry.version != title_version) text += "## " + entry.version + "\n";
         text += entry.notes;
         if (text.back() != '\n') text += '\n';
     }

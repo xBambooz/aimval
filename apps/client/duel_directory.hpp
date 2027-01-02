@@ -8,6 +8,7 @@
 #include <format>
 #include <map>
 #include <set>
+#include <stop_token>
 #include <thread>
 #include <tuple>
 
@@ -65,6 +66,17 @@ inline json rooms(const json& input)
             json item{{"name", name}, {"map", map}, {"code", code}, {"arena", arena},
                       {"weapon", row.value("weapon", "")}, {"count", count},
                       {"capacity", capacity}, {"ping", -1}};
+            const auto player_hosted = row.find("playerHosted");
+            if (quick || (arena && code != "ARENA2") || row.value("modded", false) ||
+                (player_hosted != row.end() && *player_hosted == true)) {
+                item["playerHosted"] = true;
+                const auto country = row.find("country");
+                if (country != row.end() && country->is_string()) {
+                    const auto& code = country->get_ref<const std::string&>();
+                    if (code.size() == 2 && code != "XX" && code != "ZZ" &&
+                        code.find_first_not_of("ABCDEFGHIJKLMNOPQRSTUVWXYZ") == code.npos) item["country"] = code;
+                }
+            }
             if (hosted) {
                 item["mode"] = mode;
                 item["secondsLeft"] = number(row, "secondsLeft");
@@ -133,17 +145,36 @@ inline bool status(std::string_view bytes, std::string_view protocol = av::net::
         reply["tick"].is_number_unsigned();
 }
 
-// Owned by the single list worker.
+// The probe worker owns a copy of the cache until it finishes.
 struct Probes {
     using Clock = std::chrono::steady_clock;
     using Key = std::tuple<std::string, int, std::string>;
     struct Sample { Clock::time_point until; int ms; };
     std::map<Key, Sample> cache;
 
-    void measure(json& list)
+    static Key key(const json& row)
+    {
+        return {row.value("address", ""), number(row, "port"), row.value("version", "")};
+    }
+
+    void apply(json& list) const
+    {
+        const auto now = Clock::now();
+        for (auto& row : list) {
+            const auto it = cache.find(key(row));
+            row["ping"] = it != cache.end() && it->second.until > now && !row.value("offline", false)
+                ? it->second.ms : -1;
+        }
+    }
+
+    using Resolve = std::optional<av::net::UdpEndpoint> (*)(const std::string&, std::uint16_t,
+        std::stop_token, Clock::time_point);
+
+    void measure(json& list, std::stop_token stop = {}, Resolve resolve = nullptr)
     {
         using namespace std::chrono;
         using namespace av::net;
+        if (stop.stop_requested()) return;
         const auto now = Clock::now();
         std::erase_if(cache, [&](const auto& entry) { return entry.second.until <= now; });
         struct Pending { UdpEndpoint peer; Key key; Clock::time_point sent; };
@@ -152,33 +183,43 @@ struct Probes {
         std::array<char, maxDatagram> query{};
         constexpr std::string_view prefix = "AIMVAL_STATUS v1";
         std::ranges::copy(prefix, query.begin());
-        const auto key = [](const json& row) {
-            return Key{row.value("address", ""), number(row, "port"), row.value("version", "")};
-        };
+        const auto deadline = now + milliseconds(450);
+        const auto dns_deadline = now + milliseconds(150);
+        std::map<std::string, std::optional<std::uint32_t>> addresses;
         const auto official = std::ranges::find_if(list, [](const auto& row) {
             return row.at("code") == "ARENA2";
         });
         const auto official_host = official == list.end() ? "" : official->value("address", "");
+        int attempts = 0;
         for (const auto& row : list) {
-            if (pending.size() == 16) break;
+            if (attempts == 16 || stop.stop_requested() || Clock::now() >= deadline) break;
             if (row.value("offline", false)) continue;
             const auto endpoint = key(row);
             const auto& [host, port, protocol] = endpoint;
-            const bool official_endpoint = host == official_host || row.at("code") == "DMATCH";
+            const bool official_endpoint = !row.value("playerHosted", false) &&
+                (host == official_host || row.at("code") == "DMATCH");
             if (host.empty() || host.size() > 253 || port < 1 || port > 65535 || cache.contains(endpoint) ||
                 protocol.empty() ||
                 host.find_first_not_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789.-") != host.npos ||
                 (!official_endpoint && host.find_first_not_of("0123456789.") != host.npos)) continue;
+            ++attempts;
             cache[endpoint] = {now + seconds(std::max<std::size_t>(15, ((list.size() + 15) / 16) * 5)), -1};
             try {
-                const auto peer = UdpSocket::resolve(host.c_str(), static_cast<std::uint16_t>(port));
+                const auto game_port = static_cast<std::uint16_t>(port);
+                auto [it, inserted] = addresses.try_emplace(host);
+                if (inserted) {
+                    const auto peer = resolve ? resolve(host, game_port, stop, dns_deadline)
+                        : std::optional{UdpSocket::resolve(host.c_str(), game_port)};
+                    if (peer) it->second = peer->ipv4;
+                }
+                if (!it->second || stop.stop_requested() || Clock::now() >= deadline) continue;
+                const UdpEndpoint peer{*it->second, game_port};
                 const auto sent = Clock::now();
                 if (socket.send(peer, {query.data(), query.size()})) pending.push_back({peer, endpoint, sent});
             } catch (const std::exception&) {}
         }
         std::array<char, maxDatagram> buffer{};
-        const auto deadline = Clock::now() + milliseconds(450);
-        while (!pending.empty() && Clock::now() < deadline) {
+        while (!pending.empty() && !stop.stop_requested() && Clock::now() < deadline) {
             UdpEndpoint from{};
             const auto packet = socket.receive(buffer, from);
             if (!packet) {
@@ -193,10 +234,7 @@ struct Probes {
                 return true;
             });
         }
-        for (auto& row : list) {
-            if (const auto it = cache.find(key(row)); it != cache.end() && !row.value("offline", false))
-                row["ping"] = it->second.ms;
-        }
+        if (!stop.stop_requested()) apply(list);
     }
 };
 }

@@ -315,9 +315,11 @@ TEST_CASE("Drill scoreboard shows player stats, bots and session info")
     CHECK(player.self);
     CHECK(board.teams[1].name == "Bots");
     REQUIRE(board.teams[1].rows.size() == 3);
-    CHECK(board.teams[1].rows[0].loadout == "Alive");
-    CHECK_FALSE(board.teams[1].rows[1].alive);
-    CHECK(board.teams[1].rows[1].loadout == "Down");
+    CHECK(board.teams[1].rows[0].name == "Center");
+    CHECK_FALSE(board.teams[1].rows[0].alive);
+    CHECK(board.teams[1].rows[0].loadout == "Down");
+    CHECK(board.teams[1].rows[1].name == "Left");
+    CHECK(board.teams[1].rows[1].loadout == "Alive");
     const auto info = [&](std::string_view label) {
         for (const auto& entry : board.info)
             if (entry.label == label) return entry.value;

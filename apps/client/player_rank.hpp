@@ -33,6 +33,16 @@ inline constexpr std::array<PlayerRankIcon, 28> player_rank_icons{{
     return &player_rank_icons[tier];
 }
 
+// The rank palette also used by the shared RmlUi theme's es-rank colors.
+[[nodiscard]] constexpr std::uint32_t player_rank_color(unsigned tier)
+{
+    constexpr std::array<std::uint32_t, 8> colors{
+        0x8d8d8d, 0xc08552, 0xc9d2d6, 0xe8b84a, 0x3fb6c8, 0xc07fe6, 0x3fc07a, 0xe0475e};
+    if (tier == 27) return 0xffe08a;
+    if (tier >= 3 && tier < 27) return colors[(tier - 3) / 3];
+    return 0;
+}
+
 struct PlayerRankBounds {
     float x, y, width, height;
 };

@@ -84,7 +84,7 @@
 .directory-row button.es-quiet, .directory-row button.wide { padding: 0; text-align: left; }
 .directory-row button.es-primary { text-align: center; }
 .directory-row span.es-muted { white-space: normal; }
-.directory .server-list { max-height: 50vh; }
+.directory .server-list { flex: 1; min-height: 0; max-height: none; }
 .directory .outfit { margin: 12px 0; }
 .identity { position: relative; display: flex; align-items: center; gap: 12px; padding: 16px 18px; overflow: hidden; margin-bottom: 10px; }
 .identity .stripe { position: absolute; top: 0; bottom: 0; right: 5%; width: 27%; border-left-width: 90px; border-right-width: 26px; transform: skewX(-32deg); opacity: 0.28; }
@@ -125,6 +125,7 @@
 #duels .dh-title-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 8px; }
 #duels .dh-tools { display: flex; align-items: center; gap: 6px; flex: 0 0 auto; }
 #duels .dh-small { box-sizing: border-box; height: 28px; line-height: 26px; padding: 0 10px; font-size: 13px; white-space: nowrap; }
+#duels .dh-small.es-icon-control { width: 36px; padding: 0; }
 #duels .dh-account { display: flex; align-items: center; gap: 8px; min-height: 28px; }
 #duels .dh-account-name { flex: 1 1 0; min-width: 0; overflow: hidden; white-space: nowrap; }
 #duels .dh-field { display: flex; align-items: center; gap: 8px; margin-bottom: 6px; }

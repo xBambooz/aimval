@@ -16,12 +16,23 @@ struct LauncherHeaderLayout {
     bool show_channel;
     int logs_left;
     int discord_left;
+    int logs_top;
+    int account_left;
+    int account_top;
+    int account_width;
 };
 
-inline LauncherHeaderLayout launcher_header_layout(bool show_channel, bool show_discord) {
+inline LauncherHeaderLayout launcher_header_layout(bool show_channel, bool show_discord,
+                                                    bool versioned = false) {
     const int right = show_channel ? 402 : 506;
-    return {show_channel, right - (show_channel && show_discord ? 140 : 96),
-            right - (show_channel ? 36 : 140)};
+    const int logs = right - (show_channel && show_discord ? 140 : 96);
+    const int discord = right - (show_channel ? 36 : 140);
+    const int account_width = show_channel ? 80 : 160;
+    const bool logs_below = versioned && show_channel;
+    const int account_right = versioned ? (logs_below ? 402 : 506) :
+        (show_channel || !show_discord ? logs : discord) - 8;
+    return {show_channel, logs_below ? 410 : logs, discord, logs_below ? 79 : 20,
+            account_right - account_width, versioned ? 79 : 20, account_width};
 }
 
 struct ChannelRowStyle {

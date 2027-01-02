@@ -29,13 +29,18 @@ struct CrosshairInput {
     bool hit{};
 };
 
+enum class CrosshairLayer { plain, line_outline };
+
 struct CrosshairRect {
     std::array<float, 4> bounds;
     std::array<float, 4> color;
+    CrosshairLayer layer{};
 };
 
 [[nodiscard]] std::vector<CrosshairRect> crosshair_rects(const nlohmann::json& profile,
                                                          const CrosshairInput& input);
+[[nodiscard]] std::vector<CrosshairRect> crosshair_draw_rects(const nlohmann::json& profile,
+                                                              const CrosshairInput& input);
 [[nodiscard]] bool sniper_scope(std::wstring_view id);
 
 class Crosshair {

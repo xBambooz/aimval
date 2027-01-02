@@ -11,30 +11,30 @@
 
 namespace aimval {
 namespace fs = std::filesystem;
-namespace {
 
-bool has_viewmodel_pack(const fs::path& data_root, std::string_view skin_id)
+fs::path collection_model_pack(const fs::path& data_root, std::string_view weapon, std::string_view skin_id)
 {
-    if (skin_id.empty()) {
-        return false;
-    }
-    const auto has_pack = [&](const std::string& stem) {
+    if (skin_id == "default") skin_id = weapon == "melee" ? "knife" : weapon;
+    if (skin_id.empty() || skin_id.size() > 64 ||
+        skin_id.find_first_not_of("abcdefghijklmnopqrstuvwxyz0123456789_-") != skin_id.npos) return {};
+    const auto find_pack = [&](const std::string& stem) -> fs::path {
         const auto file = fs::path("viewmodels") / (stem + ".pack");
         for (auto dir = data_root; !dir.empty(); dir = dir.parent_path()) {
             std::error_code ec;
-            if (fs::is_regular_file(av::pack_root(dir) / file, ec) ||
-                av::FileLayers::from_content(dir).resolve(fs::path("content") / file)) {
-                return true;
-            }
+            const auto pack = av::pack_root(dir) / file;
+            if (fs::is_regular_file(pack, ec)) return pack;
+            if (const auto local = av::FileLayers::from_content(dir).resolve(fs::path("content") / file))
+                return *local;
             if (dir == dir.root_path()) break;
         }
-        return false;
+        return {};
     };
     const auto stem = std::string(av::skin::pack_alias(skin_id));
-    return has_pack(stem) || (av::skin::has_full_standard_pack(stem) &&
-                             has_pack(stem + std::string(av::skin::standard_suffix)));
-}
-
+    if (av::skin::has_full_standard_pack(stem)) {
+        auto full = find_pack(stem + std::string(av::skin::standard_suffix));
+        if (!full.empty()) return full;
+    }
+    return find_pack(stem);
 }
 
 // Port: open-aim app/collection.js:12-77 and app/agent-picker.js:10-18 @f74986c.
@@ -63,7 +63,8 @@ CollectionCatalog CollectionCatalog::load(const fs::path& data_root)
                 break;
             }
         }
-        item.has_pack = has_viewmodel_pack(data_root, item.id);
+        item.preview_pack = collection_model_pack(data_root, weapon.id, item.id);
+        item.has_pack = !item.preview_pack.empty();
         weapon.skins.push_back(std::move(item));
     };
 
@@ -224,7 +225,8 @@ CollectionCatalog CollectionCatalog::load(const fs::path& data_root)
                         if (std::ranges::any_of(it->skins, [&](const SkinItem& s) { return s.matches(id); })) {
                             continue;
                         }
-                        if (!has_viewmodel_pack(data_root, id)) {
+                        if (family != "ruined-king-blade" &&
+                            collection_model_pack(data_root, weapon_id, id).empty()) {
                             continue;
                         }
                         SkinItem item;
@@ -265,8 +267,17 @@ CollectionCatalog CollectionCatalog::load(const fs::path& data_root)
         }
     }
 
+    for (const auto& group : av::sim::buy_groups()) {
+        for (const auto id : group.items) {
+            if (!av::sim::buy_is_gun(id) || catalog.find_weapon(id) ||
+                collection_model_pack(data_root, id, "default").empty()) continue;
+            const auto label = av::sim::buy_name(id);
+            make_weapon(std::string(id), label, "default", {{"default", label, "", "", ""}});
+        }
+    }
     std::erase_if(catalog.weapons, [](const WeaponCollection& weapon) {
-        return weapon.skins.size() == 1 && weapon.skins.front().id == "default";
+        return weapon.skins.size() == 1 && weapon.skins.front().id == "default" &&
+            !weapon.skins.front().has_pack;
     });
 
     catalog.agents = {

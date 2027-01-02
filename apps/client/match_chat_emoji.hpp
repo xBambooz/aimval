@@ -84,6 +84,6 @@ inline void append_chat_display(std::string& display, std::string_view input,
 }
 
 [[nodiscard]] ChatEmojiGlyphs build_chat_emoji_atlas(ImFontAtlas& atlas, ImFont& font,
-    float size, const std::filesystem::path& emoji_font);
+    float size, const std::filesystem::path& emoji_font, ImFont* name_font = nullptr);
 
 } // namespace aimval

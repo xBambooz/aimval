@@ -46,7 +46,11 @@
         { "entry": "copy_ps", "profile": "ps_5_0" },
         { "entry": "sky_ps", "profile": "ps_5_0" },
         { "entry": "decode_ps", "profile": "ps_5_0" },
-        { "entry": "shadow_ps", "profile": "ps_5_0" }
+        { "entry": "shadow_ps", "profile": "ps_5_0" },
+        { "entry": "range_scoreboard_vs", "profile": "vs_5_0" },
+        { "entry": "range_scoreboard_lcd_ps", "profile": "ps_5_0" },
+        { "entry": "range_scoreboard_label_ps", "profile": "ps_5_0" },
+        { "entry": "range_scoreboard_digit_ps", "profile": "ps_5_0" }
       ]
     },
     {

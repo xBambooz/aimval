@@ -23,6 +23,7 @@
 #include "map_pvs.hpp"
 #include "map_visibility.hpp"
 #include "av/render/render_mt/render_jobs.hpp"
+#include "map_scoreboard.hpp"
 #include "map_vfx.hpp"
 #include <engine/render/src/shadow_cascades.hpp>
 
@@ -865,6 +866,7 @@ struct StaticMap::Impl {
     ComPtr<ID3D11BlendState> vfx_premultiplied;
     std::map<std::string, ComPtr<ID3D11ShaderResourceView>> vfx_textures;
     std::vector<std::array<ID3D11ShaderResourceView*, 4>> vfx_views;
+    std::unique_ptr<map_detail::RangeScoreboard> range_scoreboard;
 };
 
 StaticMap::Impl::Impl(ID3D11Device* dev, const std::filesystem::path& path,
@@ -991,6 +993,14 @@ StaticMap::Impl::Impl(ID3D11Device* dev, const std::filesystem::path& path,
     }
     ib = make_buffer(dev, D3D11_BIND_INDEX_BUFFER, geometry.indices.size() * sizeof(unsigned),
                      geometry.indices.data());
+    if (id == "range") {
+        range_scoreboard = map_detail::RangeScoreboard::try_create(
+            dev, pack, path,
+            [](const char* entry, const char* profile) { return compile(entry, profile); },
+            [dev, &decoder](const assets::Texture& texture, bool srgb) {
+                return upload(dev, texture, srgb, &decoder);
+            });
+    }
 }
 
 
@@ -1177,6 +1187,13 @@ void StaticMap::set_doors(std::span<const MapDoorTransform> doors)
 void StaticMap::set_render_jobs(render_mt::RenderJobPool* pool)
 {
     impl_->jobs = pool;
+}
+
+void StaticMap::set_range_scoreboard(int score, int remaining)
+{
+    if (impl_->range_scoreboard) {
+        impl_->range_scoreboard->set_counts(score, remaining);
+    }
 }
 
 ID3D11Texture2D* StaticMap::world_depth() const
@@ -1923,6 +1940,13 @@ MapDrawStats StaticMap::draw(ID3D11DeviceContext* context, ID3D11RenderTargetVie
                                            static_cast<float>(m.target.samples), 0},
                    video.map_vfx_density);
         if (profiler) profiler->end_pass(context);
+    }
+    if (m.range_scoreboard) {
+        context->OMSetRenderTargets(1, &render_target, m.target.dsv.Get());
+        viewport(context, w, h);
+        m.range_scoreboard->draw(context, m.raster[0][0].Get(), m.depth[1].Get(),
+                                 m.blend[0].Get(), m.blend[1].Get(), m.source_blend[1].Get(),
+                                 m.linear_clamp, m.linear_wrap);
     }
     ID3D11ShaderResourceView* unbind[5]{};
     context->PSSetShaderResources(10, 5, unbind);

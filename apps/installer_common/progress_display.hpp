@@ -1,6 +1,7 @@
 ﻿#pragma once
 
 #include <algorithm>
+#include <cmath>
 #include <cstdint>
 #include <sstream>
 #include <string>
@@ -54,6 +55,25 @@ struct PreparationProgress {
         label += L"\n" + std::to_wstring(ready) + (ready == 1 ? L" file ready" : L" files ready");
         if (!file.empty()) label += (working ? L"    Working on " : L"    Finished ") + file;
         return label;
+    }
+};
+
+// Critically damped: a new target keeps the current position and speed, and it never overshoots.
+struct Glide {
+    double value{}, target{}, speed{};
+
+    void set(double to) { *this = {to, to, 0}; }
+    bool moving() const { return value != target; }
+
+    // tolerance is the distance that counts as arrived.
+    void step(double seconds, double response, double tolerance) {
+        const double rate = 2 * 3.14159265358979 / response;
+        const double away = value - target;
+        const double push = (speed + rate * away) * seconds;
+        const double decay = std::exp(-rate * seconds);
+        value = target + (away + push) * decay;
+        speed = (speed - rate * push) * decay;
+        if (std::abs(value - target) < tolerance && std::abs(speed) < tolerance * rate) set(target);
     }
 };
 

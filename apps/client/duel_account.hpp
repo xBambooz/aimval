@@ -4,8 +4,10 @@
 #include <algorithm>
 #include <chrono>
 #include <future>
+#include <numeric>
 #include <set>
 #include <string>
+#include <vector>
 
 namespace aimval {
 inline bool account_hex(std::string_view value, std::size_t length)
@@ -81,13 +83,44 @@ inline std::string previous_season(std::string_view period, const nlohmann::json
     return previous;
 }
 
+inline bool is_own_standing(const nlohmann::json& row, std::string_view discord_id)
+{
+    return !discord_id.empty() && row.value("discordId", "") == discord_id;
+}
+
+inline double standings_headshot_rate(const nlohmann::json& row)
+{
+    const auto hits = row.at("hits").get<std::uint64_t>();
+    return hits ? row.at("headshots").get<double>() / static_cast<double>(hits) : -1.0;
+}
+
+inline std::vector<int> standings_order(const nlohmann::json& rows, const std::string& key, bool descending)
+{
+    std::vector<int> order(rows.is_array() ? std::min<std::size_t>(rows.size(), 100) : 0);
+    std::iota(order.begin(), order.end(), 0);
+    std::stable_sort(order.begin(), order.end(), [&](int lhs, int rhs) {
+        const auto before = [descending](const auto& left, const auto& right) {
+            return descending ? right < left : left < right;
+        };
+        if (key == "place") return before(lhs, rhs);
+        const auto& left = rows[lhs];
+        const auto& right = rows[rhs];
+        if (key == "headshots") {
+            const auto l = standings_headshot_rate(left), r = standings_headshot_rate(right);
+            return (l < 0) != (r < 0) ? l >= 0 : before(l, r);
+        }
+        return before(left.at(key), right.at(key));
+    });
+    return order;
+}
+
 struct DuelAccount {
     using Json = nlohmann::json;
     using Clock = std::chrono::steady_clock;
     enum class Page { servers, standings, owner, player };
     Page page = Page::servers;
     Json owner, options, draft, board, player;
-    std::string period, previous, player_id, key, operation, message;
+    std::string period, current_period, previous, player_id, key, operation, message;
     std::wstring endpoint;
     Clock::time_point expires{}, next_poll{};
     bool canceled{};

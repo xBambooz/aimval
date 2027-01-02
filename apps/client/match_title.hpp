@@ -7,7 +7,7 @@ namespace aimval {
 
 enum class MatchTitleKind {
     none, spectator, reconnecting, loading_results, connection_lost, connecting,
-    challenge_received, challenge_sent, duels, waiting, loading_map, respawning,
+    challenge_received, challenge_sent, duels, waiting, afk, loading_map, respawning,
     spawn_protection, resuming, paused, map_failed, map_queued, flag, skip_vote,
     buy_refused, covers_drop, duel, waves_cleared, next_group, first_wave,
     next_wave, wave

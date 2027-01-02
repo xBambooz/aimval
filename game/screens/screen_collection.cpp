@@ -1,8 +1,10 @@
 #include "player_screens.hpp"
 #include "equipment_icons.hpp"
 #include "duel_preview.hpp"
+#include "av/core/buddies.hpp"
 #include "av/core/file_layers.hpp"
 #include "av/core/json.hpp"
+#include "av/core/log.hpp"
 
 #include <RmlUi/Core.h>
 
@@ -27,6 +29,11 @@ std::string resolve_key_label(const nlohmann::json& binds, std::string_view acti
         }
     }
     return "Unbound";
+}
+
+std::string chroma_asset(std::string_view weapon, std::string_view skin)
+{
+    return std::format("ui/menu/collection/{}--{}-chroma.png", weapon, skin);
 }
 
 }
@@ -58,9 +65,14 @@ void PlayerScreens::update_home_loadout()
             if (std::ranges::none_of(families, [&](const auto* family) {
                     return item.family.empty() ? family->id == item.id : family->family == item.family;
                 })) families.push_back(&item);
-            if (skin->family.empty() || item.family != skin->family || item.swatch.empty()) continue;
-            swatches += std::format("<button class='home-swatch {}' action='home-equip' value='{}' style='background-color:{}' aria-label='{}'></button>",
-                item.id == skin->id ? "es-red-line" : "es-line", markup(item.id), markup(item.swatch), markup(item.variant));
+            if (skin->family.empty() || item.family != skin->family) continue;
+            const auto chroma = chroma_asset(weapon->id, item.id);
+            const bool image = ui_.has_asset(chroma);
+            if (!image && item.swatch.empty()) continue;
+            swatches += std::format("<button class='home-swatch {}' action='home-equip' value='{}' style='{}' aria-label='{}'>{}</button>",
+                item.id == skin->id ? "es-red-line" : "es-line", markup(item.id),
+                item.swatch.empty() ? std::string{} : "background-color:" + markup(item.swatch),
+                markup(item.variant), image ? std::format("<img src='/{}' aria-hidden='true'/>", markup(chroma)) : std::string{});
         }
         if (!swatches.empty()) content += "<div class='home-swatches'>" + swatches + "</div>";
         content += "</div>";
@@ -100,15 +112,47 @@ void PlayerScreens::update_home_loadout()
         "<button class='es-control' action='collection'>Open collection</button>" + cycling + "</div>");
 }
 
+void PlayerScreens::check_home_chromas()
+{
+    const auto tab = collection_tab_;
+    const auto selections = menus_.ui_prefs_.skins;
+    std::size_t images = 0, fallback_swatches = 0;
+    for (const auto& weapon : catalog_.weapons) {
+        collection_tab_ = weapon.id;
+        for (const auto& skin : weapon.skins) {
+            if (skin.family.empty()) continue;
+            const auto asset = chroma_asset(weapon.id, skin.id);
+            const bool has_image = ui_.has_asset(asset);
+            if (!has_image && skin.swatch.empty()) continue;
+            menus_.ui_prefs_.equip_skin(weapon.id, skin.id);
+            update_home_loadout();
+            auto* selected = document_->QuerySelector(".home-swatch.es-red-line");
+            const auto* image = selected ? selected->QuerySelector("img") : nullptr;
+            if (!selected || selected->GetAttribute<Rml::String>("value", "") != skin.id ||
+                (has_image ? !image || image->GetAttribute<Rml::String>("src", "") != "/" + asset : image != nullptr))
+                throw std::runtime_error("Incorrect Home chroma: " + asset);
+            if (has_image) ++images;
+            else ++fallback_swatches;
+        }
+    }
+    collection_tab_ = tab;
+    menus_.ui_prefs_.skins = selections;
+    update_home_loadout();
+    if (!images) throw std::runtime_error("No Home chroma images found in the installed registry");
+    av::log(av::LogLevel::info, std::format("Verified {} Home chroma images and {} fallback swatches in the installed registry",
+                                           images, fallback_swatches));
+}
+
 void PlayerScreens::update_collection()
 {
-    const bool practice = menus_.return_to_ == Screen::pause;
+    const bool practice = menus_.match_collection() || menus_.return_to_ == Screen::pause;
     auto* strip = document_->GetElementById("col-tiles");
     const auto scroll = strip->GetScrollTop();
     const auto set_tiles = [&](const std::string& rml) {
         if (set_text_if_changed(*strip, rml)) strip->SetScrollTop(scroll);
     };
     document_->SetClass("collection-practice", practice);
+    document_->SetClass("collection-in-match", menus_.match_collection());
     for (const char* id : {"nav-creator", "nav-online", "nav-calibration", "nav-settings", "nav-quit"}) {
         if (auto* nav = document_->GetElementById(id)) {
             if (practice) nav->SetProperty("display", "none");
@@ -128,7 +172,7 @@ void PlayerScreens::update_collection()
             id, collection_tab_ == id ? "es-red-wash" : "", face(id, label));
     };
     for (const auto& weapon : catalog_.weapons) add_choice(weapon.id, weapon.label);
-    if (!practice) add_choice("agents", "Agents");
+    add_choice("agents", "Agents");
     add_choice("buddies", "Buddies");
     if (set_text_if_changed(*options, choices)) {
         const auto* weapon = catalog_.find_weapon(collection_tab_);
@@ -138,62 +182,69 @@ void PlayerScreens::update_collection()
     }
 
     if (collection_tab_ == "buddies") {
-        constexpr const char* weapons[] = {"ghost", "sheriff", "vandal", "phantom", "guardian", "operator"};
-        constexpr const char* ids[] = {"none", "immortal", "radiant"};
-        constexpr const char* names[] = {"None", "Immortal", "Radiant"};
-        if (collection_preview_id_ != "none" && collection_preview_id_ != "immortal" && collection_preview_id_ != "radiant")
-            collection_preview_id_ = "none";
-        const bool signed_in = workshop_session_ && workshop_session_->account_id && !workshop_session_->account_id->empty();
-        const auto equipped = signed_in ? av::workshop::equipped_buddy(*workshop_session_, menus_.ui_prefs_.buddy_selections, collection_buddy_weapon_) : "none";
+        document_->GetElementById("col-preview")->SetClass("has-model", false);
+        const auto* selected = av::find_buddy(collection_preview_id_);
+        if (!selected) {
+            selected = &av::buddies.front();
+            collection_preview_id_ = selected->id;
+        }
+        const auto& session = buddy_session();
+        const bool signed_in = session.account_id && !session.account_id->empty();
+        const auto equipped = equipped_buddy(collection_buddy_weapon_);
         std::string guns;
-        for (const auto* id : weapons) {
+        for (const auto id : av::workshop::buddy_weapons) {
             const auto* weapon = catalog_.find_weapon(id);
             guns += std::format("<button action='col-buddy-weapon' field='{}' class='col-variant-btn {}'>{}</button>", id,
                                 collection_buddy_weapon_ == id ? "es-primary" : "es-control", weapon ? t(weapon->label) : id);
         }
         std::string tiles;
-        for (int i = 0; i < 3; ++i) {
-            const bool unlocked = i == 0 || (signed_in && std::any_of(workshop_session_->buddies.begin(), workshop_session_->buddies.end(),
-                [&](const auto& award) { return award.id == ids[i]; }));
-            tiles += std::format("<button action='col-pick' field='{}' class='col-tile es-control {}'><span class='col-tile-name es-text'>{}</span><span class='col-tile-tag'>{}</span><span class='col-buddy-requirement es-muted'>{}</span></button>",
-                                 ids[i], collection_preview_id_ == ids[i] ? "es-red-line es-red-wash" : "es-line", names[i],
-                                 !unlocked ? t("Locked") : signed_in && equipped == ids[i] ? t("Equipped") : "",
-                                 i == 1 ? "Top 10, 30 players" : i == 2 ? "First place, 30 players" : "No buddy");
+        for (const auto& buddy : av::buddies) {
+            const bool unlocked = av::workshop::can_equip_buddy(session, buddy.id);
+            const auto image = std::format("ui/menu/collection/buddy-{}.png", buddy.id);
+            const auto status = !unlocked ? std::format("<span class='col-tile-tag es-muted'>{}</span>", t("Locked"))
+                : equipped == buddy.id ? std::format("<span class='col-tile-tag es-green'>{}</span>", t("Equipped")) : "";
+            tiles += std::format(
+                "<button action='col-pick' field='{}' class='col-tile col-skin-tile col-buddy-tile es-control {}'>"
+                "{}<div class='col-buddy-caption'><div class='col-tile-line'>"
+                "<span class='col-tile-name es-text'>{}</span>{}</div>{}</div></button>",
+                buddy.id, selected == &buddy ? "es-red-line es-red-wash" : "es-line",
+                ui_.has_asset(image) ? std::format("<div class='col-skin-art' style='decorator: image(/{} contain)'></div>", image)
+                                     : "<div class='col-skin-art'></div>",
+                t(buddy.name), status,
+                !unlocked && !buddy.requirement.empty()
+                    ? std::format("<div class='col-buddy-requirement es-muted'>{}</div>", t(buddy.requirement)) : "");
         }
-        const bool unlocked = collection_preview_id_ == "none" || (signed_in && std::any_of(workshop_session_->buddies.begin(), workshop_session_->buddies.end(),
-            [&](const auto& award) { return award.id == collection_preview_id_; }));
-        const char* name = collection_preview_id_ == "immortal" ? "Immortal" : collection_preview_id_ == "radiant" ? "Radiant" : "None";
-        set_text(document_, "col-title", "Buddies");
-        std::string preview_rml;
-        if (const auto* weapon = catalog_.find_weapon(collection_buddy_weapon_)) {
-            const auto skin_id = menus_.ui_prefs_.equipped_skin(weapon->id);
-            const auto skin = std::find_if(weapon->skins.begin(), weapon->skins.end(),
-                [&](const auto& item) { return item.matches(skin_id); });
-            const auto* preview = skin != weapon->skins.end() ? &*skin : weapon->skins.empty() ? nullptr : &weapon->skins.front();
-            if (preview && !preview->image_asset.empty() && ui_.has_asset(preview->image_asset.substr(1)))
-                preview_rml = std::format("<img class='col-hero' src='{}'/>", markup(preview->image_asset));
-            else if (preview)
-                preview_rml = std::format("<div class='col-fallback-card es-raised es-line'><h2 class='es-text'>{}</h2><span class='es-muted'>{}</span></div>", markup(preview->name), t(weapon->label));
+        const bool unlocked = av::workshop::can_equip_buddy(session, selected->id);
+        set_text(document_, "col-title", t("Buddies"));
+        const auto image = std::format("ui/menu/collection/buddy-{}.png", selected->id);
+        set_text(document_, "col-preview", ui_.has_asset(image)
+            ? std::format("<img class='col-hero' src='/{}'/>", image) : "");
+        const std::string_view rule = selected->id == "immortal"
+            ? "Immortal: top 10 in a ranked season with at least 30 players."
+            : selected->id == "radiant" ? "Radiant: first in a ranked season with at least 30 players."
+            : selected->requirement;
+        const auto detail = rule.empty() ? "" : std::format("<p class='col-buddy-rules es-muted'>{}</p>", t(rule));
+        if (!selected->selectable()) {
+            set_text(document_, "col-info", std::format("<h2>{}</h2>{}", t(selected->name), detail));
+            set_tiles(tiles);
+            return;
         }
-        set_text(document_, "col-preview", preview_rml);
-        const bool can_equip = signed_in && unlocked && equipped != collection_preview_id_;
-        const char* equip_label = !signed_in ? "Sign in" : !unlocked ? "Locked" : equipped == collection_preview_id_ ? "Equipped" : "Equip";
-        set_text(document_, "col-info", std::format(
-            "<h2>{}</h2><div class='col-variants'>{}</div><div class='col-actions'>"
-            "<button action='col-buddy-equip' class='col-equip {}' {}>{}</button>"
-            "<button action='col-buddy-all' class='col-equip es-control {}' {}>{}</button></div>"
-            "<p class='col-buddy-rules es-muted'>Immortal: top 10 in a ranked season with at least 30 players.<br/>"
-            "Radiant: first in a ranked season with at least 30 players.{}</p>",
-            t(name), guns,
+        const bool can_equip = unlocked && equipped != selected->id;
+        const char* equip_label = !unlocked ? (signed_in ? "Locked" : "Sign in") :
+            equipped == selected->id ? "Equipped" : "Equip";
+        const auto actions = std::format(
+            "<div class='col-actions'><button action='col-buddy-equip' class='col-equip {}' {}>{}</button>"
+            "<button action='col-buddy-all' class='col-equip es-control {}' {}>{}</button></div>",
             can_equip ? "es-primary" : "es-control col-buddy-disabled", can_equip ? "" : "disabled", t(equip_label),
-            signed_in && unlocked ? "" : "col-buddy-disabled",
-            signed_in && unlocked ? "" : "disabled", t("Apply to all"),
-            signed_in ? "" : "<br/>Sign in through Workshop to use earned buddies."));
+            unlocked ? "" : "col-buddy-disabled", unlocked ? "" : "disabled", t("Apply to all"));
+        set_text(document_, "col-info", std::format("<h2>{}</h2><div class='col-variants'>{}</div>{}{}",
+                                                   t(selected->name), guns, actions, detail));
         set_tiles(tiles);
         return;
     }
 
     if (collection_tab_ == "agents") {
+        document_->GetElementById("col-preview")->SetClass("has-model", false);
         const auto* current_agent = catalog_.find_agent(menus_.ui_prefs_.agent);
         const auto* preview_agent = catalog_.find_agent(collection_preview_id_);
         if (!preview_agent) {
@@ -295,7 +346,11 @@ void PlayerScreens::update_collection()
             swatch_style.empty() ? "" : std::format("<div class='col-swatch-bar es-line' style='{}'></div>", swatch_style),
             preview->variant.empty() ? t(weapon->label) : markup(preview->variant));
     }
-    set_text(document_, "col-preview", preview_rml);
+    auto* panel = document_->GetElementById("col-preview");
+    if (!document_->GetElementById("col-picture"))
+        panel->SetInnerRML("<collection-model id='col-model' aria-hidden='true'/>"
+                           "<div id='col-picture'></div>");
+    set_text_if_changed(*document_->GetElementById("col-picture"), preview_rml);
 
     std::string variants_rml;
     if (!preview->family.empty()) {
@@ -304,7 +359,7 @@ void PlayerScreens::update_collection()
                 continue;
             }
             const bool active = s.id == preview->id;
-            const auto chroma = "ui/menu/collection/" + weapon->id + "--" + s.id + "-chroma.png";
+            const auto chroma = chroma_asset(weapon->id, s.id);
             const bool image = ui_.has_asset(chroma);
             if (image || !s.swatch.empty()) {
                 variants_rml += std::format(
@@ -371,8 +426,10 @@ void PlayerScreens::update_collection()
         }
         std::string thumb;
         if (!shown->image_asset.empty() && ui_.has_asset(shown->image_asset.substr(1))) {
-            thumb = std::format("<div class='col-skin-art' style='decorator: image({} contain)'></div>",
-                                markup(shown->image_asset));
+            thumb = menus_.match_collection()
+                ? std::format("<div class='col-skin-art' data-collection-art='{}'></div>", markup(shown->image_asset))
+                : std::format("<div class='col-skin-art' style='decorator: image({} contain)'></div>",
+                              markup(shown->image_asset));
         } else {
             const std::string bar = !shown->swatch.empty()
                 ? std::format("<div class='col-swatch-bar es-line' style='background-color:{};'></div>",
@@ -408,17 +465,21 @@ bool PlayerScreens::handle_collection_action(const std::string& action, Rml::Ele
     if (action == "col-inspect-open" || action == "col-inspect-close") {
         const bool open = action == "col-inspect-open";
         document_->GetElementById("col-inspect")->SetClass("hidden", !open);
-        if (open) set_text(document_, "col-inspect-content", document_->GetElementById("col-preview")->GetInnerRML());
+        if (open) {
+            auto* art = document_->GetElementById("col-picture");
+            if (!art) art = document_->GetElementById("col-preview");
+            set_text(document_, "col-inspect-content", art->GetInnerRML());
+        }
         return true;
     }
     if (action == "col-buddy-weapon") {
-        for (const auto* id : {"ghost", "sheriff", "vandal", "phantom", "guardian", "operator"}) {
+        for (const auto id : av::workshop::buddy_weapons) {
             if (field == id) { collection_buddy_weapon_ = field; return true; }
         }
         return false;
     }
-    if ((action == "col-buddy-equip" || action == "col-buddy-all") && collection_tab_ == "buddies" && workshop_session_) {
-        if (av::workshop::equip_buddy(*workshop_session_, menus_.ui_prefs_.buddy_selections, collection_buddy_weapon_, collection_preview_id_, action == "col-buddy-all"))
+    if ((action == "col-buddy-equip" || action == "col-buddy-all") && collection_tab_ == "buddies") {
+        if (av::workshop::equip_buddy(buddy_session(), menus_.ui_prefs_.buddy_selections, collection_buddy_weapon_, collection_preview_id_, action == "col-buddy-all"))
             menus_.save_ui_prefs();
         return true;
     }
@@ -427,8 +488,8 @@ bool PlayerScreens::handle_collection_action(const std::string& action, Rml::Ele
         return true;
     }
     if (action == "col-equip" && !field.empty()) {
-        if (menus_.return_to_ == Screen::pause) {
-            const auto failure = t("Could not load skin in practice.");
+        if (menus_.match_collection() || menus_.return_to_ == Screen::pause) {
+            const auto failure = t("Could not load skin.");
             if (!menus_.try_practice_skin || !menus_.try_practice_skin(collection_tab_, field, failure))
                 menus_.error(failure);
         } else {
@@ -437,9 +498,12 @@ bool PlayerScreens::handle_collection_action(const std::string& action, Rml::Ele
         return true;
     }
     if (action == "col-equip-agent" && !field.empty()) {
-        if (menus_.return_to_ == Screen::pause) return true;
-        menus_.ui_prefs_.agent = field;
-        menus_.save_ui_prefs();
+        if (menus_.ui_prefs_.agent != field) {
+            menus_.ui_prefs_.agent = field;
+            menus_.save_ui_prefs();
+            if ((menus_.match_collection() || menus_.return_to_ == Screen::pause) && menus_.match_collection_agent)
+                menus_.match_collection_agent(field);
+        }
         return true;
     }
     return false;

@@ -1,6 +1,6 @@
 #pragma once
 
-#include "chat_color.hpp"
+#include "name_gradient.hpp"
 
 // Duel lobby chat as the client keeps it. The lobby service sends the `chat` lines newer than the
 // `chatSince` cursor in every party response; absorb() moves them out of the response (so the
@@ -82,6 +82,7 @@ public:
                 connected_ = empty_live_match;
             }
         }
+        gradients_ = read_name_gradients(response, "chatNameStyles", "chatNameMotion");
         max_length_ = number(response, "chatMax");
         const auto node = response.find("chat");
         if (node == response.end()) {
@@ -147,7 +148,13 @@ public:
         max_length_ = 0;
     }
 
-    void disconnected() { connected_ = false; }
+    void disconnected() { connected_ = false; gradients_.clear(); }
+
+    [[nodiscard]] NameGradient gradient(std::string_view sender) const
+    {
+        const auto it = gradients_.find(sender);
+        return it == gradients_.end() ? NameGradient{} : it->second;
+    }
 
     bool muted(const std::string& sender) const { return muted_.contains(sender); }
 
@@ -168,6 +175,7 @@ public:
 
 private:
     std::unordered_set<std::string> muted_;
+    NameGradients gradients_;
     // Service data is untrusted, so a field of the wrong type reads as empty.
     static int number(const nlohmann::json& object, const char* key)
     {

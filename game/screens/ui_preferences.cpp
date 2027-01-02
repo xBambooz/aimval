@@ -77,6 +77,9 @@ UiPreferences load_ui_preferences(const fs::path& path)
         if (const auto it = doc.find("theme"); it != doc.end() && it->is_string()) {
             prefs.theme = it->get<std::string>();
         }
+        if (const auto it = doc.find("crosshairBackground"); it != doc.end() && it->is_string()) {
+            prefs.crosshair_background = it->get<std::string>();
+        }
         if (const auto it = doc.find("agent"); it != doc.end() && it->is_string()) {
             prefs.agent = normalize_agent(it->get<std::string>());
         }
@@ -119,6 +122,7 @@ void save_ui_preferences(const fs::path& path, const UiPreferences& prefs)
         {"sfxVolume", std::clamp(prefs.sfx_volume, 0.0f, 1.0f)},
         {"agent", normalize_agent(prefs.agent)},
         {"theme", prefs.theme},
+        {"crosshairBackground", prefs.crosshair_background},
         {"autoRestartOnDeath", prefs.auto_restart_on_death},
         {"autoRestartOnWin", prefs.auto_restart_on_win},
         {"skins", std::move(skins)},

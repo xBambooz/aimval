@@ -124,7 +124,7 @@ public:
     void reset_equip() noexcept;
     void sync_playback(const av::sim::DrillRound& round);
     // A new run keeps the device and decoded clips but none of the last run's state.
-    void restart(std::string skin);
+    void restart(std::string skin, bool keep_ambience = false);
     [[nodiscard]] const av::audio::Bank& bank() const noexcept { return bank_; }
     av::audio::Mixer mixer;
     std::array<unsigned, static_cast<unsigned>(av::audio::Cue::count)> played{};

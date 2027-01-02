@@ -1,1 +1,1 @@
-void Renderer::set_map(std::string_view) {}
+void Renderer::set_map(std::string_view, bool) {}

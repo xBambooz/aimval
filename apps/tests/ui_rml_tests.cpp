@@ -291,7 +291,7 @@ TEST_CASE("RmlUi loads all player screen documents, theme tokens and transitions
     CHECK_FALSE(ui.process_message(nullptr, WM_USER, 0, 0));
 }
 
-TEST_CASE("RmlUi title branding renders both packaged SVGs in the Lobby and shared bars")
+TEST_CASE("RmlUi title branding renders packaged SVGs and the installed version")
 {
     namespace fs = std::filesystem;
     const auto data = stage_ui_data("rml-title-brand");
@@ -300,6 +300,7 @@ TEST_CASE("RmlUi title branding renders both packaged SVGs in the Lobby and shar
     if (has_brand) fs::copy(assets, data / "ui/brand", fs::copy_options::recursive);
     for (const auto width : {1280u, 1920u}) {
         const auto height = width * 9 / 16;
+        const std::string_view version = width == 1280 ? "0.3.2" : "";
         auto rt = make_target(width, height);
         av::RmlContext ui(rt.device.Get(), rt.gpu.Get(), data);
         for (const auto* path : {"ui/screens/lobby.rml", "ui/screens/settings.rml",
@@ -311,15 +312,29 @@ TEST_CASE("RmlUi title branding renders both packaged SVGs in the Lobby and shar
             auto* brand = doc->GetElementById("title-brand");
             REQUIRE(brand);
             CHECK(brand->GetAttribute<Rml::String>("aria-label", {}) == "AimVal");
-            aimval::apply_title_brand(ui, brand);
+            aimval::apply_title_brand(ui, brand, version);
             doc->Show();
             ui.render(width, height);
+            auto* shown = brand->QuerySelector(".brand-version");
+            if (version.empty()) {
+                CHECK_FALSE(shown);
+            } else {
+                REQUIRE(shown);
+                CHECK(shown->GetInnerRML() == version);
+            }
             if (has_brand) {
                 auto* logo = doc->GetElementById("brand-logo");
                 auto* wordmark = doc->GetElementById("brand-wordmark");
                 REQUIRE(logo);
                 REQUIRE(wordmark);
-                CHECK(brand->GetNumChildren() == 2);
+                CHECK(brand->GetNumChildren() == (version.empty() ? 2 : 3));
+                if (shown) {
+                    const auto wordmark_pos = wordmark->GetAbsoluteOffset(Rml::BoxArea::Border);
+                    const auto version_pos = shown->GetAbsoluteOffset(Rml::BoxArea::Border);
+                    CHECK(version_pos.x >= wordmark_pos.x + wordmark->GetOffsetWidth());
+                    CHECK(version_pos.y + shown->GetOffsetHeight() / 2.f ==
+                          doctest::Approx(wordmark_pos.y + wordmark->GetOffsetHeight() / 2.f).epsilon(.02));
+                }
                 CHECK(wordmark->GetAbsoluteOffset(Rml::BoxArea::Border).x +
                     wordmark->GetBox().GetSize(Rml::BoxArea::Border).x <
                     brand->GetAbsoluteOffset(Rml::BoxArea::Border).x +
@@ -344,7 +359,7 @@ TEST_CASE("RmlUi title branding renders both packaged SVGs in the Lobby and shar
                 CHECK(bright_pixels(*wordmark, false) > 100);
                 rt.gpu->Unmap(rt.staging.Get(), 0);
             } else {
-                CHECK(brand->GetNumChildren() == 1);
+                CHECK(brand->GetNumChildren() == (version.empty() ? 1 : 2));
                 CHECK(brand->GetInnerRML().find("AimVal") != Rml::String::npos);
             }
             doc->Close();
@@ -386,6 +401,8 @@ TEST_CASE("RmlUi lobby keeps duels and training controls usable across panel sta
     REQUIRE(join);
     REQUIRE(code);
     REQUIRE(document->GetElementById("ml-stats"));
+    REQUIRE(document->GetElementById("home-bot-rank"));
+    REQUIRE(document->QuerySelector("[action='home-bot-duel']"));
 
     ClickCounter listener;
     document->AddEventListener("click", &listener);

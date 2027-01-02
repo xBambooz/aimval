@@ -67,8 +67,9 @@ enum class DrillType { aim, hold, flash, moment, basic };
 [[nodiscard]] std::string_view to_string(BehaviorKind kind);
 [[nodiscard]] std::string_view to_string(DrillType type);
 
-// The eleven map ids upstream ships (app/site/local-api/maps @f74986c). A null
-// map id means AimVal's empty arena.
+inline constexpr std::string_view waiting_range_map_id = "range";
+
+// Selectable practice maps. A null map id means AimVal's empty arena.
 [[nodiscard]] std::vector<std::string_view> upstream_map_ids();
 [[nodiscard]] bool is_upstream_map(std::string_view map_id);
 

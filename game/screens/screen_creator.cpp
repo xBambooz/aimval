@@ -1560,15 +1560,14 @@ void PlayerScreens::update_creator()
     for (const auto* id : {"workshop-scores", "workshop-scores-back"})
         if (auto* el = document_->GetElementById(id)) el->SetClass("is-hidden", !workshop_scores_open_);
     set_text(document_, "workshop-title", tr("Workshop"));
-    set_text(document_, "workshop-close", tr("Close"));
+    for (const auto& [id, label] : {std::pair{"workshop-close", "Close"}, {"workshop-prev", "Previous"},
+                                   {"workshop-next", "Next"}, {"workshop-scores-back", "Back"}})
+        document_->GetElementById(id)->SetAttribute("aria-label", tr(label));
     set_text(document_, "workshop-search-label", tr("Search"));
     set_text(document_, "workshop-map-label", tr("Map"));
     set_text(document_, "workshop-search", tr("Search"));
     set_text(document_, "workshop-share-label", tr("Share code"));
     set_text(document_, "workshop-download", tr("Download"));
-    set_text(document_, "workshop-prev", tr("Previous"));
-    set_text(document_, "workshop-next", tr("Next"));
-    set_text(document_, "workshop-scores-back", tr("Back"));
     set_text(document_, "workshop-page", std::to_string(workshop_page_));
     set_text(document_, "workshop-sort", tr(workshop_sort_ == av::workshop::CatalogSort::popular ? "Popular" : workshop_sort_ == av::workshop::CatalogSort::weekly ? "Weekly" : "Latest"));
     set_text(document_, "workshop-ranked", tr(workshop_ranked_ ? "Ranked" : "All"));

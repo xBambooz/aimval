@@ -1,5 +1,7 @@
 #pragma once
 
+#include "engine/core/include/av/core/player_name.hpp"
+
 #include <nlohmann/json.hpp>
 
 #ifndef NOMINMAX
@@ -34,27 +36,7 @@ inline std::string account_trim(std::string_view value)
 // Matches the lobby display name rule: 1 to 24 characters, no control characters.
 inline bool valid_account_display_name(std::string_view value)
 {
-    const auto trimmed = account_trim(value);
-    if (trimmed.empty()) return false;
-    std::size_t count = 0;
-    for (std::size_t i = 0; i < trimmed.size();) {
-        const auto byte = static_cast<unsigned char>(trimmed[i]);
-        if (byte < 0x20 || byte == 0x7f) return false;
-        std::size_t width = 1;
-        if ((byte & 0xe0) == 0xc0) width = 2;
-        else if ((byte & 0xf0) == 0xe0) width = 3;
-        else if ((byte & 0xf8) == 0xf0) width = 4;
-        if (i + width > trimmed.size()) return false;
-        for (std::size_t j = 1; j < width; ++j)
-            if ((static_cast<unsigned char>(trimmed[i + j]) & 0xc0) != 0x80) return false;
-        if (width == 3 && static_cast<unsigned char>(trimmed[i]) == 0xe2 &&
-            static_cast<unsigned char>(trimmed[i + 1]) == 0x80 &&
-            (static_cast<unsigned char>(trimmed[i + 2]) == 0xa8 ||
-             static_cast<unsigned char>(trimmed[i + 2]) == 0xa9)) return false;
-        ++count;
-        i += width;
-    }
-    return count >= 1 && count <= 24;
+    return av::valid_player_name(account_trim(value));
 }
 
 inline void normalize_account_profile_fields(std::string& field, std::size_t max_bytes)
@@ -114,9 +96,7 @@ struct AccountProfile {
                 "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_") !=
             std::string::npos) discord_avatar.clear();
         if (discord_avatar.size() > 128) discord_avatar.resize(128);
-        display_name_override = account_trim(display_name_override);
-        if (!display_name_override.empty() && !valid_account_display_name(display_name_override))
-            display_name_override.clear();
+        display_name_override = av::player_name_for_wire(display_name_override);
         avatar_file = account_trim(avatar_file);
         if (avatar_file.find_first_of("\\/:*?\"<>|") != std::string::npos ||
             avatar_file == "." || avatar_file == "..") avatar_file.clear();

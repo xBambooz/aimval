@@ -2779,6 +2779,27 @@
           "map": "fastreflex"
         }
       }
+    ],
+    "range": [
+      {
+        "source": "Range_Gameplay.json",
+        "eye": [
+          -132.61633,
+          14.2665,
+          -48.25
+        ],
+        "yaw": 1.5707963267948966,
+        "pitch": 0,
+        "environment": {
+          "skyColor": "#7599ff",
+          "fogNear": 44.761904,
+          "fogFar": 250,
+          "ambientIntensity": 1.0,
+          "keyLightIntensity": 1.0,
+          "fogEnabled": true,
+          "map": "range"
+        }
+      }
     ]
   }
 }

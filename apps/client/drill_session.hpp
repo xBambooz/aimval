@@ -83,6 +83,8 @@ public:
                  const std::string& start, const std::string& secondary_override = {},
                  const std::string& primary_override = {});
 
+    void reset(const std::string& start, const std::string& secondary_override = {},
+               const std::string& primary_override = {});
     [[nodiscard]] int active() const { return active_; }
     [[nodiscard]] const std::string& active_weapon() const;
     [[nodiscard]] const std::string& weapon(int slot) const;
@@ -411,6 +413,8 @@ struct SessionPresentation {
     av::sim::DrillBlind blind{};
 };
 
+using av::sim::waiting_range_map_id;
+
 struct DrillLaunchOptions {
     std::string start_weapon;
     std::string secondary_weapon;
@@ -423,6 +427,7 @@ struct DrillLaunchOptions {
     bool creator{};   // Keeps its authored rank unless the player picked one.
     bool own_drill{}; // Made on this computer, not downloaded. Keeps its own death rule.
     std::shared_ptr<const av::sim::DrillFile> creator_scene;
+    std::optional<av::sim::PlayerSpawn> waiting_range;
     bool ranked_dash_dodge{}; // Explicit Workshop capability from the loading thread.
     void apply_replay(const av::client::DrillRecording& run);
 };
@@ -434,6 +439,9 @@ struct DrillLaunchOptions {
 
 class DrillSession {
 public:
+    [[nodiscard]] static std::pair<std::unique_ptr<DrillSession>, std::filesystem::path> start_waiting_range(
+        const std::filesystem::path& root, std::string weapon, std::string secondary,
+        const std::string& movement_ruleset, std::uint32_t seed);
     DrillSession(const std::filesystem::path& root, const Drill& drill, int rank,
                  std::string agent = "jett", std::string movement_ruleset = "valorant",
                  DrillLaunchOptions launch = {});
@@ -476,6 +484,8 @@ public:
         return take;
 
     }
+    void reset_waiting_range(const std::string& weapon);
+    [[nodiscard]] int waiting_range_score() const { return round_.waiting_range_score(); }
     void resume();
     // Dev aid (--auto-walk): a held move direction that replaces the bound keys.
     void set_auto_move(int forward, int strafe) { auto_move_ = {forward, strafe}; }
@@ -601,6 +611,9 @@ private:
     static InitState make_client_init_state(
         const std::filesystem::path& root, const Drill& drill,
         const std::string& movement_ruleset, const DrillLaunchOptions& launch);
+    static InitState make_map_init_state(const std::filesystem::path& root,
+        av::sim::DrillFile loaded, const std::string& movement_ruleset,
+        std::filesystem::path collision_path = {});
     static InitState make_synthetic_init_state(
         const std::filesystem::path& root, av::sim::DrillFile drill,
         av::sim::CollisionWorld collision, av::sim::ProjectileWorld projectiles,

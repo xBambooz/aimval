@@ -6,11 +6,13 @@
 #include "render_thread.hpp"
 
 #include <doctest/doctest.h>
+#include <commctrl.h>
 
 #include <algorithm>
 #include <array>
 #include <atomic>
 #include <cmath>
+#include <cstring>
 #include <memory>
 #include <random>
 #include <span>
@@ -18,7 +20,50 @@
 #include <tuple>
 #include <vector>
 
+namespace av::detail {
+struct RawInputTestAccess {
+    static bool drain_passive(RawInput& input, decltype(&GetRawInputBuffer) read)
+    {
+        input.begin_sample();
+        if (!input.drain_buffered(false, read)) return false;
+        // The hidden window cannot pass the production foreground check.
+        input.finish_passive_side_buttons(true);
+        return true;
+    }
+};
+}
+
 namespace {
+thread_local std::span<const RAWINPUT> pending_replay;
+
+UINT WINAPI read_replay(PRAWINPUT data, PUINT size, UINT header_size)
+{
+    if (pending_replay.empty()) return 0;
+    const auto reports = pending_replay.first(std::min<std::size_t>(pending_replay.size(), 64));
+    if (header_size != sizeof(RAWINPUTHEADER) || *size < reports.size_bytes()) return UINT(-1);
+    std::memcpy(data, reports.data(), reports.size_bytes());
+    pending_replay = pending_replay.subspan(reports.size());
+    return static_cast<UINT>(reports.size());
+}
+
+struct ReplayMessages {
+    std::vector<WPARAM> posted;
+    std::vector<unsigned> side_presses;
+
+    static LRESULT CALLBACK observe(HWND window, UINT message, WPARAM wp, LPARAM lp, UINT_PTR id, DWORD_PTR self)
+    {
+        auto& messages = *reinterpret_cast<ReplayMessages*>(self);
+        if (message == WM_APP + 21) {
+            messages.posted.push_back(wp);
+            return 0;
+        }
+        const auto side = aimval::menu_side_button(message, wp, lp);
+        if (side && message != WM_XBUTTONUP) messages.side_presses.push_back(side);
+        if (message == WM_NCDESTROY) RemoveWindowSubclass(window, observe, id);
+        return DefSubclassProc(window, message, wp, lp);
+    }
+};
+
 unsigned clip_calls{};
 bool mouse_clipped{};
 RECT current_clip{};
@@ -212,7 +257,11 @@ TEST_CASE("Mouse side buttons bind through Win32 and keep their raw press and re
     CHECK(menu_side_button(WM_APPCOMMAND, 0,
         MAKELPARAM(0, FAPPCOMMAND_MOUSE | APPCOMMAND_BROWSER_FORWARD)) == VK_XBUTTON2);
     CHECK(menu_side_button(WM_APPCOMMAND, 0,
-        MAKELPARAM(0, FAPPCOMMAND_KEY | APPCOMMAND_BROWSER_FORWARD)) == 0);
+        MAKELPARAM(0, FAPPCOMMAND_KEY | APPCOMMAND_BROWSER_FORWARD)) == VK_BROWSER_FORWARD);
+    CHECK(menu_side_button(WM_APPCOMMAND, 0,
+        MAKELPARAM(0, FAPPCOMMAND_OEM | APPCOMMAND_BROWSER_BACKWARD)) == VK_XBUTTON1);
+    CHECK(menu_side_button(WM_APPCOMMAND, 0,
+        MAKELPARAM(0, FAPPCOMMAND_OEM | APPCOMMAND_BROWSER_FORWARD)) == VK_XBUTTON2);
     CHECK(menu_side_button(WM_LBUTTONDOWN, MK_LBUTTON, 0) == 0);
     CHECK(menu_side_button(WM_KEYDOWN, 'W', 0) == 0);
 
@@ -265,6 +314,132 @@ TEST_CASE("Mouse side window presses dispatch once alongside raw input")
     CHECK(input.sample().edges[2].qpc == 1);
     CHECK(input.sample().edges[2].down);
     CHECK_FALSE(input.sample().edges[3].down);
+}
+
+TEST_CASE("Mouse side raw down and Win32 double-click do not hide a Win32 release")
+{
+    for (const auto button : {XBUTTON1, XBUTTON2}) {
+        CAPTURE(button);
+        av::RawInput input(nullptr);
+        RAWINPUT report{};
+        report.header = {RIM_TYPEMOUSE, sizeof(report)};
+        report.data.mouse.usButtonFlags = button == XBUTTON1
+            ? RI_MOUSE_BUTTON_4_DOWN : RI_MOUSE_BUTTON_5_DOWN;
+        input.begin_sample();
+        input.consume(std::as_bytes(std::span{&report, 1}), 1, 1);
+        const std::array window{
+            av::KeyEdge{av::detail::window_side_button(WM_XBUTTONDBLCLK, MAKEWPARAM(MK_LBUTTON, button)), true, 1},
+            av::KeyEdge{av::detail::window_side_button(WM_XBUTTONUP, MAKEWPARAM(MK_LBUTTON, button)), false, 2},
+        };
+        input.finish_side_buttons(window);
+        REQUIRE(input.sample().edges.size() == 2);
+        CHECK(input.sample().edges.front().down);
+        CHECK_FALSE(input.sample().edges.back().down);
+        CHECK_FALSE(input.captured_key_down(window.back().key));
+
+        input.begin_sample();
+        report.data.mouse.usButtonFlags = button == XBUTTON1
+            ? RI_MOUSE_BUTTON_4_UP : RI_MOUSE_BUTTON_5_UP;
+        input.consume(std::as_bytes(std::span{&report, 1}), 1, 2);
+        input.finish_side_buttons(window);
+        REQUIRE(input.sample().edges.size() == 3);
+        CHECK(input.sample().edges[1].down);
+        CHECK_FALSE(input.sample().edges.back().down);
+        CHECK_FALSE(input.captured_key_down(window.back().key));
+    }
+}
+
+TEST_CASE("Mouse raw reports stay registered without taking the cursor from Settings")
+{
+    const av::Window window({1, true, true, true});
+    av::RawInput input(&window);
+    (void)input.drain(false);
+    std::array<RAWINPUTDEVICE, 4> devices{};
+    UINT count = static_cast<UINT>(devices.size());
+    const auto registered = GetRegisteredRawInputDevices(devices.data(), &count, sizeof(RAWINPUTDEVICE));
+    REQUIRE(registered <= devices.size());
+    CHECK(std::ranges::any_of(std::span{devices}.first(registered), [&](const RAWINPUTDEVICE& device) {
+        return device.usUsagePage == 1 && device.usUsage == 2 &&
+            device.hwndTarget == window.handle() && device.dwFlags == 0;
+    }));
+    CHECK_FALSE(IsWindowVisible(window.handle()));
+}
+
+TEST_CASE("Mouse side buttons are tracked across raw interfaces while the cursor is free")
+{
+    av::RawInput input(nullptr);
+    const auto send = [&](ULONG_PTR device, WPARAM delivery, USHORT flags) {
+        RAWINPUT report{};
+        report.header = {RIM_TYPEMOUSE, sizeof(report), reinterpret_cast<HANDLE>(device), delivery};
+        report.data.mouse.usButtonFlags = flags;
+        report.data.mouse.lLastX = 100;
+        input.consume(std::as_bytes(std::span{&report, 1}), 1, 1, true);
+    };
+    send(1, RIM_INPUT, RI_MOUSE_LEFT_BUTTON_DOWN | RI_MOUSE_BUTTON_4_DOWN);
+    send(2, RIM_INPUT, RI_MOUSE_BUTTON_5_DOWN);
+    send(2, RIM_INPUTSINK, RI_MOUSE_BUTTON_5_UP);
+    CHECK(input.key_down(VK_XBUTTON1));
+    CHECK(input.key_down(VK_XBUTTON2));
+    CHECK(input.sample().edges.empty());
+    CHECK(input.sample().dx == 0);
+    CHECK(input.stats().discarded_reports == 1);
+    send(1, RIM_INPUT, RI_MOUSE_BUTTON_4_UP);
+    send(2, RIM_INPUT, RI_MOUSE_BUTTON_5_UP);
+    CHECK(input.key_down(VK_XBUTTON1) == av::physical_key_down(VK_XBUTTON1));
+    CHECK(input.key_down(VK_XBUTTON2) == av::physical_key_down(VK_XBUTTON2));
+}
+
+TEST_CASE("Cursor-free 8 kHz replay drains every frame and delivers each side press once")
+{
+    constexpr unsigned hz = 8000;
+    constexpr unsigned frame_hz = 60;
+    constexpr unsigned frames = 3 * frame_hz;
+    ReplayMessages messages;
+    av::Window window(av::WindowOptions{1, true, true, true});
+    av::RawInput input(&window);
+    REQUIRE_FALSE(IsWindowVisible(window.handle()));
+    REQUIRE_FALSE(window.focused());
+    REQUIRE(SetWindowSubclass(window.handle(), ReplayMessages::observe, 1,
+                              reinterpret_cast<DWORD_PTR>(&messages)));
+
+    std::array<RAWINPUT, hz / frame_hz + 1> reports{};
+    for (auto& report : reports) {
+        report.header = {RIM_TYPEMOUSE, sizeof(report)};
+        report.data.mouse.lLastX = 1;
+    }
+    const auto started = std::chrono::steady_clock::now();
+    for (unsigned frame = 1; frame <= frames; ++frame) {
+        CAPTURE(frame);
+        const auto total = frame * hz / frame_hz;
+        const auto count = total - (frame - 1) * hz / frame_hz;
+        reports.front().data.mouse.usButtonFlags = frame == 30
+            ? RI_MOUSE_BUTTON_4_DOWN | RI_MOUSE_BUTTON_4_UP
+            : frame == 60 || frame == 90 ? RI_MOUSE_BUTTON_5_DOWN | RI_MOUSE_BUTTON_5_UP : 0;
+        pending_replay = std::span{reports}.first(count);
+        if (frame == 30 || frame == 150) {
+            const auto button = MAKEWPARAM(0, frame == 30 ? XBUTTON1 : XBUTTON2);
+            REQUIRE(PostMessageW(window.handle(), WM_XBUTTONDOWN, button, 0));
+            REQUIRE(PostMessageW(window.handle(), WM_XBUTTONUP, button, 0));
+        }
+        if (frame == 60) {
+            REQUIRE(PostMessageW(window.handle(), WM_APPCOMMAND, 0,
+                                 MAKELPARAM(0, APPCOMMAND_BROWSER_FORWARD | FAPPCOMMAND_MOUSE)));
+        }
+        REQUIRE(PostMessageW(window.handle(), WM_APP + 21, frame, 0));
+        std::this_thread::sleep_until(started + std::chrono::microseconds(frame * 1'000'000 / frame_hz));
+        REQUIRE(window.pump_messages());
+        REQUIRE(av::detail::RawInputTestAccess::drain_passive(input, read_replay));
+        CHECK(pending_replay.empty());
+        CHECK(input.stats().mouse_reports == total);
+        CHECK(input.sample().dx == 0);
+        REQUIRE(messages.posted.size() == frame);
+        CHECK(messages.posted.back() == frame);
+        CHECK(messages.side_presses.size() == (frame >= 30) + (frame >= 60) + (frame >= 90) + (frame >= 150));
+    }
+    CHECK(input.stats().mouse_reports == 24000);
+    CHECK(input.stats().api_errors == 0);
+    const std::vector<unsigned> expected{VK_XBUTTON1, VK_XBUTTON2, VK_XBUTTON2, VK_XBUTTON2};
+    CHECK(messages.side_presses == expected);
 }
 
 TEST_CASE("Mouse side buttons survive settings reload, swap, clear and reset")
