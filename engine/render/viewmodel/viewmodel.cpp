@@ -3,6 +3,7 @@
 #include "accessory_body.hpp"
 #include "vfx/descriptor.hpp"
 #include "av/core/buddies.hpp"
+#include "av/core/gun_buddy.hpp"
 #include "pendulum.hpp"
 #include "viewmodel_palette_state.hpp"
 #include "legacy_player_arms.hpp"
@@ -179,10 +180,15 @@ struct Constants {
     glm::vec4 ambient_sh{0, 0, 0, 1};
     glm::vec4 fade_axis{}, fade_noise{}, fade_clip{}, fade_edge{}, fade_emit{}, fresnel{};
     std::array<std::array<float, 4>, 9> volume_sh{};
+    glm::vec4 mn_state{0};
+    glm::vec4 mn_action{0};
+    glm::vec4 mn_times{0};
+    glm::vec4 mn_event{0};
+    glm::vec4 mn_shots{0};
 };
 
 static_assert(offsetof(Constants, skin_mode) == 64 + 41 * 16);
-static_assert(sizeof(Constants) == 64 + 63 * 16);
+static_assert(sizeof(Constants) == 64 + 68 * 16);
 
 void require(HRESULT status, const char* action)
 {
@@ -1789,6 +1795,10 @@ struct Viewmodel::Impl {
         Rig rig;
         Mesh mesh;
         ViewTextures textures;
+        glm::mat4 offset{1};
+        std::vector<float> midnight_part_ids;
+        glm::vec2 midnight_z_range{-5.4f, 0.1f};
+        glm::vec3 midnight_heart_center{0.f, 0.f, -2.5f};
     };
     int buddy_parent{-1};
     glm::mat4 buddy_socket_local{1};
@@ -1807,6 +1817,16 @@ struct Viewmodel::Impl {
     // Only the two supported buddy IDs can populate this per-model cache.
     std::map<std::string, std::shared_ptr<const GunBuddy>, std::less<>> warmed_buddies;
     void load_buddy(const std::string& id);
+    void load_midnight_buddy();
+    int midnight_style{-1};
+    std::vector<float> midnight_part_ids;
+    glm::vec2 midnight_z_range{-5.4f, 0.1f};
+    glm::vec3 midnight_heart_center{0.f, 0.f, -2.5f};
+    int mj_socket{-1};
+    glm::mat4 mj_socket_local{1};
+    std::string mj_weapon;
+    std::vector<glm::vec3> mj_gun_positions;
+    std::vector<std::filesystem::path> mj_pack_dirs;
     Rig arms;
     Rig gun;
     ArmIkRig ik;
@@ -2086,6 +2106,48 @@ Viewmodel::Impl::Impl(ID3D11Device* gpu, const std::filesystem::path& file,
     const auto& gun_spec = manifest.at("gun");
     arms = read_rig(manifest.at("arms").at("skeleton"));
     gun = read_rig(gun_spec.at("skeleton"));
+    if (const int socket = gun.index("Gun_Buddy"); socket >= 0) {
+        mj_socket = socket;
+        const auto& b = gun.bind[static_cast<std::size_t>(socket)];
+        mj_socket_local = glm::translate(glm::mat4{1}, b.position) * glm::mat4_cast(b.rotation) *
+            glm::scale(glm::mat4{1}, b.scale);
+        auto lower = [](std::string text) {
+            std::ranges::transform(text, text.begin(),
+                [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+            return text;
+        };
+        const auto texture_name = lower(gun_spec.value("texture", std::string{}));
+        const auto skin_name = lower(manifest.contains("skin") && manifest.at("skin").is_object()
+            ? manifest.at("skin").value("id", std::string{}) : std::string{});
+        for (const auto* family : {"classic", "ghost", "bandit", "warden", "stinger", "spectre",
+                 "bucky", "judge", "bulldog", "guardian", "phantom", "marshal", "outlaw", "ares",
+                 "odin", "vandal", "sheriff", "operator", "shorty"}) {
+            if (texture_name.find(family) != std::string::npos ||
+                skin_name.find(family) != std::string::npos) {
+                mj_weapon = family;
+                break;
+            }
+        }
+        mj_pack_dirs = {file.parent_path().parent_path() / "buddies",
+            pack_root(root) / "buddies", root / "content" / "buddies",
+            root / "content-src" / "packs" / "buddies"};
+        const bool has_buddy_pack = std::ranges::any_of(mj_pack_dirs, [](const auto& dir) {
+            std::error_code error;
+            return std::filesystem::is_regular_file(dir / "immortal.pack", error) ||
+                std::filesystem::is_regular_file(dir / "radiant.pack", error) ||
+                std::filesystem::is_regular_file(dir / "midnight.pack", error);
+        });
+        try {
+            if (has_buddy_pack) {
+                const auto& offsets = manifest.at("offsets");
+                auto gun_data = section(manifest, payload,
+                    offsets.contains("gun.mesh") ? "gun.mesh" : "gun");
+                mj_gun_positions = take<glm::vec3>(gun_data, gun_spec.at("verts").get<std::size_t>());
+            }
+        } catch (const std::exception&) {
+            mj_gun_positions.clear();
+        }
+    }
     if (gun.index("Gun_Buddy") >= 0) {
         buddy_skin = id;
         const auto relative = std::filesystem::path("buddies/mounts.json");
@@ -2889,11 +2951,183 @@ void Viewmodel::Impl::resize(unsigned w, unsigned h, unsigned aa)
     samples = aa;
 }
 
+void Viewmodel::Impl::load_midnight_buddy()
+{
+    if (mj_socket < 0) return;
+    const std::string asset_id = "midnight";
+    if (const auto it = warmed_buddies.find(asset_id); it != warmed_buddies.end()) {
+        buddy = it->second;
+        midnight_part_ids = it->second->midnight_part_ids;
+        midnight_z_range = it->second->midnight_z_range;
+        midnight_heart_center = it->second->midnight_heart_center;
+        return;
+    }
+    try {
+        std::optional<assets::Pack> pack;
+        std::error_code error;
+        for (const auto& dir : mj_pack_dirs) {
+            const auto candidate = dir / (asset_id + ".pack");
+            if (std::filesystem::is_regular_file(candidate, error)) {
+                pack = assets::read_pack(candidate);
+                break;
+            }
+        }
+        if (!pack) {
+            av::log(LogLevel::warning, "Gun buddy pack missing: " + asset_id);
+            return;
+        }
+        const auto stem = "aim-viewmodel/gun-buddy-" + asset_id;
+        auto data = parse(blob(*pack, stem + ".json"));
+        const auto& bin = blob(*pack, stem + ".bin").bytes;
+        
+        if (auto& range = data.at("offsets").at("mesh"); range.size() == 1) {
+            const auto start = range.at(0).get<std::size_t>();
+            if (start > bin.size()) throw std::runtime_error("Gun buddy mesh offset outside payload");
+            range.push_back(bin.size() - start);
+        }
+        data.at("offsets")["mesh.mesh"] = data.at("offsets").at("mesh");
+        
+        json overrides = json::array();
+        for (const auto& slot : data.at("materials")) {
+            const auto type = slot.value("type", std::string{"pbr"});
+            const auto tint = slot.contains("tint") ? slot.at("tint") : json::array({1, 1, 1});
+            const json color = json::array({tint.at(0), tint.at(1), tint.at(2), 1});
+            if (type == "glow") {
+                overrides.push_back({{"name", "buddy:glow"}, {"unlitColor", tint}, {"additive", true}});
+            } else if (type == "decal") {
+                const auto map = slot.value("color", std::string{});
+                overrides.push_back({{"name", "buddy:decal"}, {"colorMap", map},
+                    {"materialMaps", {{"alphaMap", map}}}, {"alphaCutoff", .4f},
+                    {"baseColorFactor", color}, {"roughness", .4f}, {"metalness", .6f}});
+            } else {
+                json mat = {{"name", slot.value("name", std::string{"buddy:body"})},
+                    {"colorMap", slot.value("color", std::string{})},
+                    {"normalMap", slot.value("normal", std::string{})},
+                    {"ormMap", slot.value("orm", std::string{})},
+                    {"baseColorFactor", color},
+                    {"roughness", slot.value("roughness", .3f)},
+                    {"metalness", slot.value("metalness", .3f)},
+                    {"envMapIntensity", slot.value("envMapIntensity", 1.5f)}};
+                if (const auto em = slot.value("emissive", std::string{}); !em.empty()) {
+                    mat["emissiveMap"] = em;
+                    mat["materialMaps"] = {{"emissiveMap", em}};
+                    mat["emissiveFactor"] = slot.value("emissiveFactor", json::array({1.f, 1.f, 1.f}));
+                }
+                if (slot.contains("alphaMode")) mat["alphaMode"] = slot.at("alphaMode");
+                if (slot.contains("alphaCutoff")) mat["alphaCutoff"] = slot.at("alphaCutoff");
+                overrides.push_back(std::move(mat));
+                if (asset_id == "midnight") {
+                    const auto part = slot.value("part", std::string{"clasp"});
+                    float pid = 0.f;
+                    if (part == "bezel") pid = 1.f;
+                    else if (part == "crystal") pid = 2.f;
+                    else if (part == "waves") pid = 3.f;
+                    else if (part == "glass") pid = 4.f;
+                    else if (part == "shards") pid = 5.f;
+                    else if (part == "heart_bezel") pid = 6.f;
+                    else if (part == "chevron") pid = 7.f;
+                    midnight_part_ids.push_back(pid);
+                }
+            }
+        }
+        auto loaded = std::make_shared<GunBuddy>();
+        auto& b = *loaded;
+        b.rig = read_rig(data.at("skeleton"));
+        const auto mats = materials_from(device.Get(), b.textures, *pack, json::object(), overrides);
+        b.mesh = mesh(device.Get(), data, bin, "mesh", b.rig, false, mats);
+        if (asset_id == "midnight" && data.contains("midnightMeta") && data.at("midnightMeta").is_object()) {
+            const auto& mm = data.at("midnightMeta");
+            midnight_z_range = {mm.value("crystalZMin", -5.4f), mm.value("crystalZMax", 0.1f)};
+            if (mm.contains("heartCenter") && mm.at("heartCenter").is_array() && mm.at("heartCenter").size() >= 3) {
+                midnight_heart_center = {mm.at("heartCenter").at(0).get<float>(),
+                    mm.at("heartCenter").at(1).get<float>(), mm.at("heartCenter").at(2).get<float>()};
+            }
+        }
+
+        
+        const glm::quat attach_q = quaternion({0.f, 0.f, -0.70710678f, 0.70710678f});
+        static const std::unordered_map<std::string_view, glm::vec3> weapon_offsets{
+            {"classic", {1, 0, 0}}, {"bandit", {1, 0, 0}}, {"ghost", {0, 1, 0}},
+            {"stinger", {0, .5f, 0}}, {"spectre", {0, .5f, 0}}, {"bucky", {0, 1, 0}},
+            {"judge", {0, 1.5f, 0}}, {"bulldog", {0, 1, 0}}, {"guardian", {0, 1.5f, 0}},
+            {"phantom", {0, .5f, 0}}, {"marshal", {0, 1, 0}}, {"outlaw", {0, 1.5f, 0}},
+            {"ares", {0, .5f, 0}}, {"odin", {0, 1.5f, 0}}};
+        const auto woff_it = weapon_offsets.find(mj_weapon);
+        const glm::vec3 woff = woff_it == weapon_offsets.end() ? glm::vec3{0} : woff_it->second;
+
+        
+        glm::vec3 extra{0};
+        auto buddy_data = section(data, bin, "mesh");
+        const auto buddy_positions =
+            take<glm::vec3>(buddy_data, data.at("mesh").at("verts").get<std::size_t>());
+        if (!mj_gun_positions.empty()) {
+            const auto socket_world = gun.world(gun.bind)[static_cast<std::size_t>(mj_socket)];
+            const glm::vec3 sp{socket_world[3]};
+            const glm::quat sq = glm::normalize(glm::quat_cast(glm::mat3(socket_world)));
+            const glm::vec3 off_pos = sp + sq * woff;
+            const glm::quat off_q = sq * attach_q;
+            glm::vec3 bmn{std::numeric_limits<float>::max()}, bmx{-std::numeric_limits<float>::max()};
+            for (const auto& v : buddy_positions) {
+                const auto w = off_pos + off_q * v;
+                bmn = glm::min(bmn, w);
+                bmx = glm::max(bmx, w);
+            }
+            float lmin = std::numeric_limits<float>::max(), lmax = -lmin;
+            for (const auto& g : mj_gun_positions) {
+                const float dx = g.x - sp.x, dz = g.z - sp.z;
+                if (dx * dx + dz * dz > 36.f) continue;
+                lmin = std::min(lmin, g.y);
+                lmax = std::max(lmax, g.y);
+            }
+            const float sign = lmin <= lmax ? (sp.y >= (lmin + lmax) * .5f ? 1.f : -1.f) : 1.f;
+            const float pad = .5f;
+            float surf = sign > 0 ? -std::numeric_limits<float>::max() : std::numeric_limits<float>::max();
+            bool found = false;
+            for (const auto& g : mj_gun_positions) {
+                if (g.x < bmn.x - pad || g.x > bmx.x + pad || g.z < bmn.z - pad || g.z > bmx.z + pad) continue;
+                if (sign > 0 ? g.y > surf : g.y < surf) surf = g.y;
+                found = true;
+            }
+            if (found) {
+                const float margin = .6f;
+                const float inner = sign > 0 ? bmn.y : bmx.y;
+                const float push = sign > 0 ? surf + margin - inner : inner - (surf - margin);
+                if (push > .0001f) {
+                    extra = glm::inverse(sq) * glm::vec3{0, sign, 0} * push;
+                }
+            }
+        }
+        b.offset = glm::translate(glm::mat4{1}, woff + extra) * glm::mat4_cast(attach_q);
+        b.midnight_part_ids = midnight_part_ids;
+        b.midnight_z_range = midnight_z_range;
+        b.midnight_heart_center = midnight_heart_center;
+        buddy = std::move(loaded);
+        warmed_buddies.emplace(asset_id, buddy);
+    } catch (const std::exception& exception) {
+        buddy.reset();
+        av::log(LogLevel::warning, "Gun buddy " + asset_id + " unavailable: " + exception.what());
+    }
+}
+
 void Viewmodel::Impl::load_buddy(const std::string& id)
 {
     buddy_id = id;
     buddy.reset();
     buddy_motion = {};
+    midnight_style = av::midnight_jade_style(id);
+    if (midnight_style == 0) {
+        if (const char* env = std::getenv("AIMVAL_MIDNIGHT_STYLE")) {
+            const std::string_view v(env);
+            midnight_style = v == "original" ? 1 : v == "red" ? 2 : v == "purple" ? 3 : v == "purple-aura" ? 4 : 0;
+        }
+    }
+    midnight_part_ids.clear();
+    midnight_z_range = {-5.4f, 0.1f};
+    midnight_heart_center = {0.f, 0.f, -2.5f};
+    if (midnight_style >= 0) {
+        load_midnight_buddy();
+        return;
+    }
     const auto* definition = find_buddy(id);
     if (!definition || !definition->has_model() || buddy_skin.empty()) return;
     if (const auto it = warmed_buddies.find(id); it != warmed_buddies.end()) {
@@ -3927,6 +4161,157 @@ void Viewmodel::Impl::draw(ID3D11DeviceContext* context, ID3D11RenderTargetView*
         draw_buddy(mount, origin, mount_world);
         draw_buddy(*buddy, origin * mount_world[static_cast<std::size_t>(buddy_ring)],
                    buddy->rig.world(buddy->rig.bind));
+    }
+    if (!hide_equippable && buddy && !input.is_melee && mj_socket >= 0 &&
+        static_cast<std::size_t>(mj_socket) < gun.parents.size() &&
+        static_cast<std::size_t>(mj_socket) < gw.size() &&
+        std::ranges::any_of(meshes, [](const Mesh& mesh) { return !mesh.arms; })) {
+        const auto& bd = *buddy;
+        const auto count = bd.rig.bind.size();
+        const int parent = gun.parents[static_cast<std::size_t>(mj_socket)];
+        if (count > 0 && count <= palette.size() && bd.rig.inverse.size() == count &&
+            bd.rig.parents.size() == count && (parent < 0 || static_cast<std::size_t>(parent) < gw.size())) {
+            const auto parent_world = parent >= 0 ? gw[static_cast<std::size_t>(parent)] : glm::mat4{1};
+            const auto origin = gun_mount * parent_world * mj_socket_local * bd.offset;
+            auto bpose = bd.rig.bind;
+            bpose[0].rotation *= glm::angleAxis(std::sin(input.seconds * 1.6f) * .06f, glm::vec3{1, 0, 0});
+            if (count > 2 && midnight_style < 0) bpose[2].rotation *= glm::angleAxis(input.seconds, glm::vec3{0, 0, 1});
+            const auto world = bd.rig.world(bpose);
+            for (std::size_t i = 0; i < count; ++i) palette[i] = origin * world[i] * bd.rig.inverse[i];
+            upload_pose();
+
+            static const bool midnight_loop = std::getenv("AIMVAL_MIDNIGHT_LOOP") != nullptr &&
+                std::string_view(std::getenv("AIMVAL_MIDNIGHT_LOOP")) != "0";
+            auto eval_curve = [](float f, const std::array<float, 18>& vals) -> float {
+                static constexpr std::array<float, 18> knots{1,24,48,60,75,90,105,120,135,146,147,160,180,204,205,220,240,264};
+                if (f <= knots.front()) return vals.front();
+                if (f >= knots.back()) return vals.back();
+                for (std::size_t k = 0; k + 1 < knots.size(); ++k) {
+                    if (f <= knots[k + 1]) {
+                        if (k == 9 || k == 13) return vals[k];
+                        const float u = (f - knots[k]) / (knots[k + 1] - knots[k]);
+                        return vals[k] + (vals[k + 1] - vals[k]) * u;
+                    }
+                }
+                return vals.back();
+            };
+            static constexpr std::array<float, 18> kFill{-4.4f,-4.4f,-1.732f,-1.452f,-0.343f,0.113f,0.92f,3.816f,4.2f,4.2f,4.2f,4.2f,4.2f,4.2f,4.2f,4.2f,4.2f,4.2f};
+            static constexpr std::array<float, 18> kStreak{0,0,0,0,0,0,0.913f,0,0,0,0,0,0,0,0,0,0,0};
+            static constexpr std::array<float, 18> kCrack{0,0,0,0,0,0.005f,0.45f,0.807f,0.95f,1,1,1,1,1,1,1,1,1};
+            static constexpr std::array<float, 18> kGlow{1,1,1,1,1,1,1,1,1.543f,1.5f,1,1,1,1,1,1,1,1};
+            static constexpr std::array<float, 18> kObs{0,0,0,0,0,0,0,0,0,0,0,0,0,0,1,1,1,1};
+            static constexpr std::array<float, 18> kCore{0,0,0,0,0,0,0,0,0,0,0,0,0,0,1.5f,0.789f,1.191f,0.752f};
+            static constexpr std::array<float, 18> kBoil{1,1.098f,1.264f,1.3f,1.55f,1.734f,1.978f,2.575f,3.127f,3.4f,3.392f,3.025f,1.903f,1.002f,1,1,1,1};
+            static constexpr std::array<float, 18> kTime{0.022f,0.582f,1.352f,1.997f,2.952f,4.073f,5.656f,7.632f,9.824f,11.407f,11.567f,13.521f,15.622f,16.557f,16.577f,16.877f,17.277f,17.757f};
+
+            float mn_frame = 1.f, mn_fill = -4.4f, mn_streak = 0.f, mn_crack = 0.f, mn_glow = 1.f;
+            float mn_obs = 0.f, mn_core = 0.f, mn_boil = 1.f, mn_time = input.seconds * 1.4f;
+            float mn_shatter_u = 0.f, mn_crimson_flash = 0.f, mn_rebirth_flash = 0.f;
+            if (midnight_style >= 3) {
+                mn_frame = 220.f; mn_fill = 4.2f; mn_obs = 1.f;
+                mn_core = 0.95f + 0.30f * std::sin(input.seconds * 2.4f);
+            } else if (midnight_style == 2) {
+                mn_frame = 136.f; mn_fill = 4.2f; mn_crack = 0.95f; mn_glow = 1.54f; mn_boil = 3.15f;
+            } else if (midnight_style == 0) {
+                const auto eliminations = input.kill_count;
+                const bool timeline_mode = midnight_loop ||
+                    (eliminations == 0 && input.inspect_seconds >= 0.f && input.inspect_seconds < 11.5f);
+                if (timeline_mode) {
+                    mn_frame = midnight_loop ? (1.f + std::fmod(std::max(0.f, input.seconds) * 24.f, 264.f))
+                                             : std::min(264.f, 1.f + input.inspect_seconds * 24.f);
+                    mn_fill = eval_curve(mn_frame, kFill); mn_streak = eval_curve(mn_frame, kStreak);
+                    mn_crack = eval_curve(mn_frame, kCrack); mn_glow = eval_curve(mn_frame, kGlow);
+                    mn_obs = eval_curve(mn_frame, kObs); mn_core = eval_curve(mn_frame, kCore);
+                    mn_boil = eval_curve(mn_frame, kBoil); mn_time = eval_curve(mn_frame, kTime);
+                    mn_shatter_u = (mn_frame >= 147.f && mn_frame < 205.f) ? std::clamp((mn_frame - 147.f) / 57.f, 0.f, 1.f) : 0.f;
+                    mn_crimson_flash = (mn_frame >= 147.f && mn_frame < 157.f) ? (1.f - (mn_frame - 147.f) / 10.f) : 0.f;
+                    mn_rebirth_flash = (mn_frame >= 205.f && mn_frame < 216.f) ? (1.f - (mn_frame - 205.f) / 11.f) : 0.f;
+                } else if (eliminations >= 1 && eliminations <= 4) {
+                    const float dt = input.kill_seconds >= 0.f ? input.kill_seconds : 1.f;
+                    const float ease = std::clamp(dt / 0.45f, 0.f, 1.f);
+                    const float smooth = ease * ease * (3.f - 2.f * ease);
+                    static constexpr std::array<float, 5> kKillFill{-4.4f, -1.75f, -0.35f, 0.95f, 4.20f};
+                    static constexpr std::array<float, 4> kKillCrack{0.0f, 0.14f, 0.55f, 0.95f};
+                    static constexpr std::array<float, 4> kKillGlow{1.0f, 1.12f, 1.30f, 1.54f};
+                    static constexpr std::array<float, 4> kKillBoil{1.25f, 1.65f, 2.30f, 3.15f};
+                    const auto kidx = static_cast<std::size_t>(eliminations);
+                    mn_frame = 40.f + static_cast<float>(eliminations) * 24.f;
+                    mn_fill = kKillFill[kidx - 1] + (kKillFill[kidx] - kKillFill[kidx - 1]) * smooth;
+                    const auto idx = static_cast<std::size_t>(eliminations - 1);
+                    mn_crack = kKillCrack[idx];
+                    mn_glow = kKillGlow[idx];
+                    mn_boil = kKillBoil[idx];
+                    mn_streak = (eliminations == 3 && dt < 0.7f) ? (1.f - dt / 0.7f) * 0.9f : 0.f;
+                } else if (eliminations == 5) {
+                    
+                    const float dt = input.kill_seconds >= 0.f ? input.kill_seconds : 3.f;
+                    mn_frame = std::min(204.f, 147.f + dt * 24.f);
+                    mn_fill = 4.2f; mn_crack = 1.f; mn_glow = 1.5f; mn_boil = 3.2f;
+                    mn_shatter_u = std::clamp(dt / 2.35f, 0.f, 1.f);
+                    mn_crimson_flash = dt < 0.42f ? (1.f - dt / 0.42f) : 0.f;
+                } else if (eliminations >= 6) {
+                    
+                    const float dt = input.kill_seconds >= 0.f ? input.kill_seconds : 2.f;
+                    mn_frame = 220.f; mn_fill = 4.2f; mn_obs = 1.f; mn_boil = 1.f;
+                    mn_core = 0.95f + 0.30f * std::sin(input.seconds * 2.4f);
+                    mn_rebirth_flash = (eliminations == 6 && dt < 0.55f) ? (1.f - dt / 0.55f) : 0.f;
+                }
+            }
+
+            const UINT stride = sizeof(Vertex), offset = 0;
+            context->IASetVertexBuffers(0, 1, bd.mesh.vertices.GetAddressOf(), &stride, &offset);
+            context->IASetIndexBuffer(bd.mesh.indices.Get(), DXGI_FORMAT_R16_UINT, 0);
+            context->PSSetShader(ps.Get(), nullptr, 0);
+            for (std::size_t gi = 0; gi < bd.mesh.groups.size(); ++gi) {
+                const auto& group = bd.mesh.groups[gi];
+                const bool transparent = group.material.transparent;
+                context->OMSetBlendState(transparent ? (group.material.additive ? alpha_additive_blend.Get() : blend.Get()) : nullptr, nullptr, UINT_MAX);
+                context->OMSetDepthStencilState(model_depth(transparent), 1);
+                cb.tint = group.material.tint;
+                cb.material = group.material.values;
+                cb.emissive = group.material.emissive;
+                cb.glow_mask = {0.f, 0.f, 0.f, 0.f};
+                cb.kuronami = {0.f, 0.f, 0.f, 0.f};
+                cb.view_time = {input.seconds, 0.f, 0.f, 0.f};
+                cb.surface = group.material.surface;
+                cb.surface.z = group.material.tracks ? 0.f : 1.f;
+                cb.iridescence = {0.f, 0.f, 0.f, 0.f};
+                cb.albedo = group.material.albedo;
+                cb.arm_tint = {0.f, 0.f, 0.f, 0.f};
+                cb.arm_mask_info = {0.f, 0.f, 0.f, 0.f};
+                cb.skin_mode = {0.f, 0.f, 0.f, 0.f};
+                cb.skin_params = group.material.skin_params;
+                cb.skin_params2 = group.material.skin_params2;
+                cb.skin_color = group.material.skin_color;
+                cb.skin_color2 = group.material.skin_color2;
+                if (midnight_style >= 0) {
+                    const float pid = gi < midnight_part_ids.size() ? midnight_part_ids[gi] : 0.f;
+                    cb.mn_state = {-1.f, pid, mn_frame, input.seconds};
+                    cb.mn_action = {mn_fill, mn_crack, mn_glow, mn_obs};
+                    cb.mn_times = {mn_streak, mn_core, mn_boil, mn_time};
+                    cb.mn_event = {midnight_z_range.x, midnight_z_range.y, mn_shatter_u, mn_rebirth_flash};
+                    cb.mn_shots = {midnight_heart_center.x, midnight_heart_center.y, midnight_heart_center.z, mn_crimson_flash};
+                } else {
+                    cb.mn_state = glm::vec4{0};
+                }
+                bind_material_effects(group.material, mj_socket);
+                context->UpdateSubresource(constants.Get(), 0, nullptr, &cb, 0, 0);
+                const auto& textures = input.valorant_lighting ? group.material.valorant_textures : group.material.textures;
+                context->PSSetShaderResources(0, 6, textures.data());
+                ID3D11ShaderResourceView* no_skin[2]{};
+                context->PSSetShaderResources(8, 2, no_skin);
+                context->DrawIndexed(group.count, group.first, 0);
+            }
+            if ((midnight_style == 0 || midnight_style == 4) && mn_obs > 0.5f) {
+                context->OMSetBlendState(blend.Get(), nullptr, UINT_MAX);
+                context->OMSetDepthStencilState(model_depth(true), 1);
+                cb.mn_state = {-2.f, mn_rebirth_flash, 0.f, input.seconds};
+                cb.mn_shots = {midnight_heart_center.x, midnight_heart_center.y, midnight_heart_center.z, 0.f};
+                context->UpdateSubresource(constants.Get(), 0, nullptr, &cb, 0, 0);
+                context->Draw(6, 0);
+            }
+            cb.mn_state = cb.mn_action = cb.mn_times = cb.mn_event = cb.mn_shots = glm::vec4{0};
+        }
     }
     // Collection sights: the device hangs off the gun's Reflex socket and folds with ADS.
     // port: app/site/next/js/DXHU7cEs.js:35,182 and device-runtime.mjs:4 @91eb5be

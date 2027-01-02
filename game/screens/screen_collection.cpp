@@ -3,10 +3,15 @@
 #include "duel_preview.hpp"
 #include "av/core/buddies.hpp"
 #include "av/core/file_layers.hpp"
+#include "av/core/gun_buddy.hpp"
 #include "av/core/json.hpp"
 #include "av/core/log.hpp"
 
 #include <RmlUi/Core.h>
+#define WIN32_LEAN_AND_MEAN
+#define NOMINMAX
+#include <windows.h>
+#include <shellapi.h>
 
 #include <algorithm>
 #include <format>
@@ -183,6 +188,15 @@ void PlayerScreens::update_collection()
 
     if (collection_tab_ == "buddies") {
         document_->GetElementById("col-preview")->SetClass("has-model", false);
+        struct Variant { const char* id; const char* label; const char* swatch; };
+        constexpr Variant mj_variants[] = {
+            {"midnight", "Misumiiin's", "#c3cbd9"},
+            {"midnight-original", "Original", "#2f6bd8"},
+            {"midnight-red", "Red", "#d93445"},
+            {"midnight-purple", "Purple", "#9a55ea"},
+            {"midnight-purple-aura", "Purple Aura", "#4c2882"},
+        };
+        const auto is_mj = [](std::string_view id) { return av::is_midnight_jade_buddy(id); };
         const auto* selected = av::find_buddy(collection_preview_id_);
         if (!selected) {
             selected = &av::buddies.front();
@@ -191,6 +205,9 @@ void PlayerScreens::update_collection()
         const auto& session = buddy_session();
         const bool signed_in = session.account_id && !session.account_id->empty();
         const auto equipped = equipped_buddy(collection_buddy_weapon_);
+        const bool preview_is_mj = is_mj(collection_preview_id_);
+        const std::string preview_family = preview_is_mj ? "midnight" : collection_preview_id_;
+        const std::string equipped_family = is_mj(equipped) ? "midnight" : equipped;
         std::string guns;
         for (const auto id : av::workshop::buddy_weapons) {
             const auto* weapon = catalog_.find_weapon(id);
@@ -199,26 +216,67 @@ void PlayerScreens::update_collection()
         }
         std::string tiles;
         for (const auto& buddy : av::buddies) {
+            if (is_mj(buddy.id) && buddy.id != "midnight") continue;
             const bool unlocked = av::workshop::can_equip_buddy(session, buddy.id);
+            const bool mj_tile = buddy.id == "midnight";
+            const bool is_eq = mj_tile ? equipped_family == "midnight" : equipped == buddy.id;
             const auto image = std::format("ui/menu/collection/buddy-{}.png", buddy.id);
             const auto status = !unlocked ? std::format("<span class='col-tile-tag es-muted'>{}</span>", t("Locked"))
-                : equipped == buddy.id ? std::format("<span class='col-tile-tag es-green'>{}</span>", t("Equipped")) : "";
+                : is_eq ? std::format("<span class='col-tile-tag es-green'>{}</span>", t("Equipped"))
+                : mj_tile ? std::format("<span class='col-tile-tag es-green'>{}</span>", t("Free")) : "";
+            const std::string art = mj_tile && ui_.has_asset("ui/gun-buddy-midnight-icon.png")
+                ? "<img class='mj-tile-img' src='/ui/gun-buddy-midnight-icon.png'/>"
+                : ui_.has_asset(image) ? std::format("<div class='col-skin-art' style='decorator: image(/{} contain)'></div>", image)
+                                       : "<div class='col-skin-art'></div>";
             tiles += std::format(
-                "<button action='col-pick' field='{}' class='col-tile col-skin-tile col-buddy-tile es-control {}'>"
+                "<button action='col-pick' field='{}' class='col-tile col-skin-tile col-buddy-tile es-control {} {}'>"
                 "{}<div class='col-buddy-caption'><div class='col-tile-line'>"
-                "<span class='col-tile-name es-text'>{}</span>{}</div>{}</div></button>",
-                buddy.id, selected == &buddy ? "es-red-line es-red-wash" : "es-line",
-                ui_.has_asset(image) ? std::format("<div class='col-skin-art' style='decorator: image(/{} contain)'></div>", image)
-                                     : "<div class='col-skin-art'></div>",
-                t(buddy.name), status,
-                !unlocked && !buddy.requirement.empty()
+                "<span class='col-tile-name {}'>{}</span>{}</div>{}</div></button>",
+                buddy.id, preview_family == buddy.id ? "es-red-line es-red-wash" : "es-line",
+                mj_tile ? "mj-tile" : "",
+                art,
+                mj_tile ? "mj-title" : "es-text", t(buddy.name), status,
+                (!unlocked || mj_tile) && !buddy.requirement.empty()
                     ? std::format("<div class='col-buddy-requirement es-muted'>{}</div>", t(buddy.requirement)) : "");
         }
         const bool unlocked = av::workshop::can_equip_buddy(session, selected->id);
         set_text(document_, "col-title", t("Buddies"));
+        std::string preview_rml;
         const auto image = std::format("ui/menu/collection/buddy-{}.png", selected->id);
-        set_text(document_, "col-preview", ui_.has_asset(image)
-            ? std::format("<img class='col-hero' src='/{}'/>", image) : "");
+        if (preview_is_mj && ui_.has_asset("ui/gun-buddy-midnight-icon.png"))
+            preview_rml = "<img class='mj-hero' src='/ui/gun-buddy-midnight-icon.png'/>";
+        else if (ui_.has_asset(image))
+            preview_rml = std::format("<img class='col-hero' src='/{}'/>", image);
+        set_text(document_, "col-preview", preview_rml);
+        const bool can_equip = unlocked && equipped != selected->id;
+        const char* equip_label = !unlocked ? (signed_in ? "Locked" : "Sign in") :
+            equipped == selected->id ? "Equipped" : "Equip";
+        if (preview_is_mj) {
+            std::string cur_label = "Misumiiin's";
+            std::string swatches;
+            for (const auto& v : mj_variants) {
+                if (collection_preview_id_ == v.id) cur_label = v.label;
+                swatches += std::format(
+                    "<button action='col-pick' field='{}' class='col-swatch-btn {}' style='background-color:{};'></button>",
+                    v.id, collection_preview_id_ == v.id ? "es-red-line" : "es-line", v.swatch);
+            }
+            const std::string swatches_html = std::format(
+                "<p class='mj-note'>Variant: {}</p><div class='col-variants'>{}</div>", cur_label, swatches);
+            const std::string head_html =
+                "<div class='mj-head'><h2><span class='mj-title'>Midnight Jade</span></h2>"
+                "<p class='mj-credit'>Thank you for your support &lt;3<br/>by developer "
+                "<span action='mj-author' class='mj-author-link'><span class='mj-silver mj-author'>xyllenn</span>"
+                "<span class='mj-badge'>?</span></span></p></div>";
+            set_text(document_, "col-info", std::format(
+                "{}<div class='col-variants'>{}</div>{}<div class='col-actions'>"
+                "<button action='col-buddy-equip' class='col-equip {}' {}>{}</button>"
+                "<button action='col-buddy-all' class='col-equip es-control {}' {}>{}</button></div>",
+                head_html, guns, swatches_html,
+                can_equip ? "es-primary" : "es-control col-buddy-disabled", can_equip ? "" : "disabled", t(equip_label),
+                unlocked ? "" : "col-buddy-disabled", unlocked ? "" : "disabled", t("Apply to all")));
+            set_tiles(tiles);
+            return;
+        }
         const std::string_view rule = selected->id == "immortal"
             ? "Immortal: top 10 in a ranked season with at least 30 players."
             : selected->id == "radiant" ? "Radiant: first in a ranked season with at least 30 players."
@@ -229,9 +287,6 @@ void PlayerScreens::update_collection()
             set_tiles(tiles);
             return;
         }
-        const bool can_equip = unlocked && equipped != selected->id;
-        const char* equip_label = !unlocked ? (signed_in ? "Locked" : "Sign in") :
-            equipped == selected->id ? "Equipped" : "Equip";
         const auto actions = std::format(
             "<div class='col-actions'><button action='col-buddy-equip' class='col-equip {}' {}>{}</button>"
             "<button action='col-buddy-all' class='col-equip es-control {}' {}>{}</button></div>",
@@ -470,6 +525,10 @@ bool PlayerScreens::handle_collection_action(const std::string& action, Rml::Ele
             if (!art) art = document_->GetElementById("col-preview");
             set_text(document_, "col-inspect-content", art->GetInnerRML());
         }
+        return true;
+    }
+    if (action == "mj-author") {
+        ShellExecuteA(nullptr, "open", "https://github.com/xyllenn", nullptr, nullptr, SW_SHOWNORMAL);
         return true;
     }
     if (action == "col-buddy-weapon") {
