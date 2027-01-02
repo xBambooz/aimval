@@ -5,6 +5,10 @@
 #define NOMINMAX
 #include <windows.h>
 #include "av/platform/valorant_running.hpp"
+#ifndef _WIN32
+#include "av/platform/sdl_keys.hpp"
+#include <SDL3/SDL_keyboard.h>
+#endif
 
 #include <algorithm>
 #include <array>
@@ -567,8 +571,15 @@ std::string keybind_character(unsigned key)
     if (key >= '0' && key <= '9') return std::string(1, static_cast<char>(key));
     const auto scan = av::physical_key_scan(key);
     if (!scan) return {};
+#ifdef _WIN32
     const auto layout_key = MapVirtualKeyW(scan, MAPVK_VSC_TO_VK);
     const auto character = static_cast<wchar_t>(MapVirtualKeyW(layout_key, MAPVK_VK_TO_CHAR) & 0xffff);
+#else
+    const auto* position = av::key_position_from_scan(scan & 0xff, (scan & 0xff00) != 0);
+    const auto symbol = position ? SDL_GetKeyFromScancode(position->scancode, SDL_KMOD_NONE, false) : SDLK_UNKNOWN;
+    const auto character = symbol & (SDLK_SCANCODE_MASK | SDLK_EXTENDED_MASK)
+        ? L'\0' : static_cast<wchar_t>(std::towupper(static_cast<wint_t>(symbol)));
+#endif
     char utf8[4]{};
     const auto count = character > L' '
         ? WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, &character, 1, utf8, sizeof(utf8), nullptr, nullptr)
@@ -593,10 +604,16 @@ std::string format_keybind_code(unsigned vk)
     }
     if (auto character = keybind_character(vk); !character.empty()) return character;
     auto scan = av::physical_key_scan(vk);
+#ifdef _WIN32
     if (!scan) scan = MapVirtualKeyW(vk, MAPVK_VK_TO_VSC_EX);
     char name[32]{};
     const auto code = ((scan & 0xff) << 16) | ((scan & 0xff00) ? (1 << 24) : 0);
     return GetKeyNameTextA(code, name, sizeof(name)) ? std::string(name) : std::to_string(vk);
+#else
+    const auto* position = scan ? av::key_position_from_scan(scan & 0xff, (scan & 0xff00) != 0) : av::key_position(vk);
+    const std::string name = position ? SDL_GetScancodeName(position->scancode) : "";
+    return name.empty() ? std::to_string(vk) : name;
+#endif
 }
 
 std::size_t ValorantImport::active_profile() const

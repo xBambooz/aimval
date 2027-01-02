@@ -26,19 +26,21 @@ if(AIMVAL_TEST_PUBLIC_KEY)
     endif()
 endif()
 
-add_library(av_distribution STATIC diagnostics.cpp discord_login.cpp distribution.cpp entry.cpp window.cpp)
-set_property(TARGET av_distribution PROPERTY MSVC_RUNTIME_LIBRARY
-    "MultiThreaded$<$<CONFIG:Debug>:Debug>")
-target_compile_definitions(av_distribution PRIVATE UNICODE _UNICODE)
-target_compile_definitions(av_distribution PRIVATE AIMVAL_LAUNCHER_VERSION="${AV_PRODUCT_VERSION}")
-target_link_libraries(av_distribution PUBLIC av_installer_common
-    PRIVATE av_platform nlohmann_json::nlohmann_json ole32 shell32 advapi32 uuid comctl32 dwmapi uxtheme
-    user32 gdi32 gdiplus wofutil crypt32 winhttp)
-if(AIMVAL_TEST_PUBLIC_KEY)
-    set(AIMVAL_LOCAL_REVISION "0" CACHE STRING "Local distribution build revision")
-    target_compile_definitions(av_distribution PRIVATE AIMVAL_DISTRIBUTION_TEST
-        AIMVAL_LOCAL_REVISION="${AIMVAL_LOCAL_REVISION}"
-        AIMVAL_TEST_INSTALL_ROOT=L"${PROJECT_SOURCE_DIR}/build/tmp/install-test")
+if(WIN32)
+    add_library(av_distribution STATIC diagnostics.cpp discord_login.cpp distribution.cpp entry.cpp window.cpp)
+    set_property(TARGET av_distribution PROPERTY MSVC_RUNTIME_LIBRARY
+        "MultiThreaded$<$<CONFIG:Debug>:Debug>")
+    target_compile_definitions(av_distribution PRIVATE UNICODE _UNICODE)
+    target_compile_definitions(av_distribution PRIVATE AIMVAL_LAUNCHER_VERSION="${AV_PRODUCT_VERSION}")
+    target_link_libraries(av_distribution PUBLIC av_installer_common
+        PRIVATE av_platform nlohmann_json::nlohmann_json ole32 shell32 advapi32 uuid comctl32 dwmapi uxtheme
+        user32 gdi32 gdiplus wofutil crypt32 winhttp)
+    if(AIMVAL_TEST_PUBLIC_KEY)
+        set(AIMVAL_LOCAL_REVISION "0" CACHE STRING "Local distribution build revision")
+        target_compile_definitions(av_distribution PRIVATE AIMVAL_DISTRIBUTION_TEST
+            AIMVAL_LOCAL_REVISION="${AIMVAL_LOCAL_REVISION}"
+            AIMVAL_TEST_INSTALL_ROOT=L"${PROJECT_SOURCE_DIR}/build/tmp/install-test")
+    endif()
 endif()
 
 set(installer_common_sources

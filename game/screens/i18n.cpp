@@ -9,6 +9,10 @@
 #include <memory>
 #include <optional>
 
+#ifndef _WIN32
+#include <windows.h> // _wdupenv_s
+#endif
+
 namespace aimval {
 namespace {
 namespace fs = std::filesystem;

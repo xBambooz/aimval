@@ -69,6 +69,7 @@ fs::path creator_pack(const fs::path& data, std::string_view map_id)
     return {};
 }
 
+#ifdef _WIN32
 bool write_png(const fs::path& path, std::uint32_t width, std::uint32_t height,
     const std::vector<std::uint8_t>& bgra)
 {
@@ -102,6 +103,14 @@ bool write_png(const fs::path& path, std::uint32_t width, std::uint32_t height,
     }
     return SUCCEEDED(frame->Commit()) && SUCCEEDED(encoder->Commit());
 }
+#else
+bool write_png(const fs::path& path, std::uint32_t width, std::uint32_t height,
+    std::vector<std::uint8_t> pixels)
+{
+    for (std::size_t i = 0; i + 3 < pixels.size(); i += 4) std::swap(pixels[i], pixels[i + 2]);
+    return av::write_png(path, static_cast<int>(width), static_cast<int>(height), pixels);
+}
+#endif
 
 bool png_signature_ok(const fs::path& path)
 {

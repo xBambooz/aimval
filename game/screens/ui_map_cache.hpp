@@ -3,6 +3,10 @@
 #include <cstdlib>
 #include <filesystem>
 
+#ifndef _WIN32
+#include <windows.h> // _wgetenv
+#endif
+
 namespace aimval {
 // Same virtual RmlUi lobby-cache mount for all generated UI map art.
 inline std::filesystem::path ui_map_cache_dir()

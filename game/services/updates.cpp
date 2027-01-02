@@ -7,6 +7,9 @@
 #define NOMINMAX
 #include <windows.h>
 #include <shellapi.h>
+#ifndef _WIN32
+#include <SDL3/SDL_process.h>
+#endif
 
 #include <algorithm>
 #include <cctype>
@@ -83,6 +86,7 @@ std::wstring update_launcher_command(const fs::path& root)
     return L"\"" + (root / L"AimValLauncher.exe").wstring() + L"\" --play";
 }
 
+#ifdef _WIN32
 bool update_and_restart(const fs::path& root)
 {
     const auto launcher = root / L"AimValLauncher.exe";
@@ -96,6 +100,20 @@ bool update_and_restart(const fs::path& root)
     CloseHandle(process.hProcess);
     return true;
 }
+#else
+bool update_and_restart(const fs::path& root)
+{
+    const auto launcher = (root / "aimval-launcher").string();
+    const char* const arguments[]{launcher.c_str(), "--play", nullptr};
+    const auto options = SDL_CreateProperties();
+    SDL_SetPointerProperty(options, SDL_PROP_PROCESS_CREATE_ARGS_POINTER, const_cast<char**>(arguments));
+    SDL_SetBooleanProperty(options, SDL_PROP_PROCESS_CREATE_BACKGROUND_BOOLEAN, true);
+    SDL_Process* process = SDL_CreateProcessWithProperties(options);
+    SDL_DestroyProperties(options);
+    SDL_DestroyProcess(process);
+    return process != nullptr;
+}
+#endif
 
 UpdateWatcher::UpdateWatcher(const fs::path& executable_folder)
     : root_(executable_folder.parent_path().parent_path()),
@@ -222,7 +240,13 @@ std::wstring updates_uri(std::string_view version)
 
 bool open_updates_notes(std::string_view version)
 {
+#ifdef _WIN32
     const auto uri = updates_uri(version);
+#else
+    // The Linux launcher has no window to show them in.
+    const std::wstring uri = version.empty() || version_token(version)
+        ? L"https://github.com/xBambooz/aimval/releases" : L"";
+#endif
     if (uri.empty()) return false;
     const auto result = ShellExecuteW(nullptr, L"open", uri.c_str(), nullptr, nullptr,
                                       SW_SHOWNORMAL);

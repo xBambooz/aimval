@@ -4455,8 +4455,8 @@ nlohmann::json run(Options options, const Settings& settings,
                     rect.right > 0 && rect.bottom > 0;
                 const auto extent = renderer.extent();
                 seek = replay_controls.poll(active, float(extent.width), float(extent.height),
-                    float(cursor.x) * extent.width / std::max(1L, rect.right),
-                    float(cursor.y) * extent.height / std::max(1L, rect.bottom), player.binds);
+                    float(cursor.x) * extent.width / std::max<LONG>(1, rect.right),
+                    float(cursor.y) * extent.height / std::max<LONG>(1, rect.bottom), player.binds);
                 if (replay_controls.leave) {
                     stop_render_thread();
                     input.drain(false);

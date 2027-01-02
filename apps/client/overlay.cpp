@@ -4,6 +4,7 @@
 #include "av/assets/pack.hpp"
 #include "av/core/file_layers.hpp"
 #include "av/latency/latency.hpp"
+#include "av/platform/system_font.hpp"
 #include "av/render/d3d11_renderer.hpp"
 
 #include <d3d11.h>
@@ -33,15 +34,10 @@ Overlay::Overlay(const av::D3D11Renderer& renderer, const std::filesystem::path&
     io.ConfigFlags |= ImGuiConfigFlags_NoMouse | ImGuiConfigFlags_NoMouseCursorChange;
     ImGui::StyleColorsDark();
     io.Fonts->AddFontDefault();
-    if (const auto* windows = std::getenv("WINDIR")) {
-        // PlayerFacingPerfTextStyle uses DINNext_Font (Bahnschrift is the Windows DIN equivalent).
-        const auto bahn = std::filesystem::path(windows) / "Fonts/bahnschrift.ttf";
-        const auto arial = std::filesystem::path(windows) / "Fonts/arialbd.ttf";
-        const auto& font = std::filesystem::exists(bahn) ? bahn : arial;
-        if (std::filesystem::exists(font)) {
-            fps_font_ = io.Fonts->AddFontFromFileTTF(font.string().c_str(), 28.f);
-        }
-    }
+    // PlayerFacingPerfTextStyle uses DINNext_Font (Bahnschrift is the Windows DIN equivalent).
+    auto font = av::system_font("bahnschrift.ttf");
+    if (font.empty()) font = av::system_font("arialbd.ttf");
+    if (!font.empty()) fps_font_ = io.Fonts->AddFontFromFileTTF(font.string().c_str(), 28.f);
     if (!ImGui_ImplDX11_Init(renderer.device(), renderer.context())) {
         ImGui::DestroyContext();
         ImGui::SetCurrentContext(previous);

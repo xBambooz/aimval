@@ -35,7 +35,7 @@ inline av::InputSample overlay_movement(const nlohmann::json& binds, auto down, 
         const auto it = binds.find(action);
         if (it == binds.end()) continue;
         for (const auto& slot : *it) {
-            const auto key = slot.get<unsigned>();
+            const auto key = slot.template get<unsigned>();
             if (key && key < wheel_up_key &&
                 (mouse || key >= VK_XBUTTON1))
                 sample.edges.push_back({key, down(key), 0});

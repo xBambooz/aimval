@@ -2,7 +2,8 @@
 
 #include "av/sim/hitscan.hpp"
 #include "av/sim/throws.hpp"
-#include "av/input/raw_input.hpp"
+#include "av/input/input_sample.hpp"
+#include "av/input/keys.hpp"
 #include "practice_pose.hpp"
 #include "scroll_input.hpp"
 

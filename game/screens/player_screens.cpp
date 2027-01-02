@@ -36,6 +36,9 @@
 #include <shellapi.h>
 #include <windowsx.h>
 
+#ifndef _WIN32
+#include <SDL3/SDL_video.h>
+#endif
 #include <algorithm>
 #include <array>
 #include <cctype>
@@ -625,9 +628,13 @@ void PlayerScreens::apply_theme()
 {
     bool dark = true;
     if (menus_.ui_prefs_.theme == "System") {
+#ifdef _WIN32
         DWORD light{}, size = sizeof(light);
         dark = RegGetValueW(HKEY_CURRENT_USER, L"Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize",
                             L"AppsUseLightTheme", RRF_RT_REG_DWORD, nullptr, &light, &size) != ERROR_SUCCESS || !light;
+#else
+        dark = SDL_GetSystemTheme() != SDL_SYSTEM_THEME_LIGHT;
+#endif
     }
     const Theme& theme = resolve_theme(menus_.ui_prefs_.theme, dark);
     if (theme_ == &theme) {
@@ -1411,6 +1418,7 @@ static bool official_server(const nlohmann::json& row)
 static std::string country_name(std::string code, const std::string& language)
 {
     if (code.size() != 2) return code;
+#ifdef _WIN32
     // Windows ships the locale data. Older installations can still show the code.
     static const auto icu = LoadLibraryExW(L"icu.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
     if (!icu) return code;
@@ -1419,6 +1427,11 @@ static std::string country_name(std::string code, const std::string& language)
         GetProcAddress(icu, "uldn_regionDisplayName"));
     static const auto close = reinterpret_cast<decltype(&uldn_close)>(GetProcAddress(icu, "uldn_close"));
     if (!open || !region || !close) return code;
+#else
+    constexpr auto open = uldn_open;
+    constexpr auto region = uldn_regionDisplayName;
+    constexpr auto close = uldn_close;
+#endif
 
     UErrorCode error = U_ZERO_ERROR;
     auto* names = open(language.c_str(), ULDN_STANDARD_NAMES, &error);

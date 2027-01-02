@@ -16,6 +16,16 @@
 #endif
 #include <windows.h>
 
+#ifndef _WIN32
+#include <poll.h>
+#include <sys/ioctl.h>
+#include <sys/socket.h>
+#include <sys/un.h>
+#include <unistd.h>
+
+#include <filesystem>
+#endif
+
 namespace aimval::discord {
 
 namespace {
@@ -45,12 +55,54 @@ std::string title_case(std::string_view id)
     return out;
 }
 
+#ifdef _WIN32
 bool write_all(HANDLE pipe, const std::string& bytes)
 {
     DWORD written = 0;
     return WriteFile(pipe, bytes.data(), static_cast<DWORD>(bytes.size()), &written, nullptr) &&
            written == bytes.size();
 }
+
+bool bytes_ready(HANDLE pipe, DWORD& available)
+{
+    return PeekNamedPipe(pipe, nullptr, 0, nullptr, &available, nullptr);
+}
+
+bool read_some(HANDLE pipe, char* out, DWORD size, DWORD& read)
+{
+    return ReadFile(pipe, out, size, &read, nullptr);
+}
+#else
+// The same protocol runs over a Unix socket here.
+int socket_of(HANDLE pipe) { return static_cast<int>(reinterpret_cast<std::intptr_t>(pipe)) - 1; }
+
+bool write_all(HANDLE pipe, const std::string& bytes)
+{
+    for (std::size_t sent = 0; sent < bytes.size();) {
+        const auto count = send(socket_of(pipe), bytes.data() + sent, bytes.size() - sent, MSG_NOSIGNAL);
+        if (count <= 0) return false;
+        sent += static_cast<std::size_t>(count);
+    }
+    return true;
+}
+
+bool bytes_ready(HANDLE pipe, DWORD& available)
+{
+    pollfd state{socket_of(pipe), POLLIN, 0};
+    if (poll(&state, 1, 0) < 0) return false;
+    int count = 0;
+    if (ioctl(state.fd, FIONREAD, &count) < 0) return false;
+    available = static_cast<DWORD>(count);
+    return count > 0 || !(state.revents & (POLLIN | POLLHUP | POLLERR));
+}
+
+bool read_some(HANDLE pipe, char* out, DWORD size, DWORD& read)
+{
+    const auto count = recv(socket_of(pipe), out, size, MSG_DONTWAIT);
+    read = count > 0 ? static_cast<DWORD>(count) : 0;
+    return count > 0;
+}
+#endif
 
 // Waits up to timeout_ms for one frame. Returns false when the pipe is broken.
 bool read_frame(HANDLE pipe, int timeout_ms, Opcode& opcode, std::string& payload, bool& got)
@@ -60,11 +112,11 @@ bool read_frame(HANDLE pipe, int timeout_ms, Opcode& opcode, std::string& payloa
     std::string data;
     for (;;) {
         DWORD available = 0;
-        if (!PeekNamedPipe(pipe, nullptr, 0, nullptr, &available, nullptr)) return false;
+        if (!bytes_ready(pipe, available)) return false;
         if (available) {
             char chunk[4096];
             DWORD read = 0;
-            if (!ReadFile(pipe, chunk, sizeof chunk, &read, nullptr)) return false;
+            if (!read_some(pipe, chunk, sizeof chunk, read)) return false;
             data.append(chunk, read);
             if (decode_frame(data, opcode, payload)) {
                 got = true;
@@ -77,6 +129,7 @@ bool read_frame(HANDLE pipe, int timeout_ms, Opcode& opcode, std::string& payloa
     }
 }
 
+#ifdef _WIN32
 HANDLE connect_pipe()
 {
     for (int i = 0; i < 10; ++i) {
@@ -86,6 +139,31 @@ HANDLE connect_pipe()
     }
     return INVALID_HANDLE_VALUE;
 }
+#else
+HANDLE connect_pipe()
+{
+    namespace fs = std::filesystem;
+    const char* runtime = std::getenv("XDG_RUNTIME_DIR");
+    const fs::path base = runtime && *runtime ? runtime : "/tmp";
+    // Discord itself, then its Flatpak and Snap builds, then Vesktop's Flatpak.
+    for (const char* folder : {"", "app/com.discordapp.Discord", "snap.discord",
+                               ".flatpak/dev.vencord.Vesktop/xdg-run"}) {
+        for (int i = 0; i < 10; ++i) {
+            const auto path = (base / folder / ("discord-ipc-" + std::to_string(i))).string();
+            sockaddr_un address{};
+            if (path.size() >= sizeof(address.sun_path) || access(path.c_str(), F_OK) != 0) continue;
+            address.sun_family = AF_UNIX;
+            path.copy(address.sun_path, path.size());
+            const int client = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
+            if (client < 0) return INVALID_HANDLE_VALUE;
+            if (connect(client, reinterpret_cast<const sockaddr*>(&address), sizeof(address)) == 0)
+                return reinterpret_cast<HANDLE>(static_cast<std::intptr_t>(client) + 1);
+            close(client);
+        }
+    }
+    return INVALID_HANDLE_VALUE;
+}
+#endif
 
 } // namespace
 

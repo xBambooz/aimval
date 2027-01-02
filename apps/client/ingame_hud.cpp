@@ -17,6 +17,7 @@
 #include "av/assets/pack.hpp"
 #include "av/core/json.hpp"
 #include "av/net/duel_agents.hpp"
+#include "av/platform/system_font.hpp"
 
 #include <d3dcompiler.h>
 #include <imgui.h>
@@ -593,20 +594,16 @@ IngameHud::IngameHud(ID3D11Device* device, const std::filesystem::path& root)
     io.ConfigFlags |= ImGuiConfigFlags_NoMouse | ImGuiConfigFlags_NoMouseCursorChange;
     ImGui::StyleColorsDark();
     io.Fonts->AddFontDefault();
-    std::filesystem::path chat_body_font, emoji_font, system_fonts;
-    if (const auto* windows = std::getenv("WINDIR")) {
-        const auto bahn = std::filesystem::path(windows) / "Fonts/bahnschrift.ttf";
-        const auto arial = std::filesystem::path(windows) / "Fonts/arialbd.ttf";
-        const auto font_path = std::filesystem::exists(bahn) ? bahn : arial;
-        if (std::filesystem::exists(font_path)) {
-            font_big_ = io.Fonts->AddFontFromFileTTF(font_path.string().c_str(), 48.f);
-            font_med_ = io.Fonts->AddFontFromFileTTF(font_path.string().c_str(), 32.f);
-            font_small_ = io.Fonts->AddFontFromFileTTF(font_path.string().c_str(), 18.f);
-            if (font_small_) chat_body_font = font_path;
-        }
-        system_fonts = std::filesystem::path(windows) / "Fonts";
-        emoji_font = system_fonts / "seguiemj.ttf";
+    std::filesystem::path chat_body_font;
+    auto font_path = av::system_font("bahnschrift.ttf");
+    if (font_path.empty()) font_path = av::system_font("arialbd.ttf");
+    if (!font_path.empty()) {
+        font_big_ = io.Fonts->AddFontFromFileTTF(font_path.string().c_str(), 48.f);
+        font_med_ = io.Fonts->AddFontFromFileTTF(font_path.string().c_str(), 32.f);
+        font_small_ = io.Fonts->AddFontFromFileTTF(font_path.string().c_str(), 18.f);
+        if (font_small_) chat_body_font = font_path;
     }
+    const auto emoji_font = av::system_font("seguiemj.ttf");
     if (const auto path = layers_.resolve("ui/fonts/DINNext_Regular.ttf"))
         roster_regular_ = io.Fonts->AddFontFromFileTTF(path->string().c_str(), 18.f);
     if (const auto path = layers_.resolve("ui/fonts/DINNext_Medium.ttf"))
@@ -629,22 +626,21 @@ IngameHud::IngameHud(ID3D11Device* device, const std::filesystem::path& root)
     device_->GetImmediateContext(&ctx);
     auto* names = roster_medium_ ? roster_medium_ : font_small_;
     constexpr float name_size = 18.f;
-    if (names && !system_fonts.empty()) {
+    if (names) {
         ImFontConfig merge;
         merge.MergeMode = true;
         merge.DstFont = names;
         static constexpr ImWchar latin_and_cyrillic[]{0x0020, 0x024f, 0x0400, 0x052f, 0};
-        const auto add = [&](const wchar_t* file, const ImWchar* ranges) {
-            const auto font = system_fonts / file;
-            if (std::filesystem::is_regular_file(font))
+        const auto add = [&](std::string_view file, const ImWchar* ranges) {
+            const auto font = av::system_font(file);
+            if (!font.empty())
                 (void)io.Fonts->AddFontFromFileTTF(font.string().c_str(), name_size, &merge, ranges);
         };
-        add(L"segoeui.ttf", latin_and_cyrillic);
-        add(L"YuGothM.ttc", io.Fonts->GetGlyphRangesJapanese());
-        add(L"malgun.ttf", io.Fonts->GetGlyphRangesKorean());
+        add("segoeui.ttf", latin_and_cyrillic);
+        add("YuGothM.ttc", io.Fonts->GetGlyphRangesJapanese());
+        add("malgun.ttf", io.Fonts->GetGlyphRangesKorean());
     }
-    std::error_code emoji_error;
-    if (std::filesystem::is_regular_file(emoji_font, emoji_error)) {
+    if (!emoji_font.empty()) {
         auto* history = chat_body_font.empty() ? nullptr :
             io.Fonts->AddFontFromFileTTF(chat_body_font.string().c_str(), name_size);
         ImFontConfig fallback;
