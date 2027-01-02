@@ -1161,3 +1161,84 @@ button.st-chat-swatch {
 }
 
 .vi-panel { border-width: 1px; border-radius: 14px; font-family: Roboto; }
+.mj-title {
+    font-family: Sinistre;
+    color: #dbe3f0;
+    letter-spacing: 1px;
+}
+.mj-note {
+    color: #a8b7ce;
+    font-size: 12px;
+}
+.mj-head {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 2px;
+}
+.mj-credit {
+    color: #a8b7ce;
+    font-size: 12px;
+    line-height: 1.35;
+}
+.mj-silver {
+    font-family: Sinistre;
+    color: #eef3fb;
+    letter-spacing: 1px;
+}
+.mj-author {
+    font-size: 1.65em;
+    line-height: 1.05;
+    letter-spacing: 0.04em;
+    padding: .04em .1em;
+}
+.mj-author-link {
+    position: relative;
+    display: inline-block;
+    cursor: pointer;
+    margin-left: .08em;
+    vertical-align: -0.06em;
+}
+.mj-badge {
+    position: absolute;
+    top: -5px;
+    right: -12px;
+    width: 15px;
+    height: 15px;
+    box-sizing: border-box;
+    font-family: Roboto;
+    font-size: 10px;
+    line-height: 13px;
+    text-align: center;
+    color: #eef3fb;
+    background-color: rgba(20,26,38,.92);
+    border-width: 1px;
+    border-style: solid;
+    border-color: rgba(220,232,255,.65);
+    border-radius: 8px;
+    opacity: 0;
+}
+.mj-author-link:hover .mj-badge, .mj-author-link:focus .mj-badge { opacity: 1; }
+.mj-author-link:hover .mj-author, .mj-author-link:focus .mj-author { color: #ffffff; }
+
+ 
+.mj-tile {
+    position: relative;
+}
+.mj-tile-img {
+    position: absolute;
+    top: 0;
+    right: 0;
+    bottom: 0;
+    left: 0;
+    margin: auto;
+    width: 68px;
+    height: 68px;
+}
+.mj-hero {
+    display: block;
+    margin: auto;
+    width: 300px;
+    height: 300px;
+}
+ 

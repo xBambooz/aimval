@@ -188,6 +188,11 @@ public:
     Rml::FileHandle Open(const Rml::String& name) override
     {
         // Expose the menu UI fonts and Windows CJK fallback fonts through this virtual path.
+        if (name == "@sinistre.ttf") {
+            auto path = resolve_path("ui/Sinistre-Regular.ttf");
+            if (!path) path = resolve_path("/ui/Sinistre-Regular.ttf");
+            return path ? reinterpret_cast<Rml::FileHandle>(_wfopen(path->c_str(), L"rb")) : 0;
+        }
         if (name == "@bahnschrift.ttf" || name == "@segoeui.ttf" || name == "@segoeuib.ttf" ||
             name == "@malgun.ttf" || name == "@YuGothR.ttc" || name == "@msyh.ttc") {
             if (fonts_.empty()) {
@@ -347,6 +352,10 @@ struct RmlContext::Impl {
         Rml::LoadFontFace("@bahnschrift.ttf");
         Rml::LoadFontFace("@segoeui.ttf", true);
         Rml::LoadFontFace("@segoeuib.ttf");
+        if (Rml::FileHandle mjf = files.Open("@sinistre.ttf")) {
+            files.Close(mjf);
+            Rml::LoadFontFace("@sinistre.ttf");
+        }
         for (const char* font : {"/ui/screens/fonts/Roboto-Regular.woff2",
                                  "/ui/screens/fonts/Roboto-Medium.woff2",
                                  "/ui/screens/fonts/Roboto-Bold.woff2"}) {

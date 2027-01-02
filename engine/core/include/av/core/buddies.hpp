@@ -21,6 +21,11 @@ inline constexpr std::array buddies{
     Buddy{"riot-fist", "Riot Fist", "Link your Riot ID to unlock. Coming soon.", -1},
     Buddy{"immortal", "Immortal", "Top 10, 30 players", 10},
     Buddy{"radiant", "Radiant", "First place, 30 players", 1},
+    Buddy{"midnight", "Midnight Jade", "by developer xyllenn", 0},
+    Buddy{"midnight-original", "Midnight Jade - Original", "", 0},
+    Buddy{"midnight-red", "Midnight Jade - Red", "", 0},
+    Buddy{"midnight-purple", "Midnight Jade - Purple", "", 0},
+    Buddy{"midnight-purple-aura", "Midnight Jade - Purple Aura", "", 0},
 };
 
 constexpr const Buddy* find_buddy(std::string_view id)

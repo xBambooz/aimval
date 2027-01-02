@@ -8,7 +8,6 @@
 // port: original/app/site/local/iso-bot-shield.mjs
 // port: original/app/site/local/raze-vfx.mjs
 // port: original/app/site/local/raze-kit.mjs (timings)
-// Spec: team/freebuff-vfx-spec.md 3.1, 3.2, 3.4, 4.1, 4.2, 4.3.
 
 #include "av/assets/image.hpp"
 #include "av/assets/pack.hpp"
@@ -1008,7 +1007,7 @@ float AgentWorldFx::random()
 
 void AgentWorldFx::spawn_blast(std::array<float, 3> position, bool armed, bool enemy)
 {
-    // raze-vfx.mjs:60-83 family table + team/freebuff-vfx-spec.md 4.1. Not the full Cascade
+    
     // emitter list; counts, colours and lives follow the web families.
     const int spikes = armed ? 25 : 15;
     for (int i = 0; i < spikes; ++i) {
