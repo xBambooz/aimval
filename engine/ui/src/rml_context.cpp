@@ -3,15 +3,20 @@
 #include "av/core/clock.hpp"
 #include "av/core/file_layers.hpp"
 #include "av/core/log.hpp"
+#include "av/platform/system_font.hpp"
 #include "menu_clip.hpp"
 #include "rml_d3d11.hpp"
 
 #include <RmlUi/Core.h>
+#ifndef _WIN32
+#include <SDL3/SDL_clipboard.h>
+#endif
 #include <windows.h>
 #include <windowsx.h>
 
 #include <cstdio>
 #include <cstdlib>
+#include <deque>
 #include <fstream>
 #include <optional>
 #include <regex>
@@ -25,6 +30,7 @@ class FrameClock final : public Rml::SystemInterface {
 public:
     double GetElapsedTime() override { return double(monotonic_ns()) / 1'000'000'000; }
 
+#ifdef _WIN32
     void SetClipboardText(const Rml::String& text) override
     {
         const int size = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, text.c_str(), -1, nullptr, 0);
@@ -58,6 +64,16 @@ public:
         }
         CloseClipboard();
     }
+#else
+    void SetClipboardText(const Rml::String& text) override { SDL_SetClipboardText(text.c_str()); }
+
+    void GetClipboardText(Rml::String& text) override
+    {
+        char* value = SDL_GetClipboardText();
+        if (value) text = value;
+        SDL_free(value);
+    }
+#endif
 
     bool LogMessage(Rml::Log::Type type, const Rml::String& message) override
     {
@@ -127,11 +143,6 @@ public:
     explicit LayerFiles(const std::filesystem::path& data)
         : documents_({data}), content_(build_content_layers(data))
     {
-        wchar_t windows[MAX_PATH];
-        const UINT size = GetWindowsDirectoryW(windows, MAX_PATH);
-        if (size && size < MAX_PATH) {
-            fonts_ = std::filesystem::path(windows) / "Fonts";
-        }
         if (const auto* cache = _wgetenv(L"AIMVAL_LOBBY_CACHE"); cache && *cache) {
             lobby_cache_ = cache;
         }
@@ -190,10 +201,8 @@ public:
         // Expose the menu UI fonts and Windows CJK fallback fonts through this virtual path.
         if (name == "@bahnschrift.ttf" || name == "@segoeui.ttf" || name == "@segoeuib.ttf" ||
             name == "@malgun.ttf" || name == "@YuGothR.ttc" || name == "@msyh.ttc") {
-            if (fonts_.empty()) {
-                return 0;
-            }
-            const auto path = fonts_ / name.substr(1);
+            const auto path = system_font(std::string_view(name).substr(1));
+            if (path.empty()) return 0;
             return reinterpret_cast<Rml::FileHandle>(_wfopen(path.c_str(), L"rb"));
         }
         const auto path = resolve_path(name);
@@ -243,7 +252,6 @@ private:
 
     FileLayers documents_;
     std::vector<FileLayers> content_;
-    std::filesystem::path fonts_;
     std::filesystem::path creator_;
     std::filesystem::path lobby_cache_;
 };
@@ -344,9 +352,16 @@ struct RmlContext::Impl {
         }
         Rml::Factory::RegisterElementInstancer("menu-clip", &clips);
 
+#ifdef _WIN32
         Rml::LoadFontFace("@bahnschrift.ttf");
         Rml::LoadFontFace("@segoeui.ttf", true);
         Rml::LoadFontFace("@segoeuib.ttf");
+#else
+        // The stylesheets name the Windows families, so the substitutes take those names.
+        load_font("bahnschrift.ttf", "Bahnschrift", Rml::Style::FontWeight::Normal, false);
+        load_font("segoeui.ttf", "Segoe UI", Rml::Style::FontWeight::Normal, true);
+        load_font("segoeuib.ttf", "Segoe UI", Rml::Style::FontWeight::Bold, false);
+#endif
         for (const char* font : {"/ui/screens/fonts/Roboto-Regular.woff2",
                                  "/ui/screens/fonts/Roboto-Medium.woff2",
                                  "/ui/screens/fonts/Roboto-Bold.woff2"}) {
@@ -367,6 +382,19 @@ struct RmlContext::Impl {
         Rml::Shutdown();
         clear_interfaces();
     }
+
+#ifndef _WIN32
+    void load_font(std::string_view file, const char* family, Rml::Style::FontWeight weight, bool fallback)
+    {
+        std::ifstream input(system_font(file), std::ios::binary);
+        auto& bytes = fonts.emplace_back(std::istreambuf_iterator<char>(input), std::istreambuf_iterator<char>());
+        if (!bytes.empty())
+            Rml::LoadFontFace({reinterpret_cast<const Rml::byte*>(bytes.data()), bytes.size()}, family,
+                              Rml::Style::FontStyle::Normal, weight, fallback);
+    }
+
+    std::deque<std::vector<char>> fonts; // RmlUi reads these until it shuts down.
+#endif
 
     static void clear_interfaces()
     {

@@ -21,6 +21,17 @@
 #ifdef DeviceCapabilities
 #undef DeviceCapabilities
 #endif
+#else
+#include <cerrno>
+#include <dlfcn.h>
+#include <fcntl.h>
+#include <poll.h>
+#include <sys/eventfd.h>
+#include <unistd.h>
+#include <cstdlib>
+#include <filesystem>
+#include <fstream>
+#include <iterator>
 #endif
 
 namespace av::calibration::wooting {
@@ -126,6 +137,57 @@ HMODULE try_load_wooting_sdk_dll() {
 template <class Fn>
 void load_proc(HMODULE mod, const char* name, Fn& out) {
     out = reinterpret_cast<Fn>(GetProcAddress(mod, name));
+}
+#else
+void* try_load_wooting_sdk() {
+    std::vector<std::string> candidates;
+    if (const char* path = std::getenv("AIMVAL_WOOTING_SDK_LIB"); path && *path) {
+        candidates.emplace_back(path);
+    }
+    std::error_code error;
+    const auto exe = std::filesystem::read_symlink("/proc/self/exe", error);
+    if (!error) {
+        candidates.push_back((exe.parent_path() / "libwooting_analog_sdk_dist.so").string());
+    }
+    candidates.emplace_back("libwooting_analog_sdk_dist.so");
+    candidates.emplace_back("libwooting_analog_wrapper.so");
+    for (const auto& path : candidates) {
+        if (void* lib = dlopen(path.c_str(), RTLD_NOW | RTLD_LOCAL)) return lib;
+    }
+    return nullptr;
+}
+
+template <class Fn>
+void load_proc(void* lib, const char* name, Fn& out) {
+    out = reinterpret_cast<Fn>(dlsym(lib, name));
+}
+
+// The first usage page in a HID report descriptor.
+std::uint16_t first_usage_page(std::span<const std::uint8_t> desc) {
+    for (std::size_t pos = 0; pos < desc.size();) {
+        const std::uint8_t prefix = desc[pos];
+        if (prefix == 0xFE) {
+            if (pos + 1 >= desc.size()) break;
+            pos += 3u + desc[pos + 1];
+            continue;
+        }
+        const std::size_t size = (prefix & 3u) == 3u ? 4u : (prefix & 3u);
+        if (pos + 1 + size > desc.size()) break;
+        if ((prefix & 0xFCu) == 0x04u) {
+            std::uint16_t page = size ? desc[pos + 1] : 0;
+            if (size > 1) page |= static_cast<std::uint16_t>(desc[pos + 2] << 8u);
+            return page;
+        }
+        pos += 1 + size;
+    }
+    return 0;
+}
+
+std::string read_line(const std::filesystem::path& path) {
+    std::ifstream file(path);
+    std::string line;
+    std::getline(file, line);
+    return line;
 }
 #endif
 
@@ -253,6 +315,12 @@ struct WootingAdapter::Impl {
     std::thread hid_thread;
     std::uint16_t hid_input_report_len{};
     std::uint16_t hid_usage_page{};
+#else
+    void* sdk_module{nullptr};
+    int hid_fd{-1};
+    int hid_stop_fd{-1};
+    std::thread hid_thread;
+    std::uint16_t hid_usage_page{};
 #endif
 
     bool connected{};
@@ -305,6 +373,14 @@ struct WootingAdapter::Impl {
         }
         hid_input_report_len = 0;
         hid_usage_page = 0;
+#else
+        if (hid_stop_fd >= 0) eventfd_write(hid_stop_fd, 1);
+        if (hid_thread.joinable()) hid_thread.join();
+        if (hid_fd >= 0) close(hid_fd);
+        if (hid_stop_fd >= 0) close(hid_stop_fd);
+        hid_fd = -1;
+        hid_stop_fd = -1;
+        hid_usage_page = 0;
 #endif
         for (auto& b : hid_wasd_bits) b.store(0, std::memory_order_relaxed);
         hid_packets.store(0, std::memory_order_relaxed);
@@ -320,6 +396,13 @@ struct WootingAdapter::Impl {
 #ifdef _WIN32
         if (!injected_mode && sdk_module) {
             FreeLibrary(sdk_module);
+            sdk_module = nullptr;
+            sdk = {};
+            sdk_dll_loaded = false;
+        }
+#else
+        if (!injected_mode && sdk_module) {
+            dlclose(sdk_module);
             sdk_module = nullptr;
             sdk = {};
             sdk_dll_loaded = false;
@@ -340,9 +423,12 @@ struct WootingAdapter::Impl {
             }
             return true;
         }
-#ifdef _WIN32
         if (!sdk_module) {
+#ifdef _WIN32
             sdk_module = try_load_wooting_sdk_dll();
+#else
+            sdk_module = try_load_wooting_sdk();
+#endif
             if (!sdk_module) return false;
             load_proc(sdk_module, "wooting_analog_initialise", sdk.initialise);
             load_proc(sdk_module, "wooting_analog_uninitialise", sdk.uninitialise);
@@ -354,7 +440,11 @@ struct WootingAdapter::Impl {
             load_proc(sdk_module, "wooting_analog_read_full_buffer", sdk.read_full_buffer);
             load_proc(sdk_module, "wooting_analog_read_full_buffer_device", sdk.read_full_buffer_device);
             if (!sdk.valid()) {
+#ifdef _WIN32
                 FreeLibrary(sdk_module);
+#else
+                dlclose(sdk_module);
+#endif
                 sdk_module = nullptr;
                 sdk = {};
                 return false;
@@ -370,9 +460,6 @@ struct WootingAdapter::Impl {
             }
         }
         return true;
-#else
-        return false;
-#endif
     }
 
     bool probe_sdk_locked() {
@@ -540,8 +627,87 @@ struct WootingAdapter::Impl {
         hid_thread = std::thread([this] { run_hid_reader(); });
         return true;
 #else
-        return false;
+        if (injected_mode) return false;
+        stop_hid_locked();
+
+        namespace fs = std::filesystem;
+        struct Candidate {
+            fs::path node;
+            fs::path usb;
+            std::uint16_t pid{};
+            std::uint16_t usage_page{};
+        };
+        std::optional<Candidate> best;
+        std::error_code error;
+        for (fs::directory_iterator it("/sys/class/hidraw", error), end; !error && it != end; it.increment(error)) {
+            const fs::path dir = it->path() / "device";
+            std::ifstream uevent(dir / "uevent");
+            unsigned bus = 0, vendor = 0, product = 0;
+            for (std::string line; std::getline(uevent, line);) {
+                if (std::sscanf(line.c_str(), "HID_ID=%x:%x:%x", &bus, &vendor, &product) == 3) break;
+            }
+            if (vendor != kWootingVid) continue;
+            std::ifstream file(dir / "report_descriptor", std::ios::binary);
+            const std::vector<std::uint8_t> desc{std::istreambuf_iterator<char>(file), {}};
+            const std::uint16_t page = first_usage_page(desc);
+            if (page != kUsagePageAnalogV2 && page != kUsagePageAnalogV1) continue;
+            if (best && (page != kUsagePageAnalogV2 || best->usage_page == kUsagePageAnalogV2)) continue;
+            std::error_code ignored;
+            best = Candidate{fs::path("/dev") / it->path().filename(), fs::canonical(dir, ignored) / "../..",
+                             static_cast<std::uint16_t>(product), page};
+        }
+        if (!best) return false;
+
+        hid_fd = open(best->node.c_str(), O_RDONLY | O_NONBLOCK | O_CLOEXEC);
+        if (hid_fd < 0) return false;
+        hid_stop_fd = eventfd(0, EFD_CLOEXEC);
+        if (hid_stop_fd < 0) {
+            close(hid_fd);
+            hid_fd = -1;
+            return false;
+        }
+
+        connected = true;
+        using_sdk = false;
+        vid = kWootingVid;
+        pid = best->pid;
+        hid_usage_page = best->usage_page;
+        model = classify_model(vid, pid);
+        session_device_id = (static_cast<std::uint64_t>(vid) << 16u) | pid;
+        manufacturer = read_line(best->usb / "manufacturer");
+        if (manufacturer.empty()) manufacturer = "Wooting";
+        device_name = read_line(best->usb / "product");
+        if (device_name.empty()) device_name = model_display_name(model);
+        firmware = format_bcd_version(static_cast<std::uint16_t>(
+            std::strtoul(read_line(best->usb / "bcdDevice").c_str(), nullptr, 16)));
+        if (hid_usage_page == kUsagePageAnalogV2) {
+            backend = "hidraw Analog v2 (0xFF53)";
+            transport = "hidraw-0xff53";
+            provenance = "hidraw-analog-v2";
+        } else {
+            backend = "hidraw Analog v1 (0xFF54)";
+            transport = "hidraw-0xff54";
+            provenance = "hidraw-analog-v1";
+        }
+        hid_thread = std::thread([this] { run_hid_reader(); });
+        return true;
 #endif
+    }
+
+    void store_report(std::span<const std::uint8_t> report) {
+        std::array<float, 4> depths{};
+        const bool decoded = (hid_usage_page == kUsagePageAnalogV2)
+                                 ? decode_analog_v2_report(report, depths)
+                                 : decode_analog_v1_report(report, depths);
+        if (!decoded) return;
+        for (std::size_t i = 0; i < 4; ++i) {
+            hid_wasd_bits[i].store(float_to_bits(depths[i]), std::memory_order_relaxed);
+        }
+        const TimeNs now = monotonic_now_ns();
+        TimeNs expected = 0;
+        hid_first_ns.compare_exchange_strong(expected, now, std::memory_order_relaxed);
+        hid_last_ns.store(now, std::memory_order_relaxed);
+        hid_packets.fetch_add(1, std::memory_order_relaxed);
     }
 
 #ifdef _WIN32
@@ -570,23 +736,28 @@ struct WootingAdapter::Impl {
             }
             if (bytes_read == 0) continue;
 
-            std::array<float, 4> depths{};
-            const std::span<const std::uint8_t> report(buf.data(), bytes_read);
-            const bool decoded = (hid_usage_page == kUsagePageAnalogV2)
-                                     ? decode_analog_v2_report(report, depths)
-                                     : decode_analog_v1_report(report, depths);
-            if (decoded) {
-                for (std::size_t i = 0; i < 4; ++i) {
-                    hid_wasd_bits[i].store(float_to_bits(depths[i]), std::memory_order_relaxed);
-                }
-                const TimeNs now = monotonic_now_ns();
-                TimeNs expected = 0;
-                hid_first_ns.compare_exchange_strong(expected, now, std::memory_order_relaxed);
-                hid_last_ns.store(now, std::memory_order_relaxed);
-                hid_packets.fetch_add(1, std::memory_order_relaxed);
-            }
+            store_report({buf.data(), bytes_read});
         }
         CloseHandle(io_event);
+    }
+#else
+    void run_hid_reader() {
+        std::array<std::uint8_t, 256> buf{};
+        pollfd fds[2] = {{hid_stop_fd, POLLIN, 0}, {hid_fd, POLLIN, 0}};
+        while (true) {
+            if (poll(fds, 2, -1) < 0) {
+                if (errno == EINTR) continue;
+                break;
+            }
+            if (fds[0].revents) break;
+            if (fds[1].revents & (POLLERR | POLLHUP | POLLNVAL)) break;
+            const ssize_t size = read(hid_fd, buf.data(), buf.size());
+            if (size > 0) {
+                store_report({buf.data(), static_cast<std::size_t>(size)});
+            } else if (size < 0 && errno != EAGAIN && errno != EINTR) {
+                break;
+            }
+        }
     }
 #endif
 

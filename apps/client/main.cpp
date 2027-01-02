@@ -16,6 +16,8 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
+#include <cstdlib>
 #include <fstream>
 #include <memory>
 #include <stdexcept>
@@ -795,16 +797,25 @@ Settings read_settings(const std::filesystem::path& data)
 }
 }
 
+#ifdef _WIN32
 int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int)
+#else
+int main(int argc, char** arguments)
+#endif
 {
     std::filesystem::path root;
     std::filesystem::path logs;
+#ifndef _WIN32
+    setenv("DXVK_WSI_DRIVER", "SDL3", 0); // DXVK does not pick one by itself.
+    setenv("DXVK_CONFIG", "dxgi.hideNvidiaGpu = False", 0); // Reflex needs the real vendor.
+#endif
     try {
         root = av::executable_folder();
         const auto* local = _wgetenv(L"LOCALAPPDATA");
         const auto fallback = local && *local ? std::filesystem::path(local) / "AimVal" / "logs"
                                               : std::filesystem::path{};
         logs = aimval::open_startup_log(root, fallback);
+#ifdef _WIN32
         int argc = 0;
         const std::unique_ptr<wchar_t*, decltype(&LocalFree)>
             argv(CommandLineToArgvW(GetCommandLineW(), &argc), &LocalFree);
@@ -812,6 +823,14 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int)
             throw std::runtime_error("CommandLineToArgvW failed");
         }
         auto options = aimval::parse(argc, argv.get());
+#else
+        std::vector<std::wstring> wide;
+        for (int i = 0; i < argc; ++i) wide.push_back(std::filesystem::path(arguments[i]).wstring());
+        std::vector<wchar_t*> argv;
+        for (auto& argument : wide) argv.push_back(argument.data());
+        argv.push_back(nullptr);
+        auto options = aimval::parse(argc, argv.data());
+#endif
         wchar_t menu_backend[2]{};
         if (GetEnvironmentVariableW(L"AIMVAL_RML_UI", menu_backend, 2) == 1) {
             if (menu_backend[0] == L'0') {
@@ -959,6 +978,9 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int)
         if (!logs.empty()) {
             std::ofstream(logs / "client-error.txt") << error.what() << '\n';
         }
+#ifndef _WIN32
+        std::fprintf(stderr, "aimval: %s\n", error.what());
+#endif
         return 1;
     }
 }

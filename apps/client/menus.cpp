@@ -27,6 +27,7 @@
 #include "av/input/raw_input.hpp"
 #include "av/net/map_assets.hpp"
 #include "av/net/transport.hpp"
+#include "av/platform/system_font.hpp"
 #include "av/platform/window.hpp"
 #include "av/render/d3d11_renderer.hpp"
 #include "av/render/upload_context.hpp"
@@ -41,6 +42,9 @@
 #include <imgui_impl_dx11.h>
 #include <imgui_impl_win32.h>
 #include <windowsx.h>
+#ifndef _WIN32
+#include <SDL3/SDL_clipboard.h>
+#endif
 
 #include <algorithm>
 #include <array>
@@ -49,9 +53,11 @@
 #include <cstdio>
 #include <format>
 #include <fstream>
+#include <future>
 #include <mutex>
 #include <random>
 #include <stdexcept>
+#include <thread>
 
 extern IMGUI_IMPL_API LRESULT ImGui_ImplWin32_WndProcHandler(HWND, UINT, WPARAM, LPARAM);
 
@@ -82,6 +88,22 @@ std::optional<av::net::UdpEndpoint> resolve_directory_endpoint(const std::string
     std::stop_token stop, directory::Probes::Clock::time_point deadline)
 {
     using Clock = directory::Probes::Clock;
+#ifndef _WIN32
+    // getaddrinfo cannot be cancelled, so a slow lookup finishes on its own after this returns.
+    std::promise<std::optional<av::net::UdpEndpoint>> lookup;
+    auto found = lookup.get_future();
+    std::thread([lookup = std::move(lookup), host, port]() mutable {
+        try {
+            lookup.set_value(av::net::UdpSocket::resolve(host.c_str(), port));
+        } catch (const std::exception&) {
+            lookup.set_value(std::nullopt);
+        }
+    }).detach();
+    while (found.wait_for(std::chrono::milliseconds(5)) != std::future_status::ready) {
+        if (stop.stop_requested() || Clock::now() >= deadline) return {};
+    }
+    return found.get();
+#else
     IN_ADDR address{};
     if (InetPtonA(AF_INET, host.c_str(), &address) == 1) return av::net::UdpEndpoint{address.S_un.S_addr, port};
     if (host.find_first_not_of("0123456789.") == host.npos || Clock::now() >= deadline) return {};
@@ -115,6 +137,7 @@ std::optional<av::net::UdpEndpoint> resolve_directory_endpoint(const std::string
     if (found) FreeAddrInfoExW(found);
     CloseHandle(completion.hEvent);
     return peer;
+#endif
 }
 
 std::string menu_utf8(std::wstring_view text)
@@ -553,13 +576,9 @@ Menus::Menus(const av::D3D11Renderer& renderer, void* window, std::filesystem::p
     io.IniFilename = nullptr;
     io.LogFilename = nullptr;
     io.ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard | ImGuiConfigFlags_NoMouseCursorChange;
-    const auto windows = _wgetenv(L"WINDIR");
-    if (windows) {
-        const auto font = std::filesystem::path(windows) / "Fonts/bahnschrift.ttf";
-        if (std::filesystem::exists(font)) {
-            io.Fonts->AddFontFromFileTTF(font.string().c_str(), theme::body + 1.f);
-            io.Fonts->AddFontFromFileTTF(font.string().c_str(), theme::heading);
-        }
+    if (const auto font = av::system_font("bahnschrift.ttf"); !font.empty()) {
+        io.Fonts->AddFontFromFileTTF(font.string().c_str(), theme::body + 1.f);
+        io.Fonts->AddFontFromFileTTF(font.string().c_str(), theme::heading);
     }
     set_theme();
     const auto hwnd = static_cast<HWND>(window_);
@@ -1207,6 +1226,7 @@ void Menus::open_match_chat(MatchChatScope scope)
     match_chat_open_ = true;
 }
 
+#ifdef _WIN32
 std::string Menus::paste_chat() const
 {
     if (!OpenClipboard(static_cast<HWND>(window_))) return {};
@@ -1239,6 +1259,15 @@ void Menus::copy_chat(std::string_view text) const
     }
     CloseClipboard();
 }
+#else
+std::string Menus::paste_chat() const
+{
+    const std::unique_ptr<char, decltype(&SDL_free)> text(SDL_GetClipboardText(), SDL_free);
+    return text ? menu_utf8(menu_wide(text.get()).substr(0, 2000)) : std::string{};
+}
+
+void Menus::copy_chat(std::string_view text) const { SDL_SetClipboardText(std::string(text).c_str()); }
+#endif
 
 void Menus::close_match_chat()
 {

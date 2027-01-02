@@ -231,6 +231,7 @@ bool write_rgba_png(const fs::path& path, int width, int height, const std::vect
     auto temp = path;
     temp += std::format(L".{}.{}.tmp", GetCurrentProcessId(), GetCurrentThreadId());
 
+#ifdef _WIN32
     std::vector<std::uint8_t> bgra(rgba.size());
     for (std::size_t i = 0; i + 3 < rgba.size(); i += 4) {
         bgra[i + 0] = rgba[i + 2];
@@ -270,6 +271,9 @@ bool write_rgba_png(const fs::path& path, int width, int height, const std::vect
     if (com_owned) {
         CoUninitialize();
     }
+#else
+    const bool ok = av::write_png(temp, width, height, rgba);
+#endif
     if (ok) {
         fs::rename(temp, path, ec);
         if (!ec) return true;
@@ -283,6 +287,7 @@ bool write_rgba_png(const fs::path& path, int width, int height, const std::vect
 bool crop_square_avatar_png(const fs::path& source, const fs::path& destination, int size)
 {
     if (size <= 0 || !fs::is_regular_file(source)) return false;
+#ifdef _WIN32
     using Microsoft::WRL::ComPtr;
     const HRESULT com_hr = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
     const bool com_owned = SUCCEEDED(com_hr);
@@ -335,6 +340,10 @@ bool crop_square_avatar_png(const fs::path& source, const fs::path& destination,
     }
     if (com_owned) CoUninitialize();
     return decoded && write_rgba_png(destination, size, size, rgba);
+#else
+    const auto rgba = av::read_square_image(source, size);
+    return !rgba.empty() && write_rgba_png(destination, size, size, rgba);
+#endif
 }
 
 std::string ensure_account_avatar_png(const fs::path& cache_dir, const fs::path& source,

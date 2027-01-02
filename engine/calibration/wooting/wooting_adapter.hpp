@@ -99,8 +99,8 @@ struct LiveStatus {
     std::optional<unsigned> measured_hz = std::nullopt);
 
 // Production Wooting analog adapter:
-// 1. Dynamically loads the bundled wooting_analog_sdk_dist.dll (or a legacy wrapper).
-// 2. Falls back to native Windows HID analog stream (0xFF53 v2 / 0xFF54 v1) when the DLL is absent.
+// 1. Dynamically loads the bundled Wooting Analog SDK (or a legacy wrapper).
+// 2. Falls back to the HID analog stream (0xFF53 v2 / 0xFF54 v1, hidraw on Linux) without it.
 // 3. Keeps hardware profile writes fail-closed (official Wooting Analog SDK is read-only).
 class WootingAdapter final : public DeviceAdapter {
 public:

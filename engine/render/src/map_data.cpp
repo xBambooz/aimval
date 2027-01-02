@@ -494,7 +494,9 @@ json to_json(const simdjson::dom::element& value, unsigned depth = 0)
     switch (value.type()) {
     case Type::OBJECT: {
         std::vector<simdjson::dom::key_value_pair> members;
-        for (const auto member : value.get_object().value_unsafe()) members.push_back(member);
+        // A copy, the result only lives until the end of its line.
+        const simdjson::dom::object object = value.get_object().value_unsafe();
+        for (const auto member : object) members.push_back(member);
         std::vector<json> values;
         convert(members, values, [](const auto& entry) { return entry.value; });
         json out = json::object();

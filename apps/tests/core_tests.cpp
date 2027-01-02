@@ -27,6 +27,11 @@ namespace {
 namespace fs = std::filesystem;
 const fs::path scratch = AV_TEST_SCRATCH;
 
+#ifndef _WIN32
+// The client sets this at the start of main().
+const int dxvk_windowing = setenv("DXVK_WSI_DRIVER", "SDL3", 0);
+#endif
+
 void write_fixture(const fs::path& path, std::string_view text)
 {
     fs::create_directories(path.parent_path());

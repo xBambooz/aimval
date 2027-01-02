@@ -93,7 +93,9 @@ TEST_CASE("client shader cache shares bytecode and preserves compile flags")
 
     const auto debug = compile(D3DCOMPILE_DEBUG);
     REQUIRE(debug);
+#ifdef _WIN32 // vkd3d-shader writes no debug info.
     CHECK(debug->GetBufferSize() > plain->GetBufferSize());
+#endif
 }
 
 TEST_CASE("session crosshair fades only the upper inner line with recoil pitch")

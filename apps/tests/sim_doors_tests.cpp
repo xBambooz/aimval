@@ -791,7 +791,8 @@ TEST_CASE("Abyss breakable walls clear the real map from either side")
     for (std::uint32_t index = 0; index < mapDoors.doors().size(); ++index) {
         const auto& wall = mapDoors.doors()[index];
         for (const double side : {-1., 1.}) {
-            CAPTURE(wall.id, side);
+            CAPTURE(wall.id);
+            CAPTURE(side);
             auto doors = mapDoors;
             auto world = baseWorld;
             auto projectiles = baseProjectiles;

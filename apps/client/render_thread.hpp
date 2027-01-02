@@ -76,6 +76,10 @@ public:
             throw std::runtime_error("Cannot create the render completion event");
         }
         worker_ = std::thread([this, draw] {
+#ifndef _WIN32
+            // pthread handles cannot be waited on with a timeout.
+            const std::unique_ptr<void, decltype(&SetEvent)> on_exit(exited_.get(), &SetEvent);
+#endif
             AV_TRACY_SET_THREAD_NAME("RenderWorker");
             try {
                 for (;;) {
@@ -219,8 +223,13 @@ private:
 
         // DXGI can send messages even after WM_CLOSE. Drain queued work before
         // releasing the window, renderer or any other state borrowed by draw.
+#ifdef _WIN32
+        const HANDLE exited = worker_.native_handle();
+#else
+        const HANDLE exited = exited_.get();
+#endif
         const auto result = av::wait_bounded_pumping(
-            worker_.native_handle(), 10000, 50, 2000, {},
+            exited, 10000, 50, 2000, {},
             [this](std::uint64_t waited_ms) { log_watchdog("finish", submitted_, waited_ms); },
             [this] {
                 if (window_) (void)window_->pump_messages();
@@ -315,6 +324,9 @@ private:
 
     unsigned lag_;
     std::unique_ptr<void, decltype(&CloseHandle)> progress_;
+#ifndef _WIN32
+    std::unique_ptr<void, decltype(&CloseHandle)> exited_{CreateEventW(nullptr, FALSE, FALSE, nullptr), &CloseHandle};
+#endif
     av::Window* window_{};
     RenderStageTracker* tracker_{};
     std::thread worker_;

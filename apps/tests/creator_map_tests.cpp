@@ -26,7 +26,7 @@
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
 #endif
-#include <Windows.h>
+#include <windows.h>
 #include <objbase.h>
 #include <d3d11.h>
 #include <wrl/client.h>
@@ -43,6 +43,7 @@ TEST_CASE("Creator persistence reports failed replacement and preserves the prev
     aimval::save_player_json(path, saved);
     auto next = saved;
     next["drill"]["name"] = "New name";
+#ifdef _WIN32
     {
         // Simulate another program holding the destination without delete sharing.
         const auto file = CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr,
@@ -51,6 +52,7 @@ TEST_CASE("Creator persistence reports failed replacement and preserves the prev
         const std::unique_ptr<void, decltype(&CloseHandle)> lock(file, CloseHandle);
         CHECK_THROWS_AS(aimval::save_player_json(path, next), std::system_error);
     }
+#endif
     CHECK(av::read_json(path) == saved);
     aimval::save_player_json(path, next);
     CHECK(av::read_json(path) == next);
@@ -264,7 +266,9 @@ TEST_CASE("UI minimap palette preserves native HUD source and keys themed output
     CHECK(key != aimval::ui_map_cache_hash(bytes, 2, 2, p, aimval::ui_map_rgb(red.ink)));
     CHECK(key != aimval::ui_map_cache_hash(mip.bytes, 1, 4, p, aimval::ui_map_rgb(red.ink)));
 
+#ifdef _WIN32
     const auto com = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
+#endif
     const auto folder = std::filesystem::path(AV_TEST_SCRATCH) / "creator-map-theme";
     std::error_code error;
     std::filesystem::remove_all(folder, error);
@@ -286,12 +290,16 @@ TEST_CASE("UI minimap palette preserves native HUD source and keys themed output
     // HUD uses map_minimap from the original packed texture, not the UI image.
     CHECK(av::assets::map_minimap(pack, "ascent").picture.bytes == mip.bytes);
     std::filesystem::remove_all(folder, error);
+#ifdef _WIN32
     if (SUCCEEDED(com)) CoUninitialize();
+#endif
 }
 
 TEST_CASE("Creator map backdrop is a PNG and refreshes when stale")
 {
+#ifdef _WIN32
     const auto com = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
+#endif
     const auto folder = std::filesystem::path(AV_TEST_SCRATCH) / "creator-map";
     std::error_code error;
     std::filesystem::remove_all(folder, error);
@@ -337,9 +345,11 @@ TEST_CASE("Creator map backdrop is a PNG and refreshes when stale")
     }
     CHECK_FALSE(aimval::creator_map_png_current(png, pack));
     std::filesystem::remove_all(folder, error);
+#ifdef _WIN32
     if (SUCCEEDED(com)) {
         CoUninitialize();
     }
+#endif
 }
 
 TEST_CASE("Creator play and export pack a collision-backed Hunter grid")

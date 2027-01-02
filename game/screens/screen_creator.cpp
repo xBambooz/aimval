@@ -531,9 +531,9 @@ void PlayerScreens::creator_remember_top()
     if (!tops.is_array()) tops = nlohmann::json::array();
     const auto found = std::ranges::any_of(tops, [&](const auto& top) {
         return top.is_array() && top.size() == 3 && top[0].is_number() && top[1].is_number() &&
-            top[2].is_number() && std::abs(top[0].get<double>() - creator_cursor_x_) < .006 &&
-            std::abs(top[1].get<double>() - creator_cursor_z_) < .006 &&
-            std::abs(top[2].get<double>() - creator_cursor_y_) < .005;
+            top[2].is_number() && std::abs(top[0].template get<double>() - creator_cursor_x_) < .006 &&
+            std::abs(top[1].template get<double>() - creator_cursor_z_) < .006 &&
+            std::abs(top[2].template get<double>() - creator_cursor_y_) < .005;
     });
     if (!found) tops.push_back({creator_cursor_x_, creator_cursor_z_, creator_cursor_y_});
 }

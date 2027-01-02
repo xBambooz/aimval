@@ -156,7 +156,12 @@ void D3D11Renderer::create_swapchain()
     require(CreateDXGIFactory1(IID_PPV_ARGS(&factory)), "CreateDXGIFactory1");
 
     // D3D11 has no waitable chain in exclusive fullscreen. The device limit holds the queue there.
+#ifdef _WIN32
     flags_ = fullscreen_selected_ ? 0 : DXGI_SWAP_CHAIN_FLAG_FRAME_LATENCY_WAITABLE_OBJECT;
+#else
+    // DXVK Native can't hand out the wait handle, and a waitable chain without it queues every buffer.
+    flags_ = 0;
+#endif
     ComPtr<IDXGIFactory5> factory5;
     BOOL allow_tearing = FALSE;
     if (SUCCEEDED(factory.As(&factory5)) &&
@@ -167,8 +172,8 @@ void D3D11Renderer::create_swapchain()
     }
 
     const auto size = fixed_size_.cx ? fixed_size_ : render_size(window_, stretched_, width_scale_);
-    width_ = static_cast<UINT>(std::max(size.cx, 1L));
-    height_ = static_cast<UINT>(std::max(size.cy, 1L));
+    width_ = static_cast<UINT>(std::max<LONG>(size.cx, 1));
+    height_ = static_cast<UINT>(std::max<LONG>(size.cy, 1));
     DXGI_SWAP_CHAIN_DESC1 desc{};
     desc.Width = width_;
     desc.Height = height_;

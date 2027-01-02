@@ -1,6 +1,7 @@
 #pragma once
 
-#include "av/input/raw_input.hpp"
+#include "av/input/input_sample.hpp"
+#include "av/input/keys.hpp"
 
 #include <algorithm>
 #include <functional>

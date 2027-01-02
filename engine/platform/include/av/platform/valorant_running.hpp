@@ -3,7 +3,13 @@
 #include "av/platform/window.hpp"
 
 #include <cstdlib>
+#ifdef _WIN32
 #include <tlhelp32.h>
+#else
+#include <filesystem>
+#include <fstream>
+#include <string>
+#endif
 
 namespace av {
 
@@ -17,6 +23,7 @@ inline const wchar_t* valorant_executable_name()
     return L"VALORANT-Win64-Shipping.exe";
 }
 
+#ifdef _WIN32
 inline bool running_executable(const wchar_t* name, const wchar_t* alternate = nullptr)
 {
     const auto snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
@@ -35,6 +42,24 @@ inline bool running_executable(const wchar_t* name, const wchar_t* alternate = n
     CloseHandle(snapshot);
     return running;
 }
+#else
+// Also finds Windows programs under Wine, whose command line keeps the .exe path.
+inline bool running_executable(const wchar_t* name, const wchar_t* alternate = nullptr)
+{
+    std::error_code error;
+    for (std::filesystem::directory_iterator it("/proc", error), end; !error && it != end; it.increment(error)) {
+        const auto id = it->path().filename().string();
+        if (id.find_first_not_of("0123456789") != id.npos) continue;
+        std::ifstream input(it->path() / "cmdline", std::ios::binary);
+        std::string program;
+        std::getline(input, program, '\0');
+        program.erase(0, program.find_last_of("/\\") + 1);
+        if (!program.empty() && (_wcsicmp(program.c_str(), name) == 0 ||
+                                 (alternate && _wcsicmp(program.c_str(), alternate) == 0))) return true;
+    }
+    return false;
+}
+#endif
 
 inline bool valorant_running()
 {

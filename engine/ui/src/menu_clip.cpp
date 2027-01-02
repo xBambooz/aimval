@@ -229,7 +229,7 @@ void MenuClips::update(bool suspended)
 {
     for (auto* element : impl_->elements) element->update(suspended, impl_->resolve, impl_->origin);
     std::erase_if(impl_->retired, [](const auto& playback) {
-        return WaitForSingleObject(playback->worker.native_handle(), 0) == WAIT_OBJECT_0;
+        return playback->finished.load();
     });
 }
 

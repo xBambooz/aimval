@@ -6,6 +6,7 @@
 #include "av/render/d3d11_renderer.hpp"
 
 #include "shader_bytecode.hpp"
+#include <climits>
 #include <nlohmann/json.hpp>
 #include <wrl/client.h>
 

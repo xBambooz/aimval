@@ -154,6 +154,7 @@ void Offscreen::check_debug() const
     }
 }
 
+#ifdef _WIN32
 class ComApartment {
 public:
     ComApartment()
@@ -192,6 +193,13 @@ void save_png(const fs::path& file, std::vector<unsigned char> pixels, unsigned 
     require(frame->Commit(), "Finish PNG frame");
     require(encoder->Commit(), "Finish PNG");
 }
+#else
+void save_png(const fs::path& file, std::vector<unsigned char> pixels, unsigned w, unsigned h)
+{
+    if (!av::write_png(file, static_cast<int>(w), static_cast<int>(h), pixels))
+        throw std::runtime_error("Cannot write " + file.string());
+}
+#endif
 
 void write_json(const fs::path& file, const json& report)
 {
@@ -716,7 +724,7 @@ void render_sequence(Offscreen& output, av::StaticMap& map, Pose& pose,
             !weapon->at("reloadSeconds").is_number()) {
             throw std::runtime_error("Sequence has no reload duration for " + id);
         }
-        return weapon->at("reloadSeconds").get<double>();
+        return weapon->at("reloadSeconds").template get<double>();
     };
     std::size_t next = 0;
     const auto frames = static_cast<unsigned>(std::llround(length * fps));

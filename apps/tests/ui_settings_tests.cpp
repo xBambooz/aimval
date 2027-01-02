@@ -75,6 +75,7 @@ TEST_CASE("Ultimate persists side-button bindings in either slot without stealin
     CHECK(hud_keybind_label({{"ultimate", {0, VK_BROWSER_BACK}}}, "ultimate", "X") == "BACK");
     CHECK(hud_keybind_label({{"ultimate", {0, VK_BROWSER_FORWARD}}}, "ultimate", "X") == "FWD");
 
+#ifdef _WIN32
     struct DriverKey {
         unsigned key, scan;
         bool extended;
@@ -99,6 +100,7 @@ TEST_CASE("Ultimate persists side-button bindings in either slot without stealin
         CHECK(edges[1].key == driver.key);
         CHECK_FALSE(edges[1].down);
     }
+#endif
 }
 
 TEST_CASE("Agent picker uses configured bindings")
@@ -1049,6 +1051,7 @@ TEST_CASE("Kill banner, bullet tracers and KAY/O arms always load enabled")
 
 namespace aimval { HANDLE open_valorant_settings(const fs::path& file); }
 
+#ifdef _WIN32
 TEST_CASE("VALORANT settings file sharing permits another process to rename and delete")
 {
     const auto folder = fs::path(AV_TEST_SCRATCH) / ("settings-import-share-" + std::to_string(GetCurrentProcessId()));
@@ -1090,6 +1093,7 @@ TEST_CASE("VALORANT settings file sharing reports an exclusive lock")
     CHECK_THROWS_WITH(import_valorant({source}, settings),
         "The settings file is locked by another application. Close it and retry.");
 }
+#endif
 
 TEST_CASE("VALORANT import reads copies from a single fixture account")
 {

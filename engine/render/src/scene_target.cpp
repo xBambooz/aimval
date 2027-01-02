@@ -1,6 +1,7 @@
 #include "av/render/scene_target.hpp"
 
 #include "shader_bytecode.hpp"
+#include <climits>
 #include <stdexcept>
 
 namespace av

@@ -83,7 +83,8 @@ target_link_libraries(aimval_tests PRIVATE doctest::doctest av_sim av_core av_ne
 if(MSVC)
     target_link_options(aimval_tests PRIVATE /STACK:8388608)
 endif()
-target_include_directories(aimval_tests PRIVATE ../../engine/sim/src ../client ../../apps/installer_common)
+target_include_directories(aimval_tests PRIVATE ../../engine/sim/src ../client ../../apps/installer_common
+    ../../engine/input/include)
 target_sources(aimval_tests PRIVATE launcher_notes_tests.cpp)
 if(NOT AIMVAL_HEADLESS)
     target_sources(aimval_tests PRIVATE workshop_tests.cpp)
@@ -113,7 +114,7 @@ if(NOT AIMVAL_HEADLESS)
         import_pvs_decode_tests.cpp
         assets_scene_tests.cpp
         ../import/agent_sources.cpp
-        input_tests.cpp
+        $<IF:$<BOOL:${WIN32}>,input_tests.cpp,input_linux_tests.cpp>
         latency_tests.cpp
         render_free_camera_tests.cpp
         alloc_probe_tests.cpp
@@ -153,7 +154,12 @@ if(NOT AIMVAL_HEADLESS)
     add_dependencies(aimval_tests aimval_chat_emoji_test)
     add_test(NAME aimval_chat_emoji_test COMMAND aimval_chat_emoji_test)
     add_test(NAME aimval_ingame_chat COMMAND aimval_tests "--test-case=*chat*")
-    target_link_libraries(aimval_tests PRIVATE av_audio windowscodecs ole32 winhttp wintrust crypt32 advapi32 d3dcompiler)
+    target_link_libraries(aimval_tests PRIVATE av_audio windowscodecs winhttp crypt32 d3dcompiler)
+    if(WIN32)
+        target_link_libraries(aimval_tests PRIVATE ole32 wintrust advapi32)
+    else()
+        target_link_libraries(aimval_tests PRIVATE av_imgui_backends PkgConfig::ICU)
+    endif()
     if(AIMVAL_ALLOC_PROBE)
         target_sources(aimval_tests PRIVATE ../client/alloc_probe.cpp)
         target_compile_definitions(aimval_tests PRIVATE AIMVAL_ALLOC_PROBE)
@@ -186,10 +192,12 @@ set_tests_properties(aimval_net_movement_snapshot_property PROPERTIES LABELS slo
 add_test(NAME aimval_playlist_fixture COMMAND aimval_tests "--test-case=Playlist capture fixture")
 set_tests_properties(aimval_playlist_fixture PROPERTIES RESOURCE_LOCK playlist_fixture)
 if(NOT AIMVAL_HEADLESS)
-    add_test(NAME aimval_valorant_file_share
-        COMMAND aimval_tests --test-case=VALORANT*settings*file*sharing*)
-    add_test(NAME aimval_raw_input_focus_release
-        COMMAND aimval_tests --test-case=Raw*input*releases*mouse*clipping*)
+    if(WIN32)
+        add_test(NAME aimval_valorant_file_share
+            COMMAND aimval_tests --test-case=VALORANT*settings*file*sharing*)
+        add_test(NAME aimval_raw_input_focus_release
+            COMMAND aimval_tests --test-case=Raw*input*releases*mouse*clipping*)
+    endif()
     add_test(NAME aimval_online_launch COMMAND aimval_tests --test-case=online_launch)
     add_test(NAME aimval_death_camera COMMAND aimval_tests --test-case=*Death*camera*)
 endif()
@@ -279,6 +287,9 @@ endif()
 
 add_executable(aimval_audio_tests audio_tests.cpp ../client/drill_audio.cpp ../client/hush_audio.cpp)
 target_link_libraries(aimval_audio_tests PRIVATE doctest::doctest av_sim av_audio)
+if(NOT WIN32)
+    target_link_libraries(aimval_audio_tests PRIVATE av_platform)
+endif()
 aimval_shared_test_objects(aimval_audio_tests)
 # Four processes share the cases by position, cut where they take about equally long. The last range is
 # open, so a new case always runs. Selecting aimval_audio_tests brings the parts in as its fixtures, and it
@@ -317,20 +328,22 @@ add_executable(aimval_import_test
 target_link_libraries(aimval_import_test PRIVATE av_import_inputs av_audio)
 target_compile_definitions(aimval_import_test PRIVATE AIMVAL_TEST_WATCH_OVERRIDES=1)
 
-add_executable(aimval_installer_tests installer_tests.cpp)
-set_property(TARGET aimval_installer_tests PROPERTY MSVC_RUNTIME_LIBRARY
-    "MultiThreaded$<$<CONFIG:Debug>:Debug>")
-target_link_libraries(aimval_installer_tests PRIVATE av_installer_common av_distribution av_platform
-    nlohmann_json::nlohmann_json ws2_32)
-# The openVaim cases sign their own manifests.
-FetchContent_GetProperties(monocypher)
-target_include_directories(aimval_installer_tests PRIVATE
-    "${monocypher_SOURCE_DIR}/src" "${monocypher_SOURCE_DIR}/src/optional")
-target_compile_definitions(aimval_installer_tests PRIVATE AIMVAL_TEST_WATCH_OVERRIDES=1)
-add_test(NAME aimval_installer_coexistence
-    COMMAND aimval_installer_tests --test-coexistence "$<TARGET_FILE:aimval_import_test>")
-set_tests_properties(aimval_installer_coexistence
-    PROPERTIES RESOURCE_LOCK aimval_installer_processes RUN_SERIAL TRUE TIMEOUT 15)
+if(WIN32)
+    add_executable(aimval_installer_tests installer_tests.cpp)
+    set_property(TARGET aimval_installer_tests PROPERTY MSVC_RUNTIME_LIBRARY
+        "MultiThreaded$<$<CONFIG:Debug>:Debug>")
+    target_link_libraries(aimval_installer_tests PRIVATE av_installer_common av_distribution av_platform
+        nlohmann_json::nlohmann_json ws2_32)
+    # The openVaim cases sign their own manifests.
+    FetchContent_GetProperties(monocypher)
+    target_include_directories(aimval_installer_tests PRIVATE
+        "${monocypher_SOURCE_DIR}/src" "${monocypher_SOURCE_DIR}/src/optional")
+    target_compile_definitions(aimval_installer_tests PRIVATE AIMVAL_TEST_WATCH_OVERRIDES=1)
+    add_test(NAME aimval_installer_coexistence
+        COMMAND aimval_installer_tests --test-coexistence "$<TARGET_FILE:aimval_import_test>")
+    set_tests_properties(aimval_installer_coexistence
+        PROPERTIES RESOURCE_LOCK aimval_installer_processes RUN_SERIAL TRUE TIMEOUT 15)
+endif()
 
 
 # Asset-free render multithreading contracts, also in headless builds.

@@ -25,6 +25,20 @@
     { "name": "zstd", "platform": "windows" }
   ],
   "features": {
+    "linux-client": {
+      "description": "Dependencies of the native Linux client",
+      "dependencies": [
+        "basisu",
+        "directxmath",
+        "imgui",
+        { "name": "libavif", "features": ["dav1d"] },
+        "libwebp",
+        "miniaudio",
+        { "name": "rmlui", "features": ["svg"] },
+        "stb",
+        "zstd"
+      ]
+    },
     "tracy": {
       "description": "Enable optional Tracy CPU profiling",
       "dependencies": [

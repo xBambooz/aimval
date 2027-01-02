@@ -20,6 +20,7 @@ namespace {
         throw std::system_error(err, std::system_category(), operation);
     }
     std::string text;
+#ifdef _WIN32
     char* message = nullptr;
     if (FormatMessageA(FORMAT_MESSAGE_ALLOCATE_BUFFER | FORMAT_MESSAGE_FROM_HMODULE |
             FORMAT_MESSAGE_IGNORE_INSERTS, GetModuleHandleW(L"winhttp.dll"), err, 0,
@@ -29,6 +30,16 @@ namespace {
         while (!text.empty() && (text.back() == '\r' || text.back() == '\n' || text.back() == ' ' ||
                                  text.back() == '.')) text.pop_back();
     }
+#else
+    switch (err) {
+    case ERROR_WINHTTP_TIMEOUT: text = "The connection timed out"; break;
+    case ERROR_WINHTTP_NAME_NOT_RESOLVED: text = "The server name could not be found"; break;
+    case ERROR_WINHTTP_CANNOT_CONNECT: text = "Could not connect to the server"; break;
+    case ERROR_WINHTTP_CONNECTION_ERROR: text = "The connection was lost"; break;
+    case ERROR_WINHTTP_SECURE_FAILURE: text = "The secure connection failed"; break;
+    default: break;
+    }
+#endif
     if (text.empty()) text = "network error";
     if (err == ERROR_WINHTTP_SECURE_FAILURE) {
         text += ". Antivirus HTTPS scanning, a VPN or a wrong system clock can cause this";

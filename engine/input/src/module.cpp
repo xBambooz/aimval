@@ -3,7 +3,9 @@
 
 #include "av/core/clock.hpp"
 
+#ifdef _WIN32
 #include <commctrl.h>
+#endif
 #include <algorithm>
 #include <cstring>
 #include <cmath>
@@ -29,6 +31,7 @@ constexpr std::pair<unsigned, unsigned> typing_keys[]{
     {0x56, VK_OEM_102}, {0x73, 0xC1}, {0x7D, 0xC2},
 };
 
+#ifdef _WIN32
 bool register_devices(HWND window, bool capture)
 {
     const DWORD mouse_flags = !window ? RIDEV_REMOVE : capture ? RIDEV_NOLEGACY : 0;
@@ -44,18 +47,37 @@ bool register_devices(HWND window, bool capture)
 {
     throw std::system_error(GetLastError(), std::system_category(), action);
 }
+#endif
 
 std::int64_t qpc_now() noexcept
 {
+#ifdef _WIN32
     LARGE_INTEGER now{};
     QueryPerformanceCounter(&now);
     return now.QuadPart;
+#else
+    return static_cast<std::int64_t>(monotonic_ns());
+#endif
 }
 
+std::int64_t qpc_frequency() noexcept
+{
+#ifdef _WIN32
+    LARGE_INTEGER frequency{};
+    QueryPerformanceFrequency(&frequency);
+    return frequency.QuadPart;
+#else
+    return 1'000'000'000;
+#endif
+}
+
+#ifdef _WIN32
 constexpr std::size_t max_buffer_words = 4 * 1024 * 1024 / sizeof(std::uint64_t);
 // Bound on one drain's retrieval loop. Each pass takes at least one report, so this only
 // matters under a flood, where the rest waits for the next drain instead of stalling the frame.
 constexpr unsigned max_batches_per_drain = 4096;
+#endif
+
 // Upper bound on events kept for one frame. Past it motion folds into the previous motion
 // event, which keeps every count and loses only intermediate pitch-clamp order.
 constexpr std::size_t max_events = 1u << 15;
@@ -88,6 +110,7 @@ unsigned physical_key_scan(unsigned key) noexcept
     return 0;
 }
 
+#ifdef _WIN32
 unsigned window_physical_key(unsigned key, LPARAM data) noexcept
 {
     const auto scan = static_cast<unsigned>(data >> 16) & 0xff;
@@ -329,6 +352,7 @@ void RawInput::drain_messages(bool discard)
     }
     if (batch) note_batch(batch);
 }
+#endif
 
 void RawInput::note_batch(unsigned records)
 {
@@ -389,6 +413,7 @@ const InputSample* RawInput::drain_late()
     return captured_ ? &late_sample_ : nullptr;
 }
 
+#ifdef _WIN32
 void RawInput::read_queued_reports(bool discard, bool dispatch_passive)
 {
     if (standard_ || !drain_buffered(discard)) {
@@ -433,6 +458,7 @@ void RawInput::finish_passive_side_buttons(bool dispatch)
     passive_presses_.reset();
     passive_window_presses_.reset();
 }
+#endif
 
 void RawInput::finish_side_buttons(std::span<const KeyEdge> window_edges)
 {
@@ -463,12 +489,10 @@ void RawInput::finish_sample()
                                                          sample_.events.size());
     if (diagnostics_) {
         const auto done = qpc_now();
-        LARGE_INTEGER frequency{};
-        QueryPerformanceFrequency(&frequency);
+        const auto frequency = static_cast<double>(qpc_frequency());
         for (const auto& event : sample_.events) {
             if (event.kind != InputEvent::Kind::motion || event.qpc == 0) continue;
-            const double age_us = static_cast<double>(done - event.qpc) * 1e6 /
-                                  static_cast<double>(frequency.QuadPart);
+            const double age_us = static_cast<double>(done - event.qpc) * 1e6 / frequency;
             if (ages_us_.size() < ages_us_.capacity()) ages_us_.push_back(static_cast<float>(age_us));
         }
     }
@@ -574,6 +598,7 @@ void RawInput::motion(std::int64_t dx, std::int64_t dy, std::int64_t qpc)
     ++stats_.events;
 }
 
+#ifdef _WIN32
 void RawInput::consume(std::span<const std::byte> bytes, unsigned count, std::int64_t qpc,
                        bool side_buttons_only)
 {
@@ -669,6 +694,7 @@ void RawInput::consume(std::span<const std::byte> bytes, unsigned count, std::in
         }
     }
 }
+#endif
 
 void ViewAngles::apply_counts(std::int64_t dx, std::int64_t dy, double degrees_per_count,
                               double pitch_limit, double zoom, bool invert)

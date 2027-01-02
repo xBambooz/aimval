@@ -135,6 +135,10 @@ bool valid_filter(std::string_view value, int limit)
     if (value.size() > static_cast<size_t>((std::numeric_limits<int>::max)())) return false;
     int length = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, value.data(),
         static_cast<int>(value.size()), nullptr, 0);
+#ifndef _WIN32
+    // The limit is in UTF-16 units. Anything past the BMP is one wchar_t here and two there.
+    if (length > 0) length += static_cast<int>(std::ranges::count_if(value, [](unsigned char c) { return c >= 0xF0; }));
+#endif
     return length > 0 && length <= limit;
 }
 

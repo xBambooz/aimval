@@ -40,6 +40,11 @@ Point cross(const Point& a, const Point& b)
 {
     return {a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]};
 }
+// MSVC takes AVX2 intrinsics anywhere. build() checks the CPU before these run.
+#ifdef __GNUC__
+#pragma GCC push_options
+#pragma GCC target("avx2")
+#endif
 int lowest(__m256i value)
 {
     auto low = _mm_min_epi32(_mm256_castsi256_si128(value), _mm256_extracti128_si256(value, 1));
@@ -47,6 +52,9 @@ int lowest(__m256i value)
     low = _mm_min_epi32(low, _mm_shuffle_epi32(low, _MM_SHUFFLE(2, 3, 0, 1)));
     return _mm_cvtsi128_si32(low);
 }
+#ifdef __GNUC__
+#pragma GCC pop_options
+#endif
 
 }
 
@@ -185,6 +193,10 @@ void MapOccluders::add(unsigned batch, const BoundingBox& box, bool two_sided)
                        batch, two_sided});
 }
 
+#ifdef __GNUC__
+#pragma GCC push_options
+#pragma GCC target("avx2")
+#endif
 void MapOccluders::collect(const Queued& queued, std::vector<Polygon>& polygons)
 {
     const auto [begin, end] = ranges_[queued.batch];
@@ -208,6 +220,9 @@ void MapOccluders::collect(const Queued& queued, std::vector<Polygon>& polygons)
         }
     }
 }
+#ifdef __GNUC__
+#pragma GCC pop_options
+#endif
 
 bool MapOccluders::project(unsigned index, bool two_sided, std::vector<Polygon>& polygons) const
 {
@@ -361,6 +376,10 @@ void MapOccluders::remember()
     }
 }
 
+#ifdef __GNUC__
+#pragma GCC push_options
+#pragma GCC target("avx2")
+#endif
 void MapOccluders::rasterize_rows(int begin, int end, std::span<const Polygon> polygons,
                                   std::span<unsigned> filled)
 {
@@ -484,7 +503,14 @@ void MapOccluders::rasterize_rows(int begin, int end, std::span<const Polygon> p
     }
     _mm256_zeroupper();
 }
+#ifdef __GNUC__
+#pragma GCC pop_options
+#endif
 
+#ifdef __GNUC__
+#pragma GCC push_options
+#pragma GCC target("avx2")
+#endif
 bool MapOccluders::hidden(const BoundingBox& box) const
 {
     const auto offset = subtract({box.Center.x, box.Center.y, box.Center.z}, view_.eye);
@@ -558,5 +584,8 @@ bool MapOccluders::hidden(const BoundingBox& box) const
     }
     return true;
 }
+#ifdef __GNUC__
+#pragma GCC pop_options
+#endif
 
 }

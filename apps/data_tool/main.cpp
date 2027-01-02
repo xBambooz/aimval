@@ -177,9 +177,20 @@ int run(std::string_view command, const Options& options)
 
 }  // namespace
 
+#ifdef _WIN32
 int wmain(int argc, wchar_t** argv)
+#else
+int main(int argc, char** arguments)
+#endif
 {
     try {
+#ifndef _WIN32
+        std::vector<std::wstring> wide;
+        for (int i = 0; i < argc; ++i) wide.push_back(std::filesystem::path(arguments[i]).wstring());
+        std::vector<wchar_t*> pointers;
+        for (auto& argument : wide) pointers.push_back(argument.data());
+        wchar_t** argv = pointers.data();
+#endif
         if (argc < 2) {
             std::cerr << "aimval_data_tool backup|backups|export|import|migrate-preview|"
                          "migrate-apply [options]\n";

@@ -4,6 +4,9 @@
 #include "../client/scoreboard.hpp"
 
 #include <doctest/doctest.h>
+#ifndef _WIN32
+#include <SDL3/SDL_video.h>
+#endif
 
 #include <ostream>
 #include <vector>
@@ -65,15 +68,26 @@ TEST_CASE("Scoreboard cursor only selects visible names and consumes the recaptu
 
 TEST_CASE("Scoreboard window routes cursor messages and cancels queued actions")
 {
+#ifdef _WIN32
     struct MessageWindow {
         HWND handle = CreateWindowExW(0, L"STATIC", L"", 0, 0, 0, 0, 0,
             HWND_MESSAGE, nullptr, GetModuleHandleW(nullptr), nullptr);
         ~MessageWindow() { if (handle) DestroyWindow(handle); }
     } window;
     REQUIRE(window.handle);
-    ScoreboardMenu menu(window.handle);
+    const HWND handle = window.handle;
+#else
+    const std::unique_ptr<SDL_Window, decltype(&SDL_DestroyWindow)> window(
+        SDL_CreateWindow("", 320, 320, SDL_WINDOW_HIDDEN), SDL_DestroyWindow);
+    const HWND handle = window.get();
+    if (!handle) {
+        MESSAGE("This test needs a desktop session");
+        return;
+    }
+#endif
+    ScoreboardMenu menu(handle);
     const auto send = [&](UINT message, WPARAM wp = 0, LPARAM lp = 0) {
-        SendMessageW(window.handle, message, wp, lp);
+        SendMessageW(handle, message, wp, lp);
     };
 
     send(WM_MBUTTONDOWN);
