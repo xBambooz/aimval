@@ -32,6 +32,20 @@ You'll need a 64-bit version of Windows 10 or 11 and a graphics card that suppor
 2. Open AIMVAL and let the launcher finish downloading the game files. It handles future updates automatically.
 3. Import your VALORANT settings to use your usual sensitivity, crosshair, and key bindings. You can do this without opening VALORANT.
 
+### Linux
+
+The client also builds and runs natively on Linux, through DXVK. You need SDL 3.2 or newer, [DXVK](https://github.com/doitsujin/dxvk) 3.0 or newer built as a native library, vkd3d-shader, FFmpeg, libcurl, libsecret, ICU and fontconfig, plus vcpkg and Rust.
+
+```sh
+cmake --preset linux-client
+cmake --build --preset linux-client
+build/linux-client/bin/aimval-launcher --play
+```
+
+The first start downloads about 7 GB. `--root DIR` picks the install folder, and `--shortcut` adds AimVal to the app menu.
+
+Wooting analog keys need the [udev rules from Wooting](https://help.wooting.io/article/147-configuring-device-access-for-wootility-under-linux-udev-rules), like Wootility does.
+
 ## Ways to practice
 
 - Line up your crosshair before you peek a corner or practice retaking a site in **map drills**.
